@@ -174,6 +174,12 @@ foreach(['icmessage','memessage','login','logout'] as $method){
         if(($method==='login')!==in_array('realplayer',$server->players,true)){throw new RuntimeException('Transit player state mismatch');}
     }
 }
+// A failing join check (e.g. hosted verification down) must not turn a recorded login into a 500.
+$civ->moderator=new class extends \Civ13\Moderator { public function __construct(){} public function scrutinizeCkey(string $ckey):void {throw new \Civ13\Exceptions\VerifierException('Hosted verification unavailable');} };
+$loginRoute=$request($valid)->withQueryParams(['key'=>'synthetic-ooc-key','method'=>'login','data'=>json_encode(['ckey'=>'outageplayer'])]);
+$events=count($server->events);
+if($handler->handle($loginRoute)->getStatusCode()!==200||!in_array(['panic','outageplayer'],array_slice($server->events,$events),true)){throw new RuntimeException('Login failed or skipped panic check when scrutiny threw');}
+$civ->moderator=(new ReflectionClass(OocModerator::class))->newInstanceWithoutConstructor();
 foreach(['runtimemessage','alogmessage','attacklogmessage'] as $method){
     $route=fn($data,$key='synthetic-ooc-key')=>$request($valid)->withQueryParams(['key'=>$key,'method'=>$method,'data'=>json_encode($data)]);
     $before=count($server->calls);

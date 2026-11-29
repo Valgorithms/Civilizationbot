@@ -590,6 +590,9 @@ class Verifier
     private function reviewCheck(string $ckey): ?string
     {
         $ckeyinfo = $this->civ13->ckeyinfo($ckey);
+        if ($ckeyinfo['verification_unavailable'] ?? false) { // Linked Discord accounts are unknown, so the review check cannot pass
+            return 'Verification is temporarily unavailable. Please try again in a few minutes.';
+        }
         if (($ckeyinfo['altbanned'] || count($ckeyinfo['discords']) > 1) && ! isset($this->civ13->permitted[$ckey])) { // TODO: Add check for permaban
             // TODO: add to pending list?
             if (isset($this->civ13->channel_ids['staff_bot']) && $channel = $this->civ13->discord->getChannel($this->civ13->channel_ids['staff_bot'])) {

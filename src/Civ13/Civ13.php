@@ -17,6 +17,7 @@ use Byond\Byond;
 use Civ13\Exceptions\MissingSystemPermissionException;
 use Civ13\Exceptions\PartException;
 use Civ14\GameServer as SS14GameServer;
+use Civ13\Exceptions\VerifierException;
 use Civ14\Verifier as SS14Verifier;
 use Discord\Discord;
 use Discord\Builders\MessageBuilder;
@@ -2031,15 +2032,22 @@ class Civ13
      */
     public function ckeyinfo(string $ckey, int $max_iterations = 10): array
     {
-        $empty = ['ckeys' => [], 'ips' => [], 'cids' => [], 'banned' => false, 'altbanned' => false, 'discords' => [], 'verified' => false];
+        $empty = ['ckeys' => [], 'ips' => [], 'cids' => [], 'banned' => false, 'altbanned' => false, 'discords' => [], 'verified' => false, 'verification_unavailable' => false];
         if (! $ckey = self::sanitizeInput($ckey)) {
             return $empty;
         }
         if (! $collectionsArray = $this->getCkeyLogCollections($ckey)) {
             return $empty;
         }
-        if ($item = $this->verifier->getVerifiedItem($ckey)) {
-            $ckey = $item['ss13'];
+        // Hosted verification can be briefly unavailable on read-only bots. Log links, IPs and bans do not
+        // depend on it, so degrade to "verification unknown" instead of failing every caller.
+        $verification_unavailable = false;
+        try {
+            if ($item = $this->verifier->getVerifiedItem($ckey)) {
+                $ckey = $item['ss13'];
+            }
+        } catch (VerifierException) {
+            $verification_unavailable = true;
         }
         // Get the ckey's primary identifiers
         $ckeys = [$ckey];
@@ -2069,7 +2077,14 @@ class Civ13
             $ips = array_unique(array_merge($ips, $found_ips));
             $cids = array_unique(array_merge($cids, $found_cids));
         }
-        $discords = array_filter(array_map(fn ($key) => $this->verifier->get('ss13', $key)['discord'] ?? null, $ckeys));
+        $discords = [];
+        if (! $verification_unavailable) {
+            try {
+                $discords = array_filter(array_map(fn ($key) => $this->verifier->get('ss13', $key)['discord'] ?? null, $ckeys));
+            } catch (VerifierException) {
+                $verification_unavailable = true;
+            }
+        }
 
         return [
             'ckeys' => $ckeys,
@@ -2079,6 +2094,7 @@ class Civ13
             'altbanned' => array_reduce($ckeys, fn ($carry, $key) => $carry || ($key !== $ckey && $this->bancheck($key)), false),
             'discords' => $discords,
             'verified' => ! empty($discords),
+            'verification_unavailable' => $verification_unavailable,
         ];
     }
     /** Whether an IP can identify a player rather than a local relay/test connection. */
@@ -2223,8 +2239,11 @@ class Civ13
             $ckeyinfo = $this->ckeyinfo($ckey);
         }
         $embed = $this->createEmbed()->setTitle($ckey);
-        if (isset($this->verifier) && $user = $this->verifier->getVerifiedUser($ckey)) {
-            $embed->setAuthor("{$user->username} ({$user->id})", $user->avatar);
+        try {
+            if (isset($this->verifier) && $user = $this->verifier->getVerifiedUser($ckey)) {
+                $embed->setAuthor("{$user->username} ({$user->id})", $user->avatar);
+            }
+        } catch (VerifierException) { // Hosted verification unavailable: the Verified field says so
         }
         if (! empty($ckeyinfo['ckeys'])) {
             $embed->addFieldValues('Ckeys', implode(', ', array_map(fn ($ckey) => isset($this->ages[$ckey]) ? "$ckey ({$this->ages[$ckey]})" : $ckey, $ckeyinfo['ckeys'])));
@@ -2241,7 +2260,7 @@ class Civ13
         if (! empty($ckeyinfo['ips'])) {
             $embed->addFieldValues('Regions', implode(', ', array_unique(array_map(fn ($ip) => $this->getIpData($ip)['countryCode'] ?? 'unknown', $ckeyinfo['ips']))), true);
         }
-        $embed->addfieldValues('Verified', $ckeyinfo['verified'] ? 'Yes' : 'No');
+        $embed->addfieldValues('Verified', ($ckeyinfo['verification_unavailable'] ?? false) ? 'Unknown (hosted verification unavailable)' : ($ckeyinfo['verified'] ? 'Yes' : 'No'));
         $embed->addfieldValues('Currently Banned', $ckeyinfo['banned'] ? 'Yes' : 'No', true);
         $embed->addfieldValues('Alt Banned', $ckeyinfo['altbanned'] ? 'Yes' : 'No', true);
         $embed->addfieldValues('Ignoring banned alts or new account age', isset($this->permitted[$ckey]) ? 'Yes' : 'No', true);
