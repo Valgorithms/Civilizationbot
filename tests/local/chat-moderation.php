@@ -146,10 +146,10 @@ try {
     }
 
     // ckeyinfo() always returns the keyed shape its callers read, including when nothing is known.
-    $keys = ['ckeys', 'ips', 'cids', 'banned', 'altbanned', 'discords', 'verified'];
+    $keys = ['ckeys', 'ips', 'cids', 'banned', 'altbanned', 'discords', 'verified', 'verification_unavailable'];
     foreach (['', '<@>'] as $blank) {
         $empty = $bot->ckeyinfo($blank);
-        check(array_keys($empty) === $keys && $empty['ckeys'] === [] && $empty['ips'] === [] && $empty['discords'] === [] && $empty['altbanned'] === false && $empty['verified'] === false, 'Empty ckeyinfo lost its shape');
+        check(array_keys($empty) === $keys && $empty['ckeys'] === [] && $empty['ips'] === [] && $empty['discords'] === [] && $empty['altbanned'] === false && $empty['verified'] === false && $empty['verification_unavailable'] === false, 'Empty ckeyinfo lost its shape');
     }
     $bot->players = [['ckey' => 'target', 'ip' => '203.0.113.5', 'cid' => 'cid1', 'date' => '2026-01-01']];
     check($bot->ckeyinfo('target')['verified'] === false, 'Unverified ckey reported as verified');

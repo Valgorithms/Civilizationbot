@@ -1559,9 +1559,15 @@ class GameServer
         if (! isset($this->civ13->verifier)) {
             return false;
         }
-        if ($this->civ13->verifier->getVerifiedItem($ckey)) {
+        try {
+            if ($this->civ13->verifier->getVerifiedItem($ckey)) {
+                return false;
+            } // Whether the ckey is verified
+        } catch (VerifierException $e) { // Verification status is unknown, so never treat the user as unverified
+            $this->logger->warning("Skipped panic bunker check for `$ckey`: {$e->getMessage()}");
+
             return false;
-        } // Whether the ckey is verified
+        }
         if (! @file_exists($this->serverdata) || ! $data = @file_get_contents($this->serverdata)) {
             $this->logger->warning("Unable to open `{$this->serverdata}`");
 

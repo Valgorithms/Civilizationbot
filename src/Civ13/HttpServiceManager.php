@@ -1946,8 +1946,11 @@ class HttpServiceManager
 
                         $gameserver->gameChatWebhookRelay($message, $channel_id, $ckey, true, false);
                         if ($ckey && $ckey !== '(NULL)') {
-                            $this->civ13->moderator->scrutinizeCkey($ckey);
-                            $gameserver->panicCheck($ckey);
+                            // The login is already recorded and relayed; a failed check must not turn it into a 500.
+                            try { $this->civ13->moderator->scrutinizeCkey($ckey); }
+                            catch (\Throwable $e) { $this->logger->warning("Login scrutiny for `$ckey` failed: {$e->getMessage()}"); }
+                            try { $gameserver->panicCheck($ckey); }
+                            catch (\Throwable $e) { $this->logger->warning("Panic bunker check for `$ckey` failed: {$e->getMessage()}"); }
                         }
 
                         return new HttpResponse(HttpResponse::STATUS_OK);
