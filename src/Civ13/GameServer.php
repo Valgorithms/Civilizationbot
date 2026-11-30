@@ -156,6 +156,8 @@ class GameServer
     private array $shardHeartbeats = [];
     /** @var list<array{name?:string, state:string, reason:string, players:list<string>}> Last local observation of every world in the group. */
     private array $worlds = [];
+    /** @var array<string, list<string>> Region name => town titles from the last heartbeat poll (TownListing). */
+    private array $towns = [];
     /** @var array<string, string> Shard region directory => its display name. */
     private array $shardNames = [];
     /** Display name of this server's own world in its group (the group file's region name). */
@@ -440,11 +442,13 @@ class GameServer
         $this->loadRegionGroup();
         $status = ($this->heartbeat ??= new ServerHeartbeat($this->serverdata))->poll();
         $worlds = [['name' => $this->regionName !== '' ? $this->regionName : $this->name, 'state' => $status['state'], 'reason' => $status['reason'], 'players' => self::heartbeatPlayers($status)]];
+        $this->towns = [$worlds[0]['name'] => TownListing::fromServerdata($status['data'])];
         // Shards share the 15-second poll so each heartbeat keeps its own progress evidence.
         $this->shardStatus = [];
         foreach ($this->shardHeartbeats as $directory => $heartbeat) {
             $shard = $this->shardStatus[$directory] = $heartbeat->poll();
             $worlds[] = ['name' => $this->shardNames[$directory] ?? self::regionLabel((string) $directory), 'state' => $shard['state'], 'reason' => $shard['reason'], 'players' => self::heartbeatPlayers($shard)];
+            $this->towns[end($worlds)['name']] = TownListing::fromServerdata($shard['data']);
         }
         // One roster across the group: each ckey once, and a traveller between regions is not dropped.
         $this->worlds = ($this->roster ??= new RegionRoster())->observe($worlds, hrtime(true) / 1e9);
@@ -583,6 +587,16 @@ class GameServer
         [$name, $value] = $this->roster->field($grouped);
 
         return $embed->addFieldValues($name, $value, ! $grouped);
+    }
+
+    /** The "Towns" field: settlements of Village rank or higher in each running region, when any exist. */
+    private function addTownsField(Embed $embed): Embed
+    {
+        if (! $field = TownListing::field($this->towns, count($this->shardHeartbeats) > 0)) {
+            return $embed;
+        }
+
+        return $embed->addFieldValues($field[0], $field[1], false);
     }
 
     /** @return list<string> */
@@ -907,6 +921,7 @@ class GameServer
                 $embed->addFieldValues('Season', $data[10], true);
             }
             $this->addRosterField($embed);
+            $this->addTownsField($embed);
             $embed->addFieldValues(
                 'Participating Players ('.count($players = array_keys($round['players'])).')',
                 $players
@@ -2296,6 +2311,7 @@ class GameServer
         }
         if ($this->shardHeartbeats) { // Every region of the group, grouped by region
             $this->addRosterField($embed);
+            $this->addTownsField($embed);
         } elseif (isset($data['ckey_list'])) { // Player list
             $players = explode('&', $data['ckey_list']);
             $players = array_filter(array_map(fn ($player) => Civ13::sanitizeInput($player), $players));
@@ -2303,6 +2319,9 @@ class GameServer
                 $players_list = 'N/A';
             }
             $embed->addFieldValues('Players ('.count($players).')', $players_list, true);
+        }
+        if (! $this->shardHeartbeats) {
+            $this->addTownsField($embed);
         }
         if (isset($data['season'])) {
             $embed->addFieldValues('Season', $data['season'], true);
