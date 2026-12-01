@@ -27,7 +27,6 @@ final class HostedDiscord extends Discord\Discord {
 }
 final class HostedRoleMember extends Discord\Parts\User\Member {
     public array $writes = [];
-    public function __construct() {}
     public function addRole($role, ?string $reason = null): React\Promise\PromiseInterface {
         $this->writes[] = ['add', $role, $reason];
         return React\Promise\resolve($this);
@@ -110,7 +109,7 @@ $empty=new Civ13\HostedVerificationSnapshot();$state=null;$empty->refresh(static
 $profile=['options'=>['role_ids'=>[],'channel_ids'=>[]],'gitdir'=>__DIR__,'state_dir'=>__DIR__,'verification_source'=>['url'=>Civ13\HostedVerificationSource::URL,'mode'=>'read-only']];
 check(Civ13\PortableProfile::runtimeOptions($profile)['verification_read_only']);
 foreach(['http://localhost/verified','http://civ13.com:55555/verified?token=x','https://other.invalid/verified'] as $url) { $profile['verification_source']['url']=$url;rejects(fn()=>Civ13\PortableProfile::runtimeOptions($profile)); }
-$roleMember = new HostedRoleMember();
+$roleMember = (new ReflectionClass(HostedRoleMember::class))->newInstanceWithoutConstructor();
 // A fresh or stale replica must never acquire role-write access.
 $bot->verifier = $verifier;
 check(!$bot->canWriteDiscordRoles());
