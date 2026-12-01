@@ -207,7 +207,7 @@ class Verifier
 
         return ($this->endpoint->getIndex($member->id) === false)
             ? null
-            : $member->setroles([$this->civ13->role_ids['SS14 Verified']], 'SS14 verified join');
+            : $this->civ13->replaceDiscordRoles($member, [$this->civ13->role_ids['SS14 Verified']], 'SS14 verified join');
     }
 
     /** The verified record matching `$key` => `$value` (e.g. `discord`, `ss14`), or null. */

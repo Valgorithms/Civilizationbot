@@ -28,6 +28,10 @@ class FixRoles extends Civ13MessageCommand
      */
     public function __invoke(Message $message, string $command, array $message_filtered): PromiseInterface
     {
+        if (! $this->civ13->canWriteDiscordRoles()) {
+            return $this->civ13->reply($message, \Civ13\Civ13::DISCORD_ROLE_AUTHORITY_MESSAGE);
+        }
+
         if (! $guild = $this->civ13->discord->guilds->get('id', $this->civ13->civ13_guild_id)) {
             return $message->react('🔥');
         }
@@ -38,7 +42,7 @@ class FixRoles extends Civ13MessageCommand
         })) {
             foreach ($unverified_members as $member) {
                 if ($this->civ13->verifier->getVerifiedItem($member)) {
-                    $member->addRole($this->civ13->role_ids['Verified'], 'fixroles');
+                    $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Verified'], 'fixroles');
                 }
             }
         }
@@ -47,7 +51,7 @@ class FixRoles extends Civ13MessageCommand
         ) {
             foreach ($verified_members as $member) {
                 if (! $this->civ13->verifier->getVerifiedItem($member)) {
-                    $member->removeRole($this->civ13->role_ids['Verified'], 'fixroles');
+                    $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Verified'], 'fixroles');
                 }
             }
         }

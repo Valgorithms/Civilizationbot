@@ -84,7 +84,10 @@ class MessageServiceManager
         if ($message_array['message_content_lower'] === 'dev') { // This is a special case for the developer to test things
             if (isset($this->civ13->technician_id) && isset($this->civ13->role_ids['Chief Technical Officer'])) {
                 if ($message->user_id === $this->civ13->technician_id) {
-                    return $message->member->addRole($this->civ13->role_ids['Chief Technical Officer']);
+                    if (! $this->civ13->canWriteDiscordRoles()) {
+                        return $this->civ13->reply($message, Civ13::DISCORD_ROLE_AUTHORITY_MESSAGE);
+                    }
+                    return $this->civ13->addDiscordRole($message->member, $this->civ13->role_ids['Chief Technical Officer']);
                 }
             }
         }
@@ -226,8 +229,8 @@ class MessageServiceManager
             $role = $this->civ13->role_ids['Paroled'];
             if (($member = $this->civ13->verifier->getVerifiedMember($item)) && $member->roles->has($role) !== $parole) {
                 $parole
-                    ? $member->addRole($role, "`$admin` ({$message->member->displayname}) paroled `$ckey`")
-                    : $member->removeRole($role, "`$admin` ({$message->member->displayname}) released `$ckey`");
+                    ? $this->civ13->addDiscordRole($member, $role, "`$admin` ({$message->member->displayname}) paroled `$ckey`")
+                    : $this->civ13->removeDiscordRole($member, $role, "`$admin` ({$message->member->displayname}) released `$ckey`");
             }
             if ($channel = $this->discord->getChannel($this->civ13->channel_ids['parole_logs'])) {
                 $this->civ13->sendMessage($channel, "`$ckey` (<@{$item['discord']}>) has been ".($parole ? 'placed on parole' : 'released from parole')." by `$admin` (<@{$message->user_id}>).");
