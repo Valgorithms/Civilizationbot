@@ -25,6 +25,36 @@ final class HostedDiscord extends Discord\Discord {
     public function __construct(private React\EventLoop\LoopInterface $testLoop) {}
     public function getLoop(): React\EventLoop\LoopInterface { return $this->testLoop; }
 }
+final class HostedRoleMember extends Discord\Parts\User\Member {
+    public array $writes = [];
+    public function __construct() {}
+    public function addRole($role, ?string $reason = null): React\Promise\PromiseInterface {
+        $this->writes[] = ['add', $role, $reason];
+        return React\Promise\resolve($this);
+    }
+    public function removeRole($role, ?string $reason = null): React\Promise\PromiseInterface {
+        $this->writes[] = ['remove', $role, $reason];
+        return React\Promise\resolve($this);
+    }
+    public function setRoles($roles, ?string $reason = null): React\Promise\PromiseInterface {
+        $this->writes[] = ['replace', $roles, $reason];
+        return React\Promise\resolve($this);
+    }
+}
+function exerciseRoleWrites(Civ13\Civ13 $bot, HostedRoleMember $member): void {
+    foreach ([
+        $bot->addDiscordRole($member, '123', 'role test'),
+        $bot->removeDiscordRole($member, '123', 'role test'),
+        $bot->replaceDiscordRoles($member, ['456'], 'role test'),
+    ] as $promise) {
+        $called = false;
+        $promise->then(static function ($value) use (&$called, $member): void {
+            check($value === $member);
+            $called = true;
+        });
+        check($called);
+    }
+}
 $bot=(new ReflectionClass(Civ13\Civ13::class))->newInstanceWithoutConstructor();
 $bot->loop=new React\EventLoop\StreamSelectLoop(); $bot->discord=new HostedDiscord($bot->loop);
 $bot->logger=new Monolog\Logger('offline-hosted',[new Monolog\Handler\NullHandler()]);
@@ -80,5 +110,37 @@ $empty=new Civ13\HostedVerificationSnapshot();$state=null;$empty->refresh(static
 $profile=['options'=>['role_ids'=>[],'channel_ids'=>[]],'gitdir'=>__DIR__,'state_dir'=>__DIR__,'verification_source'=>['url'=>Civ13\HostedVerificationSource::URL,'mode'=>'read-only']];
 check(Civ13\PortableProfile::runtimeOptions($profile)['verification_read_only']);
 foreach(['http://localhost/verified','http://civ13.com:55555/verified?token=x','https://other.invalid/verified'] as $url) { $profile['verification_source']['url']=$url;rejects(fn()=>Civ13\PortableProfile::runtimeOptions($profile)); }
-echo "PASS asynchronous hosted GET, real setup, legacy write/listener barriers, stale lookup/role-timer denial, concurrent coalescing and unrelated timer progress, bounded retry, schema/size/identity/removal/empty contracts\n";
+$roleMember = new HostedRoleMember();
+// A fresh or stale replica must never acquire role-write access.
+$bot->verifier = $verifier;
+check(!$bot->canWriteDiscordRoles());
+$bot->enabled_gameservers = [new class {
+    public function bancheck(string $ckey, bool $bypass, bool $useCache): bool { return $ckey === 'fixtureplayer'; }
+    public function permabancheck(string $ckey): bool { return $ckey === 'fixtureplayer'; }
+}];
+check($bot->bancheck('fixtureplayer') && !$bot->bancheck('otherplayer'));
+check($bot->permabancheck('fixtureplayer') && !$bot->permabancheck('otherplayer'));
+exerciseRoleWrites($bot, $roleMember);
+check($roleMember->writes === []);
+$standalone = (new ReflectionClass(Civ13\Civ13::class))->newInstanceWithoutConstructor();
+$standalone->portable_state_dir = __DIR__;
+check(!$standalone->canWriteDiscordRoles());
+exerciseRoleWrites($standalone, $roleMember);
+$standalone->addRoles($roleMember, '123');
+$standalone->removeRoles($roleMember, '123');
+$standalone->setRoles($roleMember, '123', '456');
+check($roleMember->writes === []);
+$standalone->portable_state_dir = '';
+$standalone->options['verification_read_only'] = true;
+exerciseRoleWrites($standalone, $roleMember);
+check($roleMember->writes === []);
+$standalone->options['verification_read_only'] = false;
+check($standalone->canWriteDiscordRoles());
+exerciseRoleWrites($standalone, $roleMember);
+check($roleMember->writes === [
+    ['add', '123', 'role test'],
+    ['remove', '123', 'role test'],
+    ['replace', ['456'], 'role test'],
+]);
+echo "PASS asynchronous hosted GET, real setup, legacy write/listener and Discord role authority barriers, stale lookup/role-timer denial, concurrent coalescing and unrelated timer progress, bounded retry, schema/size/identity/removal/empty contracts\n";
 require __DIR__.'/../local/verification-authority.php';

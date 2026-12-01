@@ -27,11 +27,15 @@ class ApproveMe extends Civ13MessageCommand
      */
     public function __invoke(Message $message, string $command, array $message_filtered): PromiseInterface
     {
+        if (! $this->civ13->canWriteDiscordRoles()) {
+            return $this->civ13->reply($message, \Civ13\Civ13::DISCORD_ROLE_AUTHORITY_MESSAGE);
+        }
+
         if (isset($this->civ13->role_ids['Verified']) && $message->member->roles->has($this->civ13->role_ids['Verified'])) {
             return $this->civ13->reply($message, 'You already have the verification role!');
         }
         if ($item = $this->civ13->verifier->getVerifiedItem($message->author)) {
-            return $message->member->setRoles([$this->civ13->role_ids['Verified']], "approveme {$item['ss13']}")
+            return $this->civ13->replaceDiscordRoles($message->member, [$this->civ13->role_ids['Verified']], "approveme {$item['ss13']}")
                 ->then(static fn () => $message->react('👍'));
         }
         if (! $ckey = self::messageWithoutCommand($command, $message_filtered, true, true)) {

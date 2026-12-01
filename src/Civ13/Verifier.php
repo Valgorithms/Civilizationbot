@@ -324,16 +324,16 @@ class Verifier
                 $banned = $this->civ13->bancheck($item['ss13'], true);
                 $paroled = isset($this->civ13->paroled[$item['ss13']]);
                 if ($banned && $paroled) {
-                    return $member->setroles([$this->civ13->role_ids['Verified'], $this->civ13->role_ids['Banished'], $this->civ13->role_ids['Paroled']], "bancheck join {$item['ss13']}");
+                    return $this->civ13->replaceDiscordRoles($member, [$this->civ13->role_ids['Verified'], $this->civ13->role_ids['Banished'], $this->civ13->role_ids['Paroled']], "bancheck join {$item['ss13']}");
                 }
                 if ($banned) {
-                    return $member->setroles([$this->civ13->role_ids['Verified'], $this->civ13->role_ids['Banished']], "bancheck join {$item['ss13']}");
+                    return $this->civ13->replaceDiscordRoles($member, [$this->civ13->role_ids['Verified'], $this->civ13->role_ids['Banished']], "bancheck join {$item['ss13']}");
                 }
                 if ($paroled) {
-                    return $member->setroles([$this->civ13->role_ids['Verified'], $this->civ13->role_ids['Paroled']], "parole join {$item['ss13']}");
+                    return $this->civ13->replaceDiscordRoles($member, [$this->civ13->role_ids['Verified'], $this->civ13->role_ids['Paroled']], "parole join {$item['ss13']}");
                 }
 
-                return $member->setroles([$this->civ13->role_ids['Verified']], "verified join {$item['ss13']}");
+                return $this->civ13->replaceDiscordRoles($member, [$this->civ13->role_ids['Verified']], "verified join {$item['ss13']}");
             }
         }
         if ($send_welcome_message) {
@@ -521,7 +521,7 @@ class Verifier
         }
         if (! isset($this->civ13->permitted[$ckey]) && $this->civ13->permabancheck($ckey)) {
             if ($m && ! $m->roles->has($this->civ13->role_ids['Permabanished'])) {
-                $m->addRole($this->civ13->role_ids['Permabanished'], "permabancheck $ckey");
+                $this->civ13->addDiscordRole($m, $this->civ13->role_ids['Permabanished'], "permabancheck $ckey");
             }
             if (isset($ban_appeals)) {
                 $this->civ13->then(
@@ -534,7 +534,7 @@ class Verifier
         }
         if (isset($this->civ13->softbanned[$ckey]) || isset($this->civ13->softbanned[$discord_id])) {
             if ($m && ! $m->roles->has($this->civ13->role_ids['Permabanished'])) {
-                $m->addRole($this->civ13->role_ids['Permabanished'], "permabancheck $ckey");
+                $this->civ13->addDiscordRole($m, $this->civ13->role_ids['Permabanished'], "permabancheck $ckey");
             }
             if (isset($ban_appeals)) {
                 $this->civ13->then(
@@ -547,7 +547,7 @@ class Verifier
         }
         if ($this->get('discord', $discord_id)) {
             if (($member = $this->civ13->discord->guilds->get('id', $this->civ13->civ13_guild_id)->members->get('id', $discord_id)) && ! $member->roles->has($this->civ13->role_ids['Verified'])) {
-                $member->setRoles([$this->civ13->role_ids['Verified']], "approveme join $ckey");
+                $this->civ13->replaceDiscordRoles($member, [$this->civ13->role_ids['Verified']], "approveme join $ckey");
             }
 
             return 'You are already verified!';
@@ -693,21 +693,21 @@ class Verifier
                     $this->civ13->__panicUnban($ckey);
                     $error .= ' and the panic bunker ban removed.';
                     if (! $member->roles->has($this->civ13->role_ids['Verified'])) {
-                        $member->addRole($this->civ13->role_ids['Verified'], "approveme verified ($ckey)");
+                        $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Verified'], "approveme verified ($ckey)");
                     }
                     if ($channel) {
                         $this->civ13->sendMessage($channel, "Verified and removed the panic bunker ban from $member (`$ckey` - {$this->civ13->ages[$ckey]}).");
                     }
                 } elseif ($this->civ13->bancheck($ckey, true)) {
                     if (! $member->roles->has($this->civ13->role_ids['Verified'])) {
-                        $member->setroles([$this->civ13->role_ids['Verified'], $this->civ13->role_ids['Banished']], "approveme verified ($ckey)");
+                        $this->civ13->replaceDiscordRoles($member, [$this->civ13->role_ids['Verified'], $this->civ13->role_ids['Banished']], "approveme verified ($ckey)");
                     }
                     if ($channel) {
                         $this->civ13->sendMessage($channel, "Added the banished role to $member (`$ckey` - {$this->civ13->ages[$ckey]}).");
                     }
                 } else {
                     if (! $member->roles->has($this->civ13->role_ids['Verified'])) {
-                        $member->addRole($this->civ13->role_ids['Verified'], "approveme verified ($ckey)");
+                        $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Verified'], "approveme verified ($ckey)");
                     }
                     if ($channel) {
                         $this->civ13->sendMessage($channel, "Verified $member. (`$ckey`".((isset($this->civ13->ages[$ckey])) ? " - {$this->civ13->ages[$ckey]})" : ')'));
@@ -741,7 +741,7 @@ class Verifier
                 if (! $m = $this->getVerifiedMember($member)) {
                     break;
                 }
-                $m->addRole($this->civ13->role_ids['Verified'], "approveme verified ($ckey)");
+                $this->civ13->addDiscordRole($m, $this->civ13->role_ids['Verified'], "approveme verified ($ckey)");
                 break;
             case 404:
                 $error = 'The website could not be found or is misconfigured. Please try again later.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
@@ -826,7 +826,7 @@ class Verifier
                     }
                     foreach ($members as $member) {
                         if (isset($this->civ13->role_ids['Verified']) && $member->roles->has($this->civ13->role_ids['Verified'])) {
-                            $member->setRoles([], "unverified ($id)");
+                            $this->civ13->replaceDiscordRoles($member, [], "unverified ($id)");
                         }
                     }
                     if ($channel = isset($this->civ13->channel_ids['staff_bot']) ? $this->civ13->discord->getChannel($this->civ13->channel_ids['staff_bot']) : null) {
@@ -1002,14 +1002,14 @@ class Verifier
                         }
                     }
                     if ($member && ! $member->roles->has($this->civ13->role_ids['Verified'])) {
-                        $member->setRoles([$this->civ13->role_ids['Verified']], "Provisional verification `$ckey`");
+                        $this->civ13->replaceDiscordRoles($member, [$this->civ13->role_ids['Verified']], "Provisional verification `$ckey`");
                     }
 
                     return true;
                 }
                 if ($member = $this->civ13->discord->guilds->get('id', $this->civ13->civ13_guild_id)->members->get('id', $discord_id)) {
                     if ($member->roles->has($this->civ13->role_ids['Verified'])) {
-                        $member->setRoles([], 'Provisional verification failed');
+                        $this->civ13->replaceDiscordRoles($member, [], 'Provisional verification failed');
                     }
                 }
                 $this->provisional->pull($ckey);

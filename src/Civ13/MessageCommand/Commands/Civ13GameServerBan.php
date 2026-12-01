@@ -55,9 +55,9 @@ class Civ13GameServerBan extends Civ13GameServerMessageCommand
         }
         $arr = ['ckey' => $split_message[0], 'duration' => $split_message[1], 'reason' => $split_message[2]." Appeal at {$this->civ13->discord_formatted}"];
         $result = $this->civ13->ban($arr, $this->authorCkey($message), $this->gameserver->key);
-        if ($member = $this->civ13->verifier->getVerifiedMember($split_message[0])) {
+        if ($this->civ13->canWriteDiscordRoles() && $member = $this->civ13->verifier->getVerifiedMember($split_message[0])) {
             if (! $member->roles->has($this->civ13->role_ids['Banished'])) {
-                $member->addRole($this->civ13->role_ids['Banished'], $result);
+                $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Banished'], $result);
             }
         }
 

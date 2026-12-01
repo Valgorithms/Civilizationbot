@@ -727,12 +727,12 @@ class Slash
                     $content .= "No bans were found for `{$item['ss13']}`.".PHP_EOL;
                     if ($member = $this->civ13->verifier->getVerifiedMember($item['ss13'])) {
                         if ($member->roles->has($this->civ13->role_ids['Banished'])) {
-                            $member->removeRole($this->civ13->role_ids['Banished']);
+                            $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Banished']);
                         }
                     }
                 } elseif ($member = $this->civ13->verifier->getVerifiedMember($item['ss13'])) {
                     if (! $member->roles->has($this->civ13->role_ids['Banished'])) {
-                        $member->addRole($this->civ13->role_ids['Banished']);
+                        $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Banished']);
                     }
                 }
                 if (strlen($content) <= 2000) {
@@ -821,7 +821,7 @@ class Slash
             $admin = $this->civ13->verifier->getVerifiedItem($interaction->user->id)['ss13'];
             if ($member = $this->civ13->verifier->getVerifiedMember($item)) {
                 if (! $member->roles->has($this->civ13->role_ids['Paroled'])) {
-                    $member->addRole($this->civ13->role_ids['Paroled'], "`$admin` ({$interaction->user->username}) paroled `$ckey`");
+                    $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Paroled'], "`$admin` ({$interaction->user->username}) paroled `$ckey`");
                 }
             }
             if ($channel = $this->discord->getChannel($this->civ13->channel_ids['parole_logs'])) {
@@ -839,7 +839,7 @@ class Slash
             $admin = $this->civ13->verifier->getVerifiedItem($interaction->user->id)['ss13'];
             if ($member = $this->civ13->verifier->getVerifiedMember($item)) {
                 if ($member->roles->has($this->civ13->role_ids['Paroled'])) {
-                    $member->removeRole($this->civ13->role_ids['Paroled'], "`$admin` ({$interaction->user->username}) released `$ckey`");
+                    $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Paroled'], "`$admin` ({$interaction->user->username}) released `$ckey`");
                 }
             }
             if ($channel = $this->discord->getChannel($this->civ13->channel_ids['parole_logs'])) {
@@ -973,6 +973,10 @@ class Slash
         );
 
         $this->discord->listenCommand('join_campaign', function (Interaction $interaction): PromiseInterface {
+            if (! $this->civ13->canWriteDiscordRoles()) {
+                return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent(Civ13::DISCORD_ROLE_AUTHORITY_MESSAGE), true);
+            }
+
             //return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('Factions are not ready to be assigned yet'), true);
             if (! $this->civ13->verifier->getVerifiedItem($interaction->member->id)) {
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('You are either not currently verified with a byond username or do not exist in the cache yet'), true);
@@ -990,12 +994,16 @@ class Slash
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('No factions are currently available'), true);
             }
             $selectedRoles = array_keys($roleCounts, min($roleCounts)); // Get the role(s) with the lowest member count
-            $interaction->member->addRole($selectedRole = $selectedRoles[array_rand($selectedRoles)]);
+            $this->civ13->addDiscordRole($interaction->member, $selectedRole = $selectedRoles[array_rand($selectedRoles)]);
 
             return $this->respondWithMessage($interaction, Civ13::createBuilder(true)->setContent("You've been assigned to <@&$selectedRole>"), true);
         });
 
         $this->discord->listenCommand('assign_faction', function (Interaction $interaction): PromiseInterface {
+            if (! $this->civ13->canWriteDiscordRoles()) {
+                return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent(Civ13::DISCORD_ROLE_AUTHORITY_MESSAGE), true);
+            }
+
             if (! $interaction->member->roles->has($this->civ13->role_ids['Faction Organizer'])) {
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('You do not have permission to assign factions!'), true);
             }
@@ -1088,7 +1096,7 @@ class Slash
                 }
                 if ($this->civ13->verifier->get('discord', $interaction->member->id)) {
                     return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('You are already verified! Your roles are being restored.'), true)->then(
-                        fn (): PromiseInterface => $interaction->member->setRoles([$this->civ13->role_ids['Verified']], 'approveme in-game (already verified)')
+                        fn (): PromiseInterface => $this->civ13->replaceDiscordRoles($interaction->member, [$this->civ13->role_ids['Verified']], 'approveme in-game (already verified)')
                     );
                 }
 
@@ -1112,7 +1120,7 @@ class Slash
             }
 
             return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("Welcome to {$interaction->member->guild->name}}! Your roles have been set and you should now have access to the rest of the server."), true)->then(
-                fn (): PromiseInterface => $interaction->member->setRoles([$this->civ13->role_ids['Verified']], "approveme {$item['ss13']}")
+                fn (): PromiseInterface => $this->civ13->replaceDiscordRoles($interaction->member, [$this->civ13->role_ids['Verified']], "approveme {$item['ss13']}")
             );
         });
 

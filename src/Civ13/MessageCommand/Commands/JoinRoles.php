@@ -28,6 +28,10 @@ class JoinRoles extends Civ13MessageCommand
      */
     public function __invoke(Message $message, string $command, array $message_filtered): PromiseInterface
     {
+        if (! $this->civ13->canWriteDiscordRoles()) {
+            return $this->civ13->reply($message, \Civ13\Civ13::DISCORD_ROLE_AUTHORITY_MESSAGE);
+        }
+
         $this->civ13->verifier->getVerified();
         foreach ($this->civ13->verifier->provisional as $item) {
             $this->civ13->verifier->provisionalRegistration($item['ss13'], $item['discord']);

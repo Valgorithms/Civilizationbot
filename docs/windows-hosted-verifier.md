@@ -44,7 +44,11 @@ older than 30 minutes cannot authorize even if the periodic callback is late.
 
 Read-only mode does not register the legacy verifier's member/thread mutation
 listeners, approve guild join requests or run verification-driven role/ban
-timers. It does not synchronize Discord roles. Registration, token challenges,
+timers. Portable instances cannot add, remove, or replace Discord member roles,
+including indirect ban-check, game moderation, and faction command paths.
+The official hosted CivilizationBot owns those writes. A local game moderation
+action can still change local game state, but does not apply a Discord role;
+use the hosted bot for Discord role changes. Registration, token challenges,
 provisioning and deletion are rejected before local or remote writes. Direct
 users to the primary hosted bot to complete or change verification. Other bot
 commands retain their existing authorization checks; this mode grants none.

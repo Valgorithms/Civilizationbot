@@ -345,6 +345,10 @@ final class Panels
 
     private function refreshRoles(Interaction $i): PromiseInterface
     {
+        if (! $this->civ13->canWriteDiscordRoles()) {
+            return $i->respondWithMessage($this->plain(Civ13::DISCORD_ROLE_AUTHORITY_MESSAGE), true);
+        }
+
         $item = $this->civ13->verifier->get('discord', $i->member->id);
         if (! $item) {
             return $i->respondWithMessage($this->plain('You are not verified, so there are no roles to sync.'), true);
@@ -393,6 +397,10 @@ final class Panels
 
     private function joinCampaign(Interaction $i): PromiseInterface
     {
+        if (! $this->civ13->canWriteDiscordRoles()) {
+            return $i->respondWithMessage($this->plain(Civ13::DISCORD_ROLE_AUTHORITY_MESSAGE), true);
+        }
+
         if (! $this->civ13->verifier->getVerifiedItem($i->member->id)) {
             return $i->respondWithMessage($this->plain('You must verify first.'), true);
         }
@@ -410,7 +418,7 @@ final class Panels
         }
         $lowest = array_keys($counts, min($counts), true);
         $chosen = $lowest[array_rand($lowest)];
-        $i->member->addRole($chosen);
+        $this->civ13->addDiscordRole($i->member, $chosen);
 
         return $i->respondWithMessage($this->plain("You have joined <@&{$chosen}>."), true);
     }

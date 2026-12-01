@@ -1098,6 +1098,32 @@ class Civ13
     {
         $this->discord->updatePresence($activity, false, $state);
     }
+    public const DISCORD_ROLE_AUTHORITY_MESSAGE = 'Discord roles are managed by the primary CivilizationBot on civ13.com.';
+
+    /** Only the hosted bot can write roles. Replica freshness never grants write authority. */
+    public function canWriteDiscordRoles(): bool
+    {
+        return $this->portable_state_dir === ''
+            && ! ($this->options['verification_read_only'] ?? false)
+            && ! (isset($this->verifier->readOnly) && $this->verifier->readOnly);
+    }
+
+    /** Skip Discord side effects on replicas while preserving read-only checks and game moderation. */
+    public function addDiscordRole(Member $member, mixed $role, ?string $reason = null): PromiseInterface
+    {
+        return $this->canWriteDiscordRoles() ? $member->addRole($role, $reason) : resolve($member);
+    }
+
+    public function removeDiscordRole(Member $member, mixed $role, ?string $reason = null): PromiseInterface
+    {
+        return $this->canWriteDiscordRoles() ? $member->removeRole($role, $reason) : resolve($member);
+    }
+
+    public function replaceDiscordRoles(Member $member, mixed $roles, ?string $reason = null): PromiseInterface
+    {
+        return $this->canWriteDiscordRoles() ? $member->setRoles($roles, $reason) : resolve($member);
+    }
+
     /**
      * Removes specified roles from a member.
      *
@@ -1111,17 +1137,21 @@ class Civ13
         Collection|array|Role|string|int $roles,
         bool                             $patch = true
     ): PromiseInterface {
+        if (! $this->canWriteDiscordRoles()) {
+            return resolve($member);
+        }
+
         if (! $role_ids = array_filter(self::__rolesToIdArray($roles), fn ($role_id) => $member->roles->has($role_id))) {
             return resolve($member);
         }
 
         return $patch
             ? ((($new_roles = $member->roles->filter(static fn (Role $role) => ! in_array($role->id, $role_ids))) !== $member->roles)
-                    ? $member->setRoles($new_roles->toArray())
+                    ? $this->replaceDiscordRoles($member, $new_roles->toArray())
                     : resolve($member))
             : array_reduce(
                 $role_ids,
-                fn ($promise, $role_id) => $promise->then(static fn () => $member->removeRole($role_id)),
+                fn ($promise, $role_id) => $promise->then(fn () => $this->removeDiscordRole($member, $role_id)),
                 resolve($member) // Each role is removed exactly once, in order
             )
                     ->then(static fn () => $member->guild->members->get('id', $member->id));
@@ -1139,12 +1169,17 @@ class Civ13
         Collection|array|Role|string|int $roles,
         bool                             $patch = true
     ): PromiseInterface {
+        if (! $this->canWriteDiscordRoles()) {
+            return resolve($member);
+        }
+
         if (! $role_ids = array_filter(self::__rolesToIdArray($roles), fn ($role_id) => ! $member->roles->has($role_id))) {
             return resolve($member);
         }
 
         return $patch
-            ? $member->setRoles(
+            ? $this->replaceDiscordRoles(
+                $member,
                 array_merge(
                     $member->roles
                     ->map(fn ($role) => $role->id)
@@ -1154,7 +1189,7 @@ class Civ13
             )
             : array_reduce(
                 $role_ids,
-                fn ($promise, $role_id) => $promise->then(static fn () => $member->addRole($role_id)),
+                fn ($promise, $role_id) => $promise->then(fn () => $this->addDiscordRole($member, $role_id)),
                 resolve($member) // Each role is added exactly once, in order
             )
                         ->then(static fn () => $member->guild->members->get('id', $member->id));
@@ -1173,6 +1208,10 @@ class Civ13
         Collection|array|Role|string|int $add_roles = [],
         Collection|array|Role|string|int $remove_roles = []
     ): PromiseInterface {
+        if (! $this->canWriteDiscordRoles()) {
+            return resolve($member);
+        }
+
         $add_roles = array_filter(self::__rolesToIdArray($add_roles), static fn ($role_id) => ! $member->roles->has($role_id));
         $remove_roles = array_filter(self::__rolesToIdArray($remove_roles), static fn ($role_id) => $member->roles->has($role_id));
         if (! $add_roles && ! $remove_roles) {
@@ -1183,7 +1222,7 @@ class Civ13
             $current[] = (string) $role->id;
         }
 
-        return $member->setRoles(array_values(array_unique(array_diff(array_merge($current, $add_roles), $remove_roles))));
+        return $this->replaceDiscordRoles($member, array_values(array_unique(array_diff(array_merge($current, $add_roles), $remove_roles))));
     }
     /**
      * Convert roles to an array of role IDs.
@@ -1812,13 +1851,13 @@ class Civ13
                 }
                 //$this->logger->debug("Checking bans for {$item['ss13']}...");
                 if (($banned = $this->bancheck($item['ss13'], true, false)) && ! ($member->roles->has($this->role_ids['Banished']) || $member->roles->has($this->role_ids['Permabanished']))) {
-                    $member->addRole($this->role_ids['Banished'], 'bancheck timer');
+                    $this->addDiscordRole($member, $this->role_ids['Banished'], 'bancheck timer');
                     if (isset($this->channel_ids['staff_bot']) && $channel = $this->discord->getChannel($this->channel_ids['staff_bot'])) {
                         $this->sendMessage($channel, "Added the banished role to $member.");
                     }
                 } elseif (! $banned && ($member->roles->has($this->role_ids['Banished']) || $member->roles->has($this->role_ids['Permabanished']))) {
-                    $member->removeRole($this->role_ids['Banished'], 'bancheck timer');
-                    $member->removeRole($this->role_ids['Permabanished'], 'bancheck timer');
+                    $this->removeDiscordRole($member, $this->role_ids['Banished'], 'bancheck timer');
+                    $this->removeDiscordRole($member, $this->role_ids['Permabanished'], 'bancheck timer');
                     if (isset($this->channel_ids['staff_bot']) && $channel = $this->discord->getChannel($this->channel_ids['staff_bot'])) {
                         $this->sendMessage($channel, "Removed the banished role from $member.");
                     }
@@ -1845,13 +1884,13 @@ class Civ13
             return false;
         }
         $banned = array_reduce($this->enabled_gameservers, fn ($carry, $gameserver) => $carry || $gameserver->bancheck($ckey, false, $use_cache), false);
-        if ($bypass || ! isset($this->verifier) || ! $member = $this->verifier->getVerifiedMember($ckey)) {
+        if ($bypass || ! $this->canWriteDiscordRoles() || ! isset($this->verifier) || ! $member = $this->verifier->getVerifiedMember($ckey)) {
             return $banned;
         }
         if ($banned && ! $member->roles->has($this->role_ids['Banished']) && ! $member->roles->has($this->role_ids['Admin'])) {
-            $member->addRole($this->role_ids['Banished'], "bancheck ($ckey)");
+            $this->addDiscordRole($member, $this->role_ids['Banished'], "bancheck ($ckey)");
         } elseif (! $banned && $member->roles->has($this->role_ids['Banished'])) {
-            $member->removeRole($this->role_ids['Banished'], "bancheck ($ckey)");
+            $this->removeDiscordRole($member, $this->role_ids['Banished'], "bancheck ($ckey)");
         }
 
         return $banned;
@@ -1876,13 +1915,13 @@ class Civ13
             return false;
         }
         $permabanned = array_reduce($this->enabled_gameservers, fn ($carry, $gameserver) => $carry || $gameserver->permabancheck($ckey), false);
-        if ($bypass || ! isset($this->verifier) || ! $member = $this->verifier->getVerifiedMember($ckey)) {
+        if ($bypass || ! $this->canWriteDiscordRoles() || ! isset($this->verifier) || ! $member = $this->verifier->getVerifiedMember($ckey)) {
             return $permabanned;
         }
         if ($permabanned && ! $member->roles->has($this->role_ids['Permabanished']) && ! $member->roles->has($this->role_ids['Admin'])) {
-            $member->setRoles([$this->role_ids['Banished'], $this->role_ids['Permabanished']], "permabancheck ($ckey)");
+            $this->replaceDiscordRoles($member, [$this->role_ids['Banished'], $this->role_ids['Permabanished']], "permabancheck ($ckey)");
         } elseif (! $permabanned && $member->roles->has($this->role_ids['Permabanished'])) {
-            $member->removeRole($this->role_ids['Permabanished'], "permabancheck ($ckey)");
+            $this->removeDiscordRole($member, $this->role_ids['Permabanished'], "permabancheck ($ckey)");
         }
 
         return $permabanned;
@@ -1963,12 +2002,12 @@ class Civ13
             }
             $array['ckey'] = $item['ss13'];
         }
-        if (isset($this->verifier) && $member = $this->verifier->getVerifiedMember($array['ckey'])) {
+        if ($this->canWriteDiscordRoles() && isset($this->verifier) && $member = $this->verifier->getVerifiedMember($array['ckey'])) {
             if (! $member->roles->has($this->role_ids['Banished'])) {
                 if (! $permanent) {
-                    $member->addRole($this->role_ids['Banished'], "Banned for {$array['duration']} with the reason {$array['reason']}");
+                    $this->addDiscordRole($member, $this->role_ids['Banished'], "Banned for {$array['duration']} with the reason {$array['reason']}");
                 } else {
-                    $member->setRoles([$this->role_ids['Banished'], $this->role_ids['Permabanished']], "Banned for {$array['duration']} with the reason {$array['reason']}");
+                    $this->replaceDiscordRoles($member, [$this->role_ids['Banished'], $this->role_ids['Permabanished']], "Banned for {$array['duration']} with the reason {$array['reason']}");
                 }
             }
         }

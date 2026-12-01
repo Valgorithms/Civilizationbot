@@ -115,17 +115,17 @@ class BanCheck extends Civ13MessageCommand
      */
     protected function updateBanished(bool $found, string $ckey): ?PromiseInterface
     {
-        if (! isset($this->civ13->role_ids['Banished'])) {
+        if (! $this->civ13->canWriteDiscordRoles() || ! isset($this->civ13->role_ids['Banished'])) {
             return null;
         }
         if (! $member = $this->civ13->verifier->getVerifiedMember($ckey)) {
             return null;
         }
         if ($found && ! $member->roles->has($this->civ13->role_ids['Banished'])) {
-            return $member->addRole($this->civ13->role_ids['Banished']);
+            return $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Banished']);
         }
 
-        //if (! $found && $member->roles->has($this->civ13->role_ids['Banished'])) return $member->removeRole($this->civ13->role_ids['Banished']); // They might be banned on a disabled server
+        //if (! $found && $member->roles->has($this->civ13->role_ids['Banished'])) return $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Banished']); // They might be banned on a disabled server
         return null;
     }
 }
