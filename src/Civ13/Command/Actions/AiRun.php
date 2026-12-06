@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace Civ13\Command\Actions;
 
 use Civ13\Command\BaseAction;
+use Civ13\Command\CharacterSlots;
+use Civ13\Command\Completes;
 use Civ13\Command\Invocation;
 use Civ13\Command\Param;
 use Civ13\Command\Reply;
@@ -27,12 +29,22 @@ use function React\Promise\resolve;
  * `/civ ai run <slot> <job>`, or the job menu on the AI card: check,
  * reclaim, or start a job for one of the caller's other characters.
  */
-final class AiRun extends BaseAction
+final class AiRun extends BaseAction implements Completes
 {
     public const KEY = 'ai.run';
 
-    public function __construct(private AiJobs $jobs)
+    private ?\Closure $characters;
+
+    /** @param null|callable(string): (array|PromiseInterface) $characters The caller's character sheets, for slot suggestions. */
+    public function __construct(private AiJobs $jobs, ?callable $characters = null)
     {
+        $this->characters = $characters === null ? null : \Closure::fromCallable($characters);
+    }
+
+    /** Slot suggestions from the caller's own characters. */
+    public function complete(string $param, string $typed, string $userId): array|PromiseInterface
+    {
+        return $param === 'slot' ? CharacterSlots::suggest($this->characters, $userId, $typed) : [];
     }
 
     public function path(): array
@@ -63,7 +75,7 @@ final class AiRun extends BaseAction
     public function params(): array
     {
         return [
-            Param::integer('slot', 'The character slot, 1 to 4'),
+            Param::integer('slot', 'The character slot, 1 to 4')->withAutocomplete(),
             Param::choice('job', 'What to do', array_flip(AiJobs::JOBS)),
         ];
     }

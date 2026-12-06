@@ -193,7 +193,7 @@ class CommandServiceManager
     {
         $scope = $commands instanceof GuildCommandRepository ? 'guild' : 'global';
 
-        return $this->civ13->then(\Civ13\Command\RegistrationLog::track($this->logger, $scope, ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], $commands->save($command)));
+        return $this->civ13->then(\Civ13\Command\RegistrationLog::track($this->logger, $scope, ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], fn () => $commands->save($command)));
     }
 
     /** Appends this class’s built-in command definitions (currently `ping`) to `$array` and returns it. */

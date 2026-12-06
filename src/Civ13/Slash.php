@@ -118,7 +118,7 @@ class Slash
      */
     private function save(GlobalCommandRepository|GuildCommandRepository $commands, Command $command): PromiseInterface
     {
-        $tracked = \Civ13\Command\RegistrationLog::track($this->logger, self::scope($commands), ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], $commands->save($command));
+        $tracked = \Civ13\Command\RegistrationLog::track($this->logger, self::scope($commands), ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], fn () => $commands->save($command));
 
         return $this->civ13->then($tracked)->then($this->civ13->onFulfilledDefault, $this->civ13->onRejectedDefault);
     }

@@ -37,6 +37,7 @@ final class Param
         public readonly bool $required = true,
         public readonly array $choices = [],
         public readonly ?int $maxLength = null,
+        public readonly bool $autocomplete = false,
     ) {
         if (! isset(self::OPTION_TYPES[$type])) {
             throw new \InvalidArgumentException("Unknown parameter type `$type`.");
@@ -69,6 +70,12 @@ final class Param
      *
      * @throws \InvalidArgumentException When the text does not fit the type or choices.
      */
+    /** The same field with Discord autocomplete on (ignored when it has fixed choices). */
+    public function withAutocomplete(): self
+    {
+        return new self($this->name, $this->description, $this->type, $this->required, $this->choices, $this->maxLength, true);
+    }
+
     public function coerce(?string $raw): string|int|bool|null
     {
         $raw = $raw === null ? null : trim($raw);
@@ -138,6 +145,9 @@ final class Param
         }
         if ($this->maxLength !== null && $this->type === self::STRING) {
             $option['max_length'] = $this->maxLength;
+        }
+        if ($this->autocomplete && ! $this->choices && in_array($this->type, [self::STRING, self::INTEGER], true)) {
+            $option['autocomplete'] = true;
         }
 
         return $option;

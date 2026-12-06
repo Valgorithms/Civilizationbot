@@ -74,7 +74,7 @@ final class Panels
     /** Saves one panel command, with registration debug lines. */
     private function registered(GlobalCommandRepository $commands, Command $command): PromiseInterface
     {
-        return \Civ13\Command\RegistrationLog::track($this->logger, 'global', ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], $commands->save($command))
+        return \Civ13\Command\RegistrationLog::track($this->logger, 'global', ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], fn () => $commands->save($command))
             ->then(null, fn (\Throwable $e) => null);
     }
 
