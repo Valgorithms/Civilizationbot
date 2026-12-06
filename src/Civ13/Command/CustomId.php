@@ -77,6 +77,12 @@ final class CustomId
         return (bool) preg_match('/^[a-z0-9_-]{1,24}$/', $value);
     }
 
+    /** A select option's value: never part of a custom id, so it may be longer. */
+    public static function validPick(string $value): bool
+    {
+        return (bool) preg_match('/^[a-z0-9_-]{1,64}$/D', $value);
+    }
+
     private static function value(string $value): string
     {
         if (! self::validValue($value)) {

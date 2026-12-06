@@ -39,7 +39,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable, boards?: \Civ13\World\WorkBoards} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -69,6 +69,13 @@ final class CommandService
             $this->registry->add(
                 new Actions\WorldOverview($services['world']),
                 new Actions\WorldRegion($services['world'], $services['characters'] ?? null),
+            );
+        }
+        if (isset($services['boards'])) {
+            $this->registry->add(
+                new Actions\WorkOrders($services['boards']),
+                new Actions\WorkOrderPost($services['boards']),
+                new Actions\WorkOrderCancel($services['boards']),
             );
         }
         $this->registry->add(...$actions);
@@ -166,6 +173,7 @@ final class CommandService
                 'prefix' => $civ13->command_symbol,
                 'characters' => fn (string $discordId): PromiseInterface => self::charactersFor($civ13, $discordId),
                 'world' => fn (): PromiseInterface => self::groupRoot($civ13)->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null),
+                'boards' => new \Civ13\World\WorkBoards(\Civ13\World\AgentBridge::create($civ13->loop, fn (): PromiseInterface => self::groupRoot($civ13))),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,
