@@ -39,7 +39,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable, boards?: \Civ13\World\WorkBoards} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -76,6 +76,13 @@ final class CommandService
                 new Actions\WorkOrders($services['boards']),
                 new Actions\WorkOrderPost($services['boards']),
                 new Actions\WorkOrderCancel($services['boards']),
+            );
+        }
+        if (isset($services['ai'])) {
+            $this->registry->add(
+                new Actions\AiView($services['ai']),
+                new Actions\AiRun($services['ai']),
+                new Actions\AiOrder($services['ai']),
             );
         }
         $this->registry->add(...$actions);
@@ -159,6 +166,8 @@ final class CommandService
     /** The service for a running bot. */
     public static function forBot(\Civ13\Civ13 $civ13): self
     {
+        $bridge = \Civ13\World\AgentBridge::create($civ13->loop, fn (): PromiseInterface => self::groupRoot($civ13));
+
         return new self(
             fn ($member, array $ranks): bool => self::memberHasRank($civ13->role_ids, $member, $ranks),
             [
@@ -173,7 +182,8 @@ final class CommandService
                 'prefix' => $civ13->command_symbol,
                 'characters' => fn (string $discordId): PromiseInterface => self::charactersFor($civ13, $discordId),
                 'world' => fn (): PromiseInterface => self::groupRoot($civ13)->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null),
-                'boards' => new \Civ13\World\WorkBoards(\Civ13\World\AgentBridge::create($civ13->loop, fn (): PromiseInterface => self::groupRoot($civ13))),
+                'boards' => new \Civ13\World\WorkBoards($bridge),
+                'ai' => new \Civ13\World\AiJobs($bridge),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,
