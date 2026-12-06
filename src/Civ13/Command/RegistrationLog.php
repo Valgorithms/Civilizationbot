@@ -16,6 +16,9 @@ namespace Civ13\Command;
 use Psr\Log\LoggerInterface;
 use React\Promise\PromiseInterface;
 
+use function React\Promise\reject;
+use function React\Promise\resolve;
+
 /**
  * Debug lines for application command registration, so the log shows which
  * slash commands and context menus were sent to Discord, which were kept as
@@ -28,21 +31,22 @@ final class RegistrationLog
     private const TYPES = [1 => 'slash command', 2 => 'user menu', 3 => 'message menu'];
 
     /**
-     * Logs a save before it is sent and its outcome when Discord answers.
+     * Logs a save, then sends it, then logs Discord's answer.
      *
-     * @param string $scope `global` or `guild`
+     * @param string                                                  $scope   `global` or `guild`
      * @param array{name?: string, type?: int|string, id?: string|null} $command the schema or command being saved
+     * @param callable(): PromiseInterface                            $save    sends the save; called exactly once
      */
-    public static function track(?LoggerInterface $logger, string $scope, array $command, PromiseInterface $save): PromiseInterface
+    public static function track(?LoggerInterface $logger, string $scope, array $command, callable $save): PromiseInterface
     {
         if ($logger === null) {
-            return $save;
+            return self::send($save);
         }
         $label = self::label($scope, $command);
         $verb = empty($command['id']) ? 'creating' : 'updating';
         $logger->debug("[COMMAND] $verb $label");
 
-        return $save->then(
+        return self::send($save)->then(
             function ($saved) use ($logger, $label, $verb) {
                 $id = is_object($saved) ? ($saved->id ?? null) : null;
                 $logger->debug('[COMMAND REGISTERED] '.$label.($verb === 'creating' ? ' (new)' : ' (updated)').($id ? " id $id" : ''));
@@ -55,6 +59,18 @@ final class RegistrationLog
                 throw $e;
             }
         );
+    }
+
+    /** The save's promise; a save that throws becomes a rejection. */
+    private static function send(callable $save): PromiseInterface
+    {
+        try {
+            $result = $save();
+        } catch (\Throwable $e) {
+            return reject($e);
+        }
+
+        return $result instanceof PromiseInterface ? $result : resolve($result);
     }
 
     /** Logs a command left as it is because Discord already has it. */
