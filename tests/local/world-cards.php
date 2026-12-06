@@ -95,12 +95,16 @@ for ($n = 0; $n < 40; $n++) {
 }
 $write($many);
 $big = settle(WorldStatus::read($root, $now));
-check(count($big['regions']) === WorldStatus::MAX_REGIONS, 'at most one picker\'s worth of regions is kept');
+check(count($big['regions']) === 40, 'every land and ocean up to the cap is kept');
 $bigCard = json(WorldOverview::card($big, true)->toMessage());
 $texts = 0;
 array_walk_recursive($bigCard, function ($value, $key) use (&$texts) { if ($key === 'content') { $texts += mb_strlen($value); } });
 $options = $bigCard['components'][1]['components'][0]['options'] ?? [];
-check($texts <= 4000 && count($options) === WorldStatus::MAX_REGIONS, 'a large overview stays within 4,000 characters and every region is in the picker');
+check($texts <= 4000 && count($options) === 25 && str_contains(json_encode($bigCard), 'more, in the picker below') && str_contains(json_encode($bigCard), CustomId::act(WorldOverview::KEY, '1')), 'a large overview stays within 4,000 characters and pages its picker');
+$second = json(WorldOverview::card($big, true, 1)->toMessage());
+$values = array_column($second['components'][1]['components'][0]['options'] ?? [], 'value');
+check(count($values) === 15 && in_array('land39', $values, true) && str_contains(json_encode($second), CustomId::act(WorldOverview::KEY, '0')), 'the second page offers the remaining regions and wraps back');
+check(str_contains(text(settle((new WorldRegion(fn () => $big))->run(new Invocation(Invocation::SOURCE_SLASH, '7', null, ['region' => 'land39'], null, null)))), str_repeat('N', 60).'39'), 'a region past the first page can be opened by name');
 $write($status);
 
 // Cards.

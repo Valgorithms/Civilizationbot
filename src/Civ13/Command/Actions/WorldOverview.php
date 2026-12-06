@@ -73,11 +73,14 @@ final class WorldOverview extends BaseAction
                 return Reply::text("The world's status isn't available right now. Try again in a few minutes.", 'World overview');
             }
 
-            return self::card($world, $invocation->source !== Invocation::SOURCE_SHARE);
+            $page = $invocation->arg('value');
+
+            return self::card($world, $invocation->source !== Invocation::SOURCE_SHARE, is_string($page) && ctype_digit($page) ? (int) $page : 0);
         });
     }
 
-    public static function card(array $world, bool $controls): Reply
+    /** @param int $page Which 25 regions the picker offers. */
+    public static function card(array $world, bool $controls, int $page = 0): Reply
     {
         $container = Container::new()->setAccentColor(self::ACCENT)
             ->addComponent(TextDisplay::new("## World overview\n".self::updated($world)));
@@ -108,14 +111,19 @@ final class WorldOverview extends BaseAction
         }
         $components = [$container];
         if ($controls) {
-            $select = StringSelect::new(CustomId::pick(WorldRegion::KEY))->setPlaceholder('Open a region');
-            foreach (array_slice($world['regions'], 0, Registry::MAX_OPTIONS, true) as $id => $region) { // WorldStatus keeps at most 25
+            $pages = max(1, (int) ceil(count($world['regions']) / Registry::MAX_OPTIONS));
+            $page = max(0, min($page, $pages - 1));
+            $select = StringSelect::new(CustomId::pick(WorldRegion::KEY))->setPlaceholder($pages > 1 ? 'Open a region (page '.($page + 1)." of $pages)" : 'Open a region');
+            foreach (array_slice($world['regions'], $page * Registry::MAX_OPTIONS, Registry::MAX_OPTIONS, true) as $id => $region) {
                 $select->addOption(SelectMenuOption::new(Reply::clip(str_replace('@', "@\u{200B}", $region['name']), 90), $id)->setDescription("{$region['kind']} · {$region['state']}"));
             }
             $components[] = ActionRow::new()->addComponent($select);
-            $components[] = ActionRow::new()->addComponent(
-                Button::new(Button::STYLE_SECONDARY, CustomId::share(self::KEY, 'all'))->setLabel('Share in this channel')
-            );
+            $buttons = ActionRow::new();
+            if ($pages > 1) {
+                $buttons->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(self::KEY, (string) (($page + 1) % $pages)))->setLabel('More regions'));
+            }
+            $buttons->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::share(self::KEY, 'all'))->setLabel('Share in this channel'));
+            $components[] = $buttons;
         }
 
         return Reply::v2($components);

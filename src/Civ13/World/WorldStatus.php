@@ -35,8 +35,8 @@ final class WorldStatus
     /** Older snapshots read as Unknown, like the game's public overview. */
     public const MAX_AGE = 120;
     private const MAX_BYTES = 8388608;
-    /** One select menu's worth, so every listed region can be picked on the overview. */
-    public const MAX_REGIONS = 25;
+    /** Two select-menu pages on the overview; every kept region can also be named in /civ world region. */
+    public const MAX_REGIONS = 50;
     private const KINDS = ['SURFACE' => 'Land', 'OCEANIC' => 'Ocean'];
     private const STATES = ['awake' => 'Online', 'asleep' => 'Asleep', 'cold' => 'Asleep', 'stopped' => 'Offline'];
     private const STAGES = ['MAINLAND' => 'Mainland', 'CLOSED' => 'Unexplored', 'FRONTIER' => 'Frontier', 'COLONY' => 'Colonised', 'OPEN' => 'Settled'];
