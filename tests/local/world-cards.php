@@ -101,6 +101,8 @@ $texts = 0;
 array_walk_recursive($bigCard, function ($value, $key) use (&$texts) { if ($key === 'content') { $texts += mb_strlen($value); } });
 $options = $bigCard['components'][1]['components'][0]['options'] ?? [];
 check($texts <= 4000 && count($options) === 25 && str_contains(json_encode($bigCard), 'more, in the picker below') && str_contains(json_encode($bigCard), CustomId::act(WorldOverview::KEY, '1')), 'a large overview stays within 4,000 characters and pages its picker');
+$sharedBig = json_encode(json(WorldOverview::card($big, false)->toMessage()), JSON_UNESCAPED_SLASHES);
+check(str_contains($sharedBig, 'more, with /civ world overview') && ! str_contains($sharedBig, 'picker'), 'a shared overview that runs long does not point at a picker it lacks');
 $second = json(WorldOverview::card($big, true, 1)->toMessage());
 $values = array_column($second['components'][1]['components'][0]['options'] ?? [], 'value');
 check(count($values) === 15 && in_array('land39', $values, true) && str_contains(json_encode($second), CustomId::act(WorldOverview::KEY, '0')), 'the second page offers the remaining regions and wraps back');

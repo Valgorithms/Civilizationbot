@@ -101,7 +101,7 @@ final class WorldOverview extends BaseAction
             foreach ($lines as $n => $line) {
                 $more = count($lines) - $n;
                 if (mb_strlen($text) + mb_strlen($line) + 40 > $budget) {
-                    $text .= "\n-# and $more more, in the picker below";
+                    $text .= "\n-# and $more more".($controls ? ', in the picker below' : ', with /civ world overview');
                     break;
                 }
                 $text .= "\n$line";
