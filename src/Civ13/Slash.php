@@ -40,6 +40,8 @@ class Slash
     public Logger $logger;
     private bool $setup = false;
     private ?\Civ13\Safehouse\DiscordRoute $safehouseRoute = null;
+    /** `/civ`, `/civstaff`, their prefix forms and the Components V2 hub. */
+    public ?\Civ13\Command\CommandService $commands = null;
 
     /** @param Civ13 $civ13 The bot instance; its `discord` and `logger` are bound by reference. */
     public function __construct(Civ13 &$civ13)
@@ -63,6 +65,7 @@ class Slash
             $this->safehouseRoute = new \Civ13\Safehouse\DiscordRoute($gateway, $this->civ13->civ13_guild_id, true);
             $this->discord->listenCommand('safehouse', fn (Interaction $interaction): PromiseInterface => $this->safehouseRoute->handle($interaction));
         }
+        $this->attachCommandHub();
         $this->__declareListeners();
         $fn = function () {
             $this->logger->info('Setting up Interaction commands...');
@@ -76,6 +79,20 @@ class Slash
         $this->civ13->ready
             ? $fn()
             : $this->discord->once('init', fn () => $fn());
+    }
+    /** Builds the command registry and attaches its slash, prefix and hub routes; a failure leaves the rest of the bot running. */
+    private function attachCommandHub(): void
+    {
+        try {
+            $this->commands = \Civ13\Command\CommandService::forBot($this->civ13);
+            $this->commands->attachDiscord($this->discord);
+            if (isset($this->civ13->messageServiceManager)) {
+                $this->commands->attachPrefix($this->civ13->messageServiceManager->messageHandler);
+            }
+        } catch (\Throwable $e) {
+            $this->commands = null;
+            $this->logger->error("Command hub inactive: {$e->getMessage()}");
+        }
     }
     /**
      * Sets up the bot by updating commands, guild commands, and declaring listeners.
@@ -148,6 +165,14 @@ class Slash
                 }
                 // Reconcile only this named command; never bulk overwrite.
                 $this->save($commands, new Command($this->discord, $schema));
+            }
+            if ($this->commands !== null) {
+                try {
+                    // Saved only when the schema changed, to spare the daily create budget.
+                    $this->commands->reconcile($commands, fn (array $schema) => $this->save($commands, new Command($this->discord, $schema)));
+                } catch (\Throwable $e) {
+                    $this->logger->error("Command hub schema not saved: {$e->getMessage()}");
+                }
             }
             if ($names = array_map(fn (Command $command) => $command->name, iterator_to_array($commands))) {
                 $this->logger->debug(sprintf('[GLOBAL APPLICATION COMMAND LIST] `%s`', implode('`, `', $names)));

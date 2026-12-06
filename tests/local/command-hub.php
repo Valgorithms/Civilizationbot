@@ -1,0 +1,233 @@
+<?php
+declare(strict_types=1);
+
+// Command registry, Components V2 hub and interaction router. Uses injected
+// interaction, message and repository doubles only: no bot bootstrap, command
+// registration, Discord transport or game server.
+$loader = require $argv[1] ?? __DIR__.'/../../vendor/autoload.php';
+$loader->addPsr4('Civ13\\', __DIR__.'/../../src/Civ13/', true);
+
+use Civ13\Command\Action;
+use Civ13\Command\BaseAction;
+use Civ13\Command\CommandService;
+use Civ13\Command\CustomId;
+use Civ13\Command\Invocation;
+use Civ13\Command\Param;
+use Civ13\Command\PrefixParser;
+use Civ13\Command\Registry;
+use Civ13\Command\Reply;
+use Civ13\Command\Router;
+use Civ13\Command\Tier;
+use Discord\Builders\Components\ActionRow;
+use Discord\Builders\Components\Button;
+use Discord\Builders\MessageBuilder;
+use Discord\Parts\User\Member;
+use React\Promise\PromiseInterface;
+use function React\Promise\resolve;
+
+function check(bool $ok, string $what): void { if (!$ok) { throw new RuntimeException("FAIL $what"); } }
+function json(object|array $value): array { return json_decode(json_encode($value), true); }
+/** @return list<array> every component in a payload tree */
+function walk(array $node): array
+{
+    $out = [];
+    foreach (['components', 'accessory', 'component'] as $key) {
+        if (!isset($node[$key])) { continue; }
+        $children = $key === 'components' ? $node[$key] : [$node[$key]];
+        foreach ($children as $child) { $out[] = $child; array_push($out, ...walk($child)); }
+    }
+    return $out;
+}
+function throws(callable $fn, string $class): bool { try { $fn(); } catch (Throwable $e) { return $e instanceof $class; } return false; }
+
+final class FixtureInteraction extends \Discord\Parts\Interactions\Interaction
+{
+    public array $props = [];
+    public array $calls = [];
+    public function __isset(string $name): bool { return isset($this->props[$name]); }
+    public function __get(string $name) { return $this->props[$name] ?? null; }
+    public function acknowledge(): PromiseInterface { $this->calls[] = ['ack']; return resolve(null); }
+    public function acknowledgeWithResponse(bool $ephemeral = false): PromiseInterface { $this->calls[] = ['ackResponse', $ephemeral]; return resolve(null); }
+    public function updateOriginalResponse(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['edit', json($builder)]; return resolve(null); }
+    public function updateMessage(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['update', json($builder)]; return resolve(null); }
+    public function respondWithMessage(MessageBuilder|string $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['respond', json($builder), $ephemeral]; return resolve(null); }
+    public function sendFollowUpMessage(MessageBuilder $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['followup', json($builder), $ephemeral]; return resolve(null); }
+    public function showModal(string $title, string $custom_id, $components, ?callable $submit = null): PromiseInterface { $this->calls[] = ['modal', $title, $custom_id, json($components)]; return resolve(null); }
+}
+
+final class FixtureMessage extends \Discord\Parts\Channel\Message
+{
+    public array $props = [];
+    public array $replies = [];
+    public function __isset(string $name): bool { return isset($this->props[$name]); }
+    public function __get(string $name) { return $this->props[$name] ?? null; }
+    public function reply($message): PromiseInterface { $this->replies[] = json($message); return resolve(null); }
+}
+
+final class FixtureHandler
+{
+    public array $set = [];
+    public function offsetSet(int|string $offset, callable $callback, ?array $required_permissions = [], ?string $method = 'str_starts_with', ?string $description = ''): self
+    {
+        class_exists(\Civ13\MessageHandler::class);
+        \Civ13\MessageHandlerCallback::validate($callback, true);
+        $this->set[$offset] = [$callback, $required_permissions, $method];
+        return $this;
+    }
+}
+
+$member = static fn (): Member => (new ReflectionClass(Member::class))->newInstanceWithoutConstructor();
+$admin = $member();
+$player = $member();
+$hasRank = static fn (Member $m, array $ranks): bool => $m === $admin && in_array('Admin', $ranks, true);
+$lookups = [];
+$service = new CommandService($hasRank, [
+    'status' => static fn (): MessageBuilder => MessageBuilder::new()
+        ->addEmbed(['title' => 'Persistent world', 'description' => '3 players', 'fields' => [['name' => 'Map', 'value' => 'Gaia']]])
+        ->addComponent(ActionRow::new()->addComponent(Button::new(Button::STYLE_LINK)->setLabel('Play')->setUrl('https://example.invalid/play'))),
+    'lookup' => static function (string $id) use (&$lookups): ?array { $lookups[] = $id; return $id === '123456789012345678' ? ['ss13' => 'examplekey'] : null; },
+    'prefix' => '!',
+]);
+
+// Registry and slash schema.
+$civ = $service->registry->schema(Registry::ROOT);
+$staff = $service->registry->schema(Registry::STAFF_ROOT);
+$names = array_column($civ['options'], 'name');
+check($names === ['menu', 'help', 'ping', 'server'], 'player schema lists menu, help, ping and the server group');
+check($civ['options'][3]['type'] === 2 && $civ['options'][3]['options'][0]['name'] === 'status', 'server status is a subcommand inside a group');
+check(!isset($civ['default_member_permissions']), 'player command has no permission gate');
+check(array_column($staff['options'], 'name') === ['whois'] && $staff['default_member_permissions'] === (string) (1 << 40), 'staff command holds whois behind moderate members');
+check($staff['options'][0]['options'][0]['type'] === 6 && $staff['options'][0]['options'][0]['required'] === true, 'whois takes a required user option');
+check(Registry::schemaSize($civ) < Registry::SCHEMA_BUDGET, 'player schema within budget');
+
+final class FixtureAction extends BaseAction
+{
+    public function __construct(private array $path, private array $params = [], private string $label = 'Fixture', private Tier $tier = Tier::Everyone) {}
+    public function path(): array { return $this->path; }
+    public function category(): string { return 'Fixtures'; }
+    public function label(): string { return $this->label; }
+    public function description(): string { return 'A fixture command'; }
+    public function params(): array { return $this->params; }
+    public function tier(): Tier { return $this->tier; }
+    public function run(Invocation $invocation): PromiseInterface { return resolve(Reply::text(json_encode($invocation->args))); }
+}
+check(throws(fn () => (new Registry())->add(new FixtureAction(['a', 'b', 'c'])), LengthException::class), 'three-deep paths are refused');
+check(throws(fn () => (new Registry())->add(new FixtureAction(['Bad'])), InvalidArgumentException::class), 'upper-case names are refused');
+check(throws(fn () => (new Registry())->add(new FixtureAction(['x'], [], str_repeat('l', 46))), LengthException::class), 'labels longer than a modal title are refused');
+check(throws(fn () => (new Registry())->add(new FixtureAction(['x'], [Param::string('a', 'a', false), Param::string('b', 'b')])), LogicException::class), 'required after optional is refused');
+check(throws(fn () => (new Registry())->add(new FixtureAction(['x'], array_map(fn ($i) => Param::string("p$i", 'p', false), range(1, 6)))), LengthException::class), 'more parameters than a form holds are refused');
+check(throws(fn () => (new Registry())->add(new FixtureAction(['x']), new FixtureAction(['x'])), LogicException::class), 'duplicate commands are refused');
+$crowded = new Registry();
+foreach (range(1, 26) as $i) { $crowded->add(new FixtureAction(["c$i"])); }
+check(throws(fn () => $crowded->schema(Registry::ROOT), LengthException::class), 'a 26th top-level subcommand is refused');
+$fat = new Registry();
+foreach (range(1, 20) as $i) { $fat->add(new FixtureAction(["g$i", 'x'], [Param::choice('pick', str_repeat('d', 100), array_combine(array_map(fn ($n) => str_repeat('c', 20).$n, range(1, 10)), range(1, 10)))])); }
+check(throws(fn () => $fat->schema(Registry::ROOT), LengthException::class), 'a schema over the character budget is refused');
+
+// Custom IDs.
+check(CustomId::decode(CustomId::run('server.status')) === ['kind' => 'run', 'key' => 'server.status'], 'run ids round-trip');
+check(CustomId::decode(CustomId::category('moderation', 2)) === ['kind' => 'category', 'category' => 'moderation', 'page' => 2], 'category ids round-trip');
+check(CustomId::decode('vote_yes') === null && CustomId::decode('civ:r:../x') === null && CustomId::decode('civ:'.str_repeat('a', 120)) === null, 'foreign, malformed and long ids are ignored');
+
+// Parameters and prefix parsing.
+check(throws(fn () => Param::integer('n', 'n')->coerce('4x'), InvalidArgumentException::class) && Param::integer('n', 'n')->coerce('42') === 42, 'integers are checked');
+check(Param::user('u', 'u')->coerce('<@!123456789012345678>') === '123456789012345678', 'mentions become user IDs');
+check(Param::choice('c', 'c', ['Logs' => 'logs'])->coerce('LOGS') === 'logs' && throws(fn () => Param::choice('c', 'c', ['Logs' => 'logs'])->coerce('gold'), InvalidArgumentException::class), 'choices are enforced');
+$parser = new PrefixParser($service->registry);
+check(Registry::key($parser->parse('civ', 'server status')['action']) === 'server.status', 'prefix finds grouped commands');
+check($parser->parse('civ', 'whois 1') === null, 'staff commands are not reachable under the player root');
+check($parser->parse('civstaff', 'whois <@123456789012345678>')['raw'] === ['user' => '<@123456789012345678>'], 'prefix fills parameters');
+check(PrefixParser::words('say "hello there" world') === ['say', 'hello there', 'world'], 'quotes keep words together');
+
+// Legacy replies.
+$legacy = Reply::fromLegacy(MessageBuilder::new()->setContent('Hi')->addEmbed(['title' => 'T', 'fields' => [['name' => 'N', 'value' => 'V']]]));
+$payload = json($legacy->toMessage());
+check(($payload['flags'] & 32768) === 32768 && !isset($payload['embeds']) && str_contains(json_encode($payload), '**N**'), 'embeds become V2 text');
+check(Reply::fromLegacy(MessageBuilder::new()->addFileFromContent('a.txt', 'x'))->isLegacy(), 'replies with files stay legacy');
+
+// Hub views and permissions.
+$home = json($service->hub->home($player)->toMessage());
+check(!str_contains(json_encode($home), 'moderation') && str_contains(json_encode($home), '"general"'), 'players never see staff categories');
+check(str_contains(json_encode(json($service->hub->home($admin)->toMessage())), 'moderation'), 'staff see the moderation category');
+$page = json($service->hub->category('general', 0, $player)->toMessage());
+$all = array_merge(...array_map('walk', $page['components']));
+check(count($all) + count($page['components']) <= 40, 'a category page fits in 40 components');
+$ids = array_values(array_filter(array_column($all, 'custom_id')));
+check(in_array('civ:r:ping', $ids, true) && in_array('civ:h', $ids, true), 'category page has run and menu buttons');
+foreach ($ids as $id) { check(strlen($id) <= 100 && CustomId::decode($id) !== null, "id $id resolves"); }
+check($service->hub->category('moderation', 0, $player)->toMessage() !== null && !str_contains(json_encode(json($service->hub->category('moderation', 0, $player)->toMessage())), 'whois'), 'a hidden category falls back to the menu');
+
+$click = static function (string $id, ?Member $who, bool $private = true, array $extra = []): FixtureInteraction {
+    $i = (new ReflectionClass(FixtureInteraction::class))->newInstanceWithoutConstructor();
+    $i->props = ['type' => \Discord\Parts\Interactions\Interaction::TYPE_MESSAGE_COMPONENT, 'data' => (object) (['custom_id' => $id] + $extra), 'member' => $who, 'message' => (object) ['flags' => $private ? 64 : 0], 'user' => (object) ['id' => '1']];
+    return $i;
+};
+$router = $service->router;
+$i = $click('civ:r:ping', $player);
+$router->handle($i);
+check($i->calls[0] === ['ack'] && $i->calls[1][0] === 'edit' && str_contains(json_encode($i->calls[1][1]), 'Pong!') && str_contains(json_encode($i->calls[1][1]), 'civ:c:general:0'), 'private hub runs in place with a back button');
+$i = $click('civ:r:ping', $player, false);
+$router->handle($i);
+check($i->calls[0] === ['ackResponse', true], 'public panel clicks open a private reply');
+$i = $click('civ:r:whois', $player);
+$router->handle($i);
+check($i->calls[0][0] === 'update' && str_contains(json_encode($i->calls[0][1]), 'available to you') && $lookups === [], 'a player clicking a staff button is refused before anything runs');
+$i = $click('civ:r:whois', $admin);
+$router->handle($i);
+check($i->calls[0][0] === 'modal' && $i->calls[0][2] === 'civ:f:whois' && $i->calls[0][3][0]['component']['type'] === 5, 'staff get a form with a user picker');
+$submit = $click('civ:f:whois', $admin, true);
+$submit->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
+$submit->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'user', 'values' => ['123456789012345678']]]];
+$router->handle($submit);
+check(str_contains(json_encode($submit->calls[1][1] ?? []), 'examplekey') && $lookups === ['123456789012345678'], 'form submit runs the command with the picked user');
+$forged = $click('civ:f:whois', $player, true);
+$forged->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
+$forged->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'user', 'values' => ['123456789012345678']]]];
+$router->handle($forged);
+check(count($lookups) === 1, 'a forged form submit from a player runs nothing');
+$i = $click('civ:s', $player, true, ['values' => ['server']]);
+$router->handle($i);
+check($i->calls[0][0] === 'update' && str_contains(json_encode($i->calls[0][1]), 'civ:r:server.status'), 'category select switches page in place');
+$i = $click('civ:r:server.status', $player);
+$router->handle($i);
+$edited = json_encode($i->calls[1][1] ?? []);
+check(str_contains($edited, 'Persistent world') && str_contains($edited, 'https:\/\/example.invalid\/play'), 'legacy status embeds render as V2 with their link buttons');
+check($router->handle($click('vote_yes', $player)) === null, 'other buttons are left to their own listeners');
+
+// Slash commands.
+$slash = (new ReflectionClass(FixtureInteraction::class))->newInstanceWithoutConstructor();
+$slash->props = ['type' => 2, 'member' => $admin, 'user' => (object) ['id' => '1'], 'data' => (object) ['options' => [(object) ['type' => 1, 'name' => 'whois', 'options' => [(object) ['type' => 6, 'name' => 'user', 'value' => '123456789012345678']]]]]];
+$router->handleSlash($slash, $service->registry->get('whois'));
+check($slash->calls[0] === ['ackResponse', true] && str_contains(json_encode($slash->calls[1][1]), 'examplekey'), 'slash options below a subcommand reach the command');
+$slash = (new ReflectionClass(FixtureInteraction::class))->newInstanceWithoutConstructor();
+$slash->props = ['type' => 2, 'member' => $player, 'user' => (object) ['id' => '1'], 'data' => (object) ['options' => []]];
+$router->handleSlash($slash, $service->registry->get('whois'));
+check($slash->calls[0][0] === 'respond' && $slash->calls[0][2] === true && count($lookups) === 2, 'slash permission is checked again at run time');
+
+// Prefix commands.
+$handler = new FixtureHandler();
+$service->attachPrefix($handler);
+check(array_keys($handler->set) === ['civ', 'menu', 'civ ', 'civstaff '] && $handler->set['civ'][2] === 'exact' && $handler->set['civ '][2] === 'str_starts_with', 'prefix routes are registered with safe match methods');
+$message = (new ReflectionClass(FixtureMessage::class))->newInstanceWithoutConstructor();
+$message->props = ['author' => (object) ['id' => '1'], 'member' => $player];
+$handler->set['civ '][0]($message, 'civ ', ['message_content' => 'civ ping', 'message_content_lower' => 'civ ping']);
+check(str_contains(json_encode($message->replies[0]), 'Pong!'), 'prefix runs a command');
+$handler->set['civstaff '][0]($message, 'civstaff ', ['message_content' => 'civstaff whois 123456789012345678', 'message_content_lower' => 'civstaff whois 123456789012345678']);
+check(str_contains(json_encode($message->replies[1]), 'permission') && count($lookups) === 2, 'prefix refuses staff commands to players');
+$handler->set['menu'][0]($message, 'menu', ['message_content' => 'menu', 'message_content_lower' => 'menu']);
+check(str_contains(json_encode($message->replies[2]), 'civ:s'), 'menu opens the hub');
+
+// Schema reconciliation.
+$repo = new class { public array $commands = []; public function get(string $key, string $value) { return $this->commands[$value] ?? null; } };
+$saved = [];
+check($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; }) === ['civ', 'civstaff'] && !isset($saved[0]['id']), 'new commands are saved once');
+$repo->commands['civ'] = (object) ($civ + ['id' => '900']);
+$repo->commands['civstaff'] = (object) (json_decode(json_encode($staff)) ? $staff + ['id' => '901'] : []);
+$repo->commands['civ'] = json_decode(json_encode($civ + ['id' => '900', 'version' => '1']));
+$repo->commands['civstaff'] = json_decode(json_encode($staff + ['id' => '901', 'version' => '1']));
+$saved = [];
+check($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; }) === [] && $saved === [], 'unchanged commands are not saved again');
+$repo->commands['civ']->description = 'old';
+check($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; }) === ['civ'] && $saved[0]['id'] === '900', 'a changed command is saved under its id');
+
+echo "PASS command hub: registry limits, slash schema, custom ids, prefix parsing, V2 hub views, permission re-checks, forms, legacy replies and schema reconciliation\n";
