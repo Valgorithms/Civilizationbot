@@ -37,7 +37,7 @@ use function React\Promise\resolve;
 
 /**
  * `/civ character view`: the caller's own character card. Name, age, land,
- * faction, birth sign and skills from the last bed sleep, with the avatar
+ * faction, birth sign, flavour text and skills from the last bed sleep, with the avatar
  * shown from all four sides. Private unless the owner presses Share.
  * Characters are found through the caller's Discord link only, so nobody
  * can open someone else's card.
@@ -186,6 +186,10 @@ final class CharacterView extends BaseAction
         if ($sign = self::plain($summary['sign'] ?? null)) {
             $text = self::plain(self::signDetail($summary['sign'] ?? '', $summary['sign_text'] ?? null));
             $container->addComponent(TextDisplay::new("**Born under $sign**".($text ? "\n$text" : '')));
+        }
+        if ($flavor = self::plain($summary['flavor'] ?? null)) {
+            // Placeholders like [hair color] were filled in by the game when the sheet was saved.
+            $container->addComponent(Separator::new())->addComponent(TextDisplay::new("### Flavour text\n$flavor"));
         }
         if ($skills = array_slice($summary['skills'] ?? [], 0, self::SKILLS_SHOWN, true)) {
             $lines = [];

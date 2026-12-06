@@ -40,7 +40,8 @@ $facing = ['#ff0000,#00ff00', '0~512.1~256.2~256.'];
 $records = ['version' => 1, 'ckey' => 'examplekey', 'records' => [
     ['id' => 'a', 'kind' => 'character_summary', 'at' => '1795900000', 'body' => ['slot' => 1, 'name' => 'Old Name', 'skills' => []]],
     ['id' => 'b', 'kind' => 'character_summary', 'at' => '1795953600', 'body' => ['slot' => 1, 'name' => '@everyone *Aldric*', 'age' => 31, 'land' => 'Gaia', 'faction' => 'Rome',
-        'sign' => 'the Ox', 'sign_text' => 'Born under the Ox, in early spring: a ploughman.', 'skills' => ['strength' => 12.34, 'farming' => 40, 'bogus skill!' => 5, 'medical' => -1]]],
+        'sign' => 'the Ox', 'sign_text' => 'Born under the Ox, in early spring: a ploughman.', 'skills' => ['strength' => 12.34, 'farming' => 40, 'bogus skill!' => 5, 'medical' => -1],
+        'flavor' => "He has short brown hair, blue eyes and fair skin.\nA scar runs down @here his *cheek*."]],
     ['id' => 'c', 'kind' => 'character_portraits', 'at' => '1795953600', 'body' => ['slot' => 1, 'size' => 32, 'hash' => 'x',
         'facings' => ['south' => $facing, 'north' => $facing, 'east' => $facing, 'west' => ['#zzzzzz', '0~1024.']]]],
     ['id' => 'd', 'kind' => 'character_summary', 'at' => '1795800000', 'body' => ['slot' => 2, 'name' => 'Second', 'portrait' => [32, 32, '#30271e,#0000ff', '1~1024.']]],
@@ -104,6 +105,8 @@ $payload = json_encode(json($reply->toMessage()), JSON_UNESCAPED_SLASHES | JSON_
 check(str_contains($payload, 'Aldric') && str_contains($payload, '31 years old') && str_contains($payload, 'Rome') && str_contains($payload, 'Born under the Ox'), 'the card shows the sheet');
 check(substr_count($payload, 'Born under the Ox') === 1 && str_contains($payload, 'In early spring: a ploughman.'), 'the sign heading is not repeated in its description');
 check(! str_contains($payload, '@everyone') && str_contains($payload, '\\\\*Aldric\\\\*'), 'player-chosen names cannot ping or format');
+check(str_contains($payload, '### Flavour text') && str_contains($payload, 'He has short brown hair, blue eyes and fair skin.') && ! str_contains($payload, '@here') && str_contains($payload, '\\\\*cheek\\\\*'), 'flavour text shows, escaped so it cannot ping or format');
+check(CharacterRecords::summary(['flavor' => str_repeat('x', 1201)], '1')['flavor'] === null && CharacterRecords::summary(['flavor' => '  '], '1')['flavor'] === null, 'overlong or blank flavour text is dropped');
 check(str_contains($payload, '**Farming** 40') && str_contains($payload, '**Strength** 12.3'), 'skills are listed');
 if (true) { // portraits are drawn in plain PHP, with no image extension
     check(str_contains($payload, 'attachment://front.png') && array_keys($reply->files()) === ['front.png', 'south.png', 'north.png', 'east.png'], 'the avatar shows each side that was drawn');
