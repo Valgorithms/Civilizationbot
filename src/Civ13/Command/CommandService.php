@@ -39,7 +39,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -61,6 +61,9 @@ final class CommandService
         }
         if (isset($services['lookup'])) {
             $this->registry->add(new Actions\Whois($services['lookup']));
+        }
+        if (isset($services['characters'])) {
+            $this->registry->add(new Actions\CharacterView($services['characters']));
         }
         $this->registry->add(...$actions);
     }
@@ -85,6 +88,40 @@ final class CommandService
         return false;
     }
 
+    /**
+     * The caller's characters from the region group's shared records, found
+     * through their verified link (or a Discord-login account in the index).
+     *
+     * @throws \InvalidArgumentException With a message for the user.
+     */
+    public static function charactersFor(\Civ13\Civ13 $civ13, string $discordId): array
+    {
+        $root = null;
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            if (method_exists($server, 'regionGroupFile') && ($root = \Civ13\Character\CharacterRecords::root($server->regionGroupFile()))) {
+                break;
+            }
+        }
+        if (! $root) {
+            throw new \InvalidArgumentException("Character cards aren't available on this bot.");
+        }
+        $ckey = null;
+        try {
+            $ckey = ($civ13->verifier ?? null)?->get('discord', $discordId)['ss13'] ?? null;
+        } catch (\Throwable) {
+            $ckey = null; // fall back to the shared index below
+        }
+        $ckey = is_string($ckey) ? \Civ13\Civ13::sanitizeInput($ckey) : '';
+        if (! \Civ13\Character\CharacterRecords::validCkey($ckey)) {
+            $ckey = \Civ13\Character\CharacterRecords::accountCkey($root, $discordId) ?? '';
+        }
+        if ($ckey === '') {
+            throw new \InvalidArgumentException('Your Discord account isn\'t linked to a game account yet. Use Verify Discord in game, or `/approveme`.');
+        }
+
+        return ['ckey' => $ckey, 'slots' => \Civ13\Character\CharacterRecords::slots($root, $ckey)];
+    }
+
     /** The service for a running bot. */
     public static function forBot(\Civ13\Civ13 $civ13): self
     {
@@ -100,6 +137,7 @@ final class CommandService
                     }
                 },
                 'prefix' => $civ13->command_symbol,
+                'characters' => fn (string $discordId): array => self::charactersFor($civ13, $discordId),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,

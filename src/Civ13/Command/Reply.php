@@ -29,10 +29,28 @@ final class Reply
     public const TEXT_LIMIT = 4000;
 
     /** @param list<object> $components Top-level V2 components (Container, ActionRow, ...). */
+    /** @var array<string, string> File name => bytes, sent with the message for `attachment://` URLs. */
+    private array $files = [];
+
     private function __construct(
         private readonly array $components,
         private readonly ?MessageBuilder $legacy = null,
     ) {
+    }
+
+    /** A copy that also sends a file, for `attachment://<name>` in thumbnails and galleries. */
+    public function withFile(string $name, string $bytes): self
+    {
+        $copy = clone $this;
+        $copy->files[$name] = $bytes;
+
+        return $copy;
+    }
+
+    /** @return array<string, string> */
+    public function files(): array
+    {
+        return $this->files;
     }
 
     /** @param list<object> $components */
@@ -138,6 +156,9 @@ final class Reply
         $builder = MessageBuilder::new()->setV2Flag()->setAllowedMentions(['parse' => []]);
         foreach ([...$this->components, ...$extra] as $component) {
             $builder->addComponent($component);
+        }
+        foreach ($this->files as $name => $bytes) {
+            $builder->addFileFromContent($name, $bytes);
         }
 
         return $builder;

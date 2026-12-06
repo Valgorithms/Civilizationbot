@@ -22,6 +22,9 @@ namespace Civ13\Command;
  *   civ:c:<cat>:<page> category page
  *   civ:r:<key>        run a command, or open its form
  *   civ:f:<key>        form submit for a command
+ *   civ:a:<key>:<v>    run a command privately with value v (buttons on a card)
+ *   civ:v:<key>        run a command privately with the picked option as its value (selects)
+ *   civ:p:<key>:<v>    run a command with value v and post the result in the channel (Share)
  */
 final class CustomId
 {
@@ -53,8 +56,38 @@ final class CustomId
         return self::check("civ:f:$key");
     }
 
+    public static function act(string $key, string $value): string
+    {
+        return self::check("civ:a:$key:".self::value($value));
+    }
+
+    public static function pick(string $key): string
+    {
+        return self::check("civ:v:$key");
+    }
+
+    public static function share(string $key, string $value): string
+    {
+        return self::check("civ:p:$key:".self::value($value));
+    }
+
+    /** Values in ids are short words: a slot number, a facing, a page. */
+    public static function validValue(string $value): bool
+    {
+        return (bool) preg_match('/^[a-z0-9_-]{1,24}$/', $value);
+    }
+
+    private static function value(string $value): string
+    {
+        if (! self::validValue($value)) {
+            throw new \InvalidArgumentException("`$value` is not a valid custom_id value.");
+        }
+
+        return $value;
+    }
+
     /**
-     * @return array{kind: string, key?: string, category?: string, page?: int}|null
+     * @return array{kind: string, key?: string, category?: string, page?: int, value?: string}|null
      */
     public static function decode(string $custom_id): ?array
     {
@@ -69,6 +102,9 @@ final class CustomId
             'c' => (count($parts) === 4 && self::slug($parts[2]) && ctype_digit($parts[3])) ? ['kind' => 'category', 'category' => $parts[2], 'page' => (int) $parts[3]] : null,
             'r' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'run', 'key' => $parts[2]] : null,
             'f' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'form', 'key' => $parts[2]] : null,
+            'a' => (count($parts) === 4 && self::key($parts[2]) && self::validValue($parts[3])) ? ['kind' => 'act', 'key' => $parts[2], 'value' => $parts[3]] : null,
+            'v' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'pick', 'key' => $parts[2]] : null,
+            'p' => (count($parts) === 4 && self::key($parts[2]) && self::validValue($parts[3])) ? ['kind' => 'share', 'key' => $parts[2], 'value' => $parts[3]] : null,
             default => null,
         };
     }

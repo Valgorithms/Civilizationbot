@@ -22,6 +22,8 @@ final class Invocation
 {
     public const SOURCE_SLASH = 'slash';
     public const SOURCE_PREFIX = 'prefix';
+    /** A card shared to the channel: the command should leave out private controls. */
+    public const SOURCE_SHARE = 'share';
     public const SOURCE_HUB = 'hub';
 
     /**
