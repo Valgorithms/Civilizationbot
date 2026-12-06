@@ -61,9 +61,14 @@ final class CustomId
         return self::check("civ:a:$key:".self::value($value));
     }
 
-    public static function pick(string $key): string
+    /**
+     * A select menu for `$key`. `$tag` tells two selects for the same command
+     * apart, since ids must differ within one message; the command reads only
+     * the picked value.
+     */
+    public static function pick(string $key, ?string $tag = null): string
     {
-        return self::check("civ:v:$key");
+        return self::check("civ:v:$key".($tag === null ? '' : ':'.self::value($tag)));
     }
 
     public static function share(string $key, string $value): string
@@ -109,7 +114,7 @@ final class CustomId
             'r' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'run', 'key' => $parts[2]] : null,
             'f' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'form', 'key' => $parts[2]] : null,
             'a' => (count($parts) === 4 && self::key($parts[2]) && self::validValue($parts[3])) ? ['kind' => 'act', 'key' => $parts[2], 'value' => $parts[3]] : null,
-            'v' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'pick', 'key' => $parts[2]] : null,
+            'v' => ((count($parts) === 3 || (count($parts) === 4 && self::validValue($parts[3]))) && self::key($parts[2])) ? ['kind' => 'pick', 'key' => $parts[2]] : null,
             'p' => (count($parts) === 4 && self::key($parts[2]) && self::validValue($parts[3])) ? ['kind' => 'share', 'key' => $parts[2], 'value' => $parts[3]] : null,
             default => null,
         };

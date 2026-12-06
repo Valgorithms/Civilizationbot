@@ -37,7 +37,8 @@ use function React\Promise\resolve;
 
 /**
  * `/civ character view`: the caller's own character card. Name, age, land,
- * faction, birth sign, flavour text and skills from the last bed sleep, with the avatar
+ * faction, birth sign, flavour text, visible equipment (pick an item to see
+ * its examine text) and skills from the last bed sleep, with the avatar
  * shown from all four sides. Private unless the owner presses Share.
  * Characters are found through the caller's Discord link only, so nobody
  * can open someone else's card.
@@ -49,7 +50,7 @@ final class CharacterView extends BaseAction
     private \Closure $load;
 
     /**
-     * @param callable(string): (array{ckey: string, slots: array<int, array{summary: ?array, portraits: ?array}>}|PromiseInterface) $load
+     * @param callable(string): (array{ckey: string, slots: array<int, array{summary: ?array, portraits: ?array, equipment?: ?array}>}|PromiseInterface) $load
      *        Characters for a Discord user ID, or a promise of them; throws or rejects with InvalidArgumentException carrying a message for the user.
      */
     public function __construct(callable $load)
@@ -84,10 +85,16 @@ final class CharacterView extends BaseAction
             if (! $slots) {
                 return Reply::text("No character sheet yet. Your sheet is saved each time your character sleeps in their own bed.", 'My character');
             }
+            // "2" picks a character; "2-i3" also opens their third item's examine text.
             $wanted = $invocation->arg('value');
-            $slot = is_string($wanted) && ctype_digit($wanted) && isset($slots[(int) $wanted]) ? (int) $wanted : array_key_first($slots);
+            $slot = array_key_first($slots);
+            $item = null;
+            if (is_string($wanted) && preg_match('/^(\d{1,2})(?:-i(\d{1,2}))?$/D', $wanted, $match) && isset($slots[(int) $match[1]])) {
+                $slot = (int) $match[1];
+                $item = isset($match[2]) && isset($slots[$slot]['equipment'][(int) $match[2]]) ? (int) $match[2] : null;
+            }
 
-            return self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE);
+            return self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE, $item);
         });
     }
 
@@ -109,10 +116,10 @@ final class CharacterView extends BaseAction
      * The card, after drawing each portrait on its own loop tick so the
      * drawing never holds the event loop for long.
      *
-     * @param  array<int, array{summary: ?array, portraits: ?array}> $slots
+     * @param  array<int, array{summary: ?array, portraits: ?array, equipment?: ?array}> $slots
      * @return PromiseInterface<Reply>
      */
-    public static function card(int $slot, array $slots, bool $controls): PromiseInterface
+    public static function card(int $slot, array $slots, bool $controls, ?int $item = null): PromiseInterface
     {
         $facings = self::facings($slots[$slot] ?? []);
         $jobs = [];
@@ -139,8 +146,8 @@ final class CharacterView extends BaseAction
             });
         }
 
-        return $chain->then(function () use ($slot, $slots, $controls, &$images) {
-            return self::build($slot, $slots, $controls, $images);
+        return $chain->then(function () use ($slot, $slots, $controls, $item, &$images) {
+            return self::build($slot, $slots, $controls, $images, $item);
         });
     }
 
@@ -156,10 +163,11 @@ final class CharacterView extends BaseAction
     }
 
     /**
-     * @param array<int, array{summary: ?array, portraits: ?array}> $slots
+     * @param array<int, array{summary: ?array, portraits: ?array, equipment?: ?array}> $slots
      * @param array<string, string>                                  $images Drawn PNGs by file name.
+     * @param ?int                                                   $item   The equipment entry being examined, if any.
      */
-    private static function build(int $slot, array $slots, bool $controls, array $images): Reply
+    private static function build(int $slot, array $slots, bool $controls, array $images, ?int $item = null): Reply
     {
         $summary = $slots[$slot]['summary'] ?? [];
         $facings = self::facings($slots[$slot] ?? []);
@@ -190,6 +198,19 @@ final class CharacterView extends BaseAction
         if ($flavor = self::plain($summary['flavor'] ?? null)) {
             // Placeholders like [hair color] were filled in by the game when the sheet was saved.
             $container->addComponent(Separator::new())->addComponent(TextDisplay::new("### Flavour text\n$flavor"));
+        }
+        $equipment = $slots[$slot]['equipment'] ?? [];
+        if ($equipment) {
+            $lines = [];
+            foreach ($equipment as $n => $entry) {
+                $line = '**'.ucfirst($entry['slot']).'** '.self::plain($entry['name']);
+                $lines[] = $n === $item ? "▸ $line" : $line;
+            }
+            $container->addComponent(Separator::new())->addComponent(TextDisplay::new("### Equipment\n".implode("\n", $lines)));
+            if ($item !== null && isset($equipment[$item])) {
+                $text = self::plain($equipment[$item]['text']) ?? 'Nothing more to see.';
+                $container->addComponent(TextDisplay::new('**'.self::plain($equipment[$item]['name'])."**\n$text"));
+            }
         }
         if ($skills = array_slice($summary['skills'] ?? [], 0, self::SKILLS_SHOWN, true)) {
             $lines = [];
@@ -227,8 +248,20 @@ final class CharacterView extends BaseAction
                 }
                 $components[] = ActionRow::new()->addComponent($select);
             }
+            if ($equipment) {
+                $examine = StringSelect::new(CustomId::pick($key, 'item'))->setPlaceholder('Examine an item');
+                foreach (array_slice($equipment, 0, Registry::MAX_OPTIONS, true) as $n => $entry) {
+                    $label = Reply::clip(self::flat($entry['name']) ?? 'Item', 90);
+                    $option = SelectMenuOption::new($label, "$slot-i$n")->setDescription(ucfirst($entry['slot']));
+                    if ($n === $item) {
+                        $option->setDefault(true);
+                    }
+                    $examine->addOption($option);
+                }
+                $components[] = ActionRow::new()->addComponent($examine);
+            }
             $components[] = ActionRow::new()->addComponent(
-                Button::new(Button::STYLE_SECONDARY, CustomId::share($key, (string) $slot))->setLabel('Share in this channel')
+                Button::new(Button::STYLE_SECONDARY, CustomId::share($key, $item === null ? (string) $slot : "$slot-i$item"))->setLabel('Share in this channel')
             );
         }
         $reply = Reply::v2($components);

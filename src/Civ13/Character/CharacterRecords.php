@@ -36,6 +36,11 @@ final class CharacterRecords
     private const MAX_TEXT = 400;
     /** Flavour text characters the game keeps on a sheet (CHARACTER_SUMMARY_FLAVOR_MAX). */
     private const MAX_FLAVOR = 1200;
+    /** Items and examine text characters the game keeps on an equipment record. */
+    private const MAX_ITEMS = 16;
+    private const MAX_ITEM_TEXT = 600;
+    /** Slot names the game writes (character_equipment_slot()). */
+    public const ITEM_SLOTS = ['head', 'suit', 'clothing', 'back', 'shoulder', 'left hand', 'right hand', 'belt', 'id', 'hands', 'feet', 'face', 'ear', 'worn'];
     public const MAX_SLOTS = 25;
 
     /** The group root from a shard group file, or null. @return PromiseInterface<?string> */
@@ -98,7 +103,7 @@ final class CharacterRecords
         }
         $latest = [];
         foreach ($records as $record) {
-            if (! is_array($record) || ! empty($record['revoked']) || ! in_array($record['kind'] ?? null, ['character_summary', 'character_portraits'], true)) {
+            if (! is_array($record) || ! empty($record['revoked']) || ! in_array($record['kind'] ?? null, ['character_summary', 'character_portraits', 'character_equipment'], true)) {
                 continue;
             }
             $body = $record['body'] ?? null;
@@ -116,8 +121,9 @@ final class CharacterRecords
         foreach ($latest as $slot => $kinds) {
             $summary = isset($kinds['character_summary']) ? self::summary($kinds['character_summary']['body'], $kinds['character_summary']['at']) : null;
             $portraits = isset($kinds['character_portraits']) ? self::portraits($kinds['character_portraits']['body']) : null;
+            $equipment = isset($kinds['character_equipment']) ? self::equipment($kinds['character_equipment']['body']) : null;
             if ($summary || $portraits) {
-                $out[$slot] = ['summary' => $summary, 'portraits' => $portraits];
+                $out[$slot] = ['summary' => $summary, 'portraits' => $portraits, 'equipment' => $equipment];
             }
         }
         uasort($out, fn (array $a, array $b) => self::after($b['summary']['at'] ?? '', $a['summary']['at'] ?? '') ? 1 : (self::after($a['summary']['at'] ?? '', $b['summary']['at'] ?? '') ? -1 : 0));
@@ -146,6 +152,34 @@ final class CharacterRecords
         arsort($skills);
         $out['skills'] = $skills;
         $out['portrait'] = Portrait::validLegacy($body['portrait'] ?? null);
+
+        return $out;
+    }
+
+    /**
+     * Visible equipment with every item checked: slot, name and the examine
+     * text an onlooker gets (Civ13 character_equipment.dm), or null.
+     *
+     * @return list<array{slot: string, name: string, text: string}>|null
+     */
+    public static function equipment(array $body): ?array
+    {
+        if (! is_array($body['items'] ?? null)) {
+            return null;
+        }
+        $out = [];
+        foreach ($body['items'] as $item) {
+            if (count($out) >= self::MAX_ITEMS) {
+                break;
+            }
+            $slot = is_array($item) ? ($item['slot'] ?? null) : null;
+            $name = is_array($item) ? ($item['name'] ?? null) : null;
+            $text = is_array($item) ? ($item['text'] ?? '') : null;
+            if (! in_array($slot, self::ITEM_SLOTS, true) || ! is_string($name) || trim($name) === '' || mb_strlen($name) > 100 || ! is_string($text) || mb_strlen($text) > self::MAX_ITEM_TEXT) {
+                continue;
+            }
+            $out[] = ['slot' => $slot, 'name' => $name, 'text' => $text];
+        }
 
         return $out;
     }
