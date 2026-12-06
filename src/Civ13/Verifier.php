@@ -162,6 +162,9 @@ class Verifier
                 'Banished',
                 'Paroled',
             ];
+            if (isset(GameServer::adminPermissions($this->civ13->role_ids)['God'])) {
+                $roles[] = 'God';
+            }
             foreach ($roles as $role_name) {
                 if ($member->roles->has($this->civ13->role_ids[$role_name])) {
                     $this->civ13->adminlistUpdate()->then(null, $this->civ13->onRejectedDefault);
@@ -202,6 +205,9 @@ class Verifier
                 'Banished',
                 'Paroled',
             ];
+            if (isset(GameServer::adminPermissions($this->civ13->role_ids)['God'])) {
+                $roles[] = 'God';
+            }
             foreach ($roles as $role_name) {
                 if ($member->roles->has($this->civ13->role_ids[$role_name]) !== $member_old->roles->has($this->civ13->role_ids[$role_name])) {
                     $this->civ13->adminlistUpdate()->then(null, $this->civ13->onRejectedDefault);

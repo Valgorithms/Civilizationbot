@@ -63,6 +63,33 @@ class GameServer
         //'Developer'               => ['Developer',                 '7288'], // This Discord role doesn't exist
         //'Mentor'                  => ['Mentor',                   '16384'], // Deprecated
     ];
+    /**
+     * Optional player rank for staff-played gods: no staff rights in game (0), only
+     * the divine tools for that player's own god. Used only when `role_ids` maps
+     * `God` to its own Discord role, and always after the staff ranks, so a member
+     * who also holds a staff role keeps the staff line.
+     */
+    public const GOD_PERMISSION = ['God' => ['God', '0']];
+
+    /**
+     * The admin ranks to write for this role map, highest first: the staff ranks,
+     * then `God` when it has a distinct, well-formed role ID. A missing or bad
+     * God mapping is skipped so it can never stop the staff list or booting.
+     */
+    public static function adminPermissions(array $roleIds): array
+    {
+        $god = $roleIds['God'] ?? null;
+        if (! is_string($god) || preg_match('/^[1-9][0-9]{16,19}$/D', $god) !== 1) {
+            return self::ADMIN_PERMISSIONS;
+        }
+        foreach (self::ADMIN_PERMISSIONS as $name => $_) {
+            if (($roleIds[$name] ?? null) === $god) {
+                return self::ADMIN_PERMISSIONS;
+            }
+        }
+
+        return self::ADMIN_PERMISSIONS + self::GOD_PERMISSION;
+    }
     public Discord $discord;
     public Logger $logger;
     public StreamSelectLoop $loop;
@@ -2227,7 +2254,11 @@ class GameServer
             return reject(new \LogicException('Game server is not enabled.'));
         }
         if (! $required_roles) {
-            $required_roles = self::ADMIN_PERMISSIONS;
+            $required_roles = self::adminPermissions($this->civ13->role_ids);
+            // A God role deleted from the guild drops out instead of stopping the staff list.
+            if (isset($required_roles['God']) && ! $this->civ13->discord->guilds->get('id', $this->civ13->civ13_guild_id)?->roles->get('id', $this->civ13->role_ids['God'])) {
+                unset($required_roles['God']);
+            }
         }
         if (! $this->civ13->hasRequiredConfigRoles(array_keys($required_roles))) {
             $this->logger->warning($err = 'Missing required roles for adminlist update.');
