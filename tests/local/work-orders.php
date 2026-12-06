@@ -205,13 +205,22 @@ $lost = text(settle($post->run($slash(['good' => 'logs', 'quantity' => 4, 'pay' 
 check(str_contains($lost, 'may or may not have gone through') && ! str_contains($lost, 'refused'), 'an unanswered post asks the player to refresh before retrying');
 check(str_contains(text(WorkOrders::failure(new AgentBridgeError('unauthorized', 'x'), 'order')), "set up to take orders"), 'a token refusal says nothing was changed');
 
+// Two officers of one player on the same board are one board, not an ambiguity.
+$twin = ['slot' => 2, 'name' => 'Cy'] + $officerRow;
+$connector->ports[41001] = fn (array $q) => match ($q['action']) {
+    'orders_list' => json_encode(['ok' => true, 'result' => ['characters' => [$officerRow, $twin]] + $meta]),
+    'orders_cancel' => json_encode(['ok' => true, 'result' => ['orders' => []]]),
+};
+$twinCancel = text(settle($cancel->run($slash(['order' => 3]))));
+check(str_contains($twinCancel, 'Cancelled order #3'), 'two officers on one board cancel without a false ambiguity');
+
 // The card stays inside Discord's 4,000-character text limit.
 $many = [];
 foreach (range(1, 6) as $n) {
     $many[] = ['region' => "land$n", 'land' => "Land $n", 'port' => 41000 + $n, 'slot' => 1, 'name' => 'Ada', 'faction' => "Faction $n", 'officer' => true, 'treasury' => true,
         'orders' => array_map(fn ($i) => ['id' => $i, 'item' => 'logs', 'remaining' => 100, 'pay' => 50, 'coin' => 'copper', 'urgent' => true], range(1, 40))];
 }
-$big = WorkOrders::card(['boards' => $many, 'unreachable' => [], 'meta' => null], str_repeat('n', 600));
+$big = WorkOrders::card(['boards' => $many, 'unreachable' => array_map(fn ($i) => str_repeat('L', 20)." $i", range(1, 30)), 'meta' => null], str_repeat('n', 600));
 $texts = 0;
 $tree = json_decode(json_encode($big->toMessage()), true);
 array_walk_recursive($tree, function ($v, $k) use (&$texts) { if ($k === 'content' && is_string($v)) { $texts += mb_strlen($v); } });

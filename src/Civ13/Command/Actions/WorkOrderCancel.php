@@ -87,6 +87,12 @@ final class WorkOrderCancel extends BaseAction
             if (! $matches) {
                 return Reply::error("Order #$order isn't open on a board where one of your characters is an officer.");
             }
+            // Two of the player's officers on one board are the same board.
+            $byBoard = [];
+            foreach ($matches as $board) {
+                $byBoard[$board['region'].'|'.$board['faction']] ??= $board;
+            }
+            $matches = array_values($byBoard);
             if (count($matches) > 1) {
                 return Reply::error("More than one of your boards has an order #$order. Use the Cancel menu on `/civ orders view`.");
             }

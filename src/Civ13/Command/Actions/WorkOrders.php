@@ -45,6 +45,8 @@ final class WorkOrders extends BaseAction
 
     /** Discord's limit on all text in one Components V2 message. */
     public const TEXT_BUDGET = 4000;
+    private const FOOTER = '-# Deliveries are turned in and collected at the board in game. Only you see this.';
+    private const NO_BOARDS = "None of your characters in a land that's awake belongs to a faction with a work board.\n-# Lands that are asleep don't answer until someone wakes them.";
 
     public const GOODS = ['logs' => 'Logs', 'planks' => 'Sawmill planks', 'flint' => 'Unworked flint'];
     public const PAYMENTS = ['copper' => 'copper', 'silver' => 'silver', 'gold' => 'gold', 'credit' => 'credit'];
@@ -121,9 +123,13 @@ final class WorkOrders extends BaseAction
             $container->addComponent(TextDisplay::new(Reply::clip($notice, 500)));
         }
         if (! $found['boards']) {
-            $container->addComponent(TextDisplay::new("None of your characters in a land that's awake belongs to a faction with a work board.\n-# Lands that are asleep don't answer until someone wakes them."));
+            $container->addComponent(TextDisplay::new(self::NO_BOARDS));
         }
-        $budget = self::TEXT_BUDGET - 400 - ($notice !== null ? 500 : 0);
+        $silent = $found['unreachable'] ? Reply::clip('-# No answer from '.implode(', ', array_map([self::class, 'escape'], $found['unreachable'])).'.', 300) : null;
+        // Every fixed line is counted first; boards share what is left.
+        $budget = self::TEXT_BUDGET - mb_strlen('## Work orders') - mb_strlen(self::FOOTER) - 80
+            - ($notice !== null ? mb_strlen(Reply::clip($notice, 500)) : 0) - ($silent !== null ? mb_strlen($silent) : 0)
+            - (! $found['boards'] ? mb_strlen(self::NO_BOARDS) : 0);
         $omitted = 0;
         $cancel = StringSelect::new(CustomId::pick(WorkOrderCancel::KEY))->setPlaceholder('Cancel an order and refund its coins');
         $cancellable = 0;
@@ -153,10 +159,10 @@ final class WorkOrders extends BaseAction
         if ($omitted) {
             $container->addComponent(TextDisplay::new("-# $omitted more board".($omitted === 1 ? '' : 's').' left out to fit Discord\'s message limit.'));
         }
-        if ($found['unreachable']) {
-            $container->addComponent(TextDisplay::new(Reply::clip('-# No answer from '.implode(', ', array_map([self::class, 'escape'], $found['unreachable'])).'.', 300)));
+        if ($silent !== null) {
+            $container->addComponent(TextDisplay::new($silent));
         }
-        $container->addComponent(TextDisplay::new('-# Deliveries are turned in and collected at the board in game. Only you see this.'));
+        $container->addComponent(TextDisplay::new(self::FOOTER));
         $components = [$container];
         $buttons = ActionRow::new()->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::run(self::KEY))->setLabel('Refresh'));
         if ($officer) {
