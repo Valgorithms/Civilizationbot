@@ -14,6 +14,7 @@ use Civ13\Command\CommandService;
 use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
 use Civ13\Command\Registry;
+use Civ13\Command\Reply;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\User\Member;
 use React\Promise\PromiseInterface;
@@ -120,6 +121,13 @@ $sword = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_HU
 check(! str_contains($sword, '@everyone') && str_contains($sword, '\\\\*sharp\\\\*'), 'item names and text cannot ping or format');
 $missing = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_HUB, '7', null, ['value' => '1-i9'], null, null)))->toMessage()));
 check(str_contains($missing, 'Aldric') && ! str_contains($missing, 'narrow brim'), 'an unknown item shows the card without one open');
+$long = [1 => ['summary' => ['at' => '1795953600', 'name' => str_repeat('n', 100), 'land' => str_repeat('l', 100), 'faction' => str_repeat('f', 100), 'sign' => 'the Ox', 'sign_text' => str_repeat('s', 400), 'flavor' => str_repeat('v', 1200), 'skills' => array_fill_keys(range('a', 'l'), 99.9), 'portrait' => null],
+    'portraits' => null, 'equipment' => array_fill(0, 16, ['slot' => 'worn', 'name' => str_repeat('i', 100), 'text' => str_repeat('t', 600)])]];
+$full = settle(CharacterView::card(1, $long, true, 3))->toMessage();
+$texts = 0;
+$data = json($full);
+array_walk_recursive($data, function ($value, $key) use (&$texts) { if ($key === 'content' && is_string($value)) { $texts += mb_strlen($value); } });
+check($texts > 3000 && $texts <= Reply::TEXT_LIMIT - 300 && str_contains(json_encode(json($full)), str_repeat('t', 600)), 'the fullest card keeps the opened item and fits the text limit');
 check(CustomId::decode(CustomId::pick('character.view', 'item')) === ['kind' => 'pick', 'key' => 'character.view'] && CustomId::decode('civ:v:character.view:x y') === null, 'a tagged select decodes to its command');
 check(str_contains($payload, '**Farming** 40') && str_contains($payload, '**Strength** 12.3'), 'skills are listed');
 if (true) { // portraits are drawn in plain PHP, with no image extension

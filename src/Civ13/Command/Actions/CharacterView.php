@@ -182,22 +182,15 @@ final class CharacterView extends BaseAction
             $header .= "\n-# Saved $saved, at their last bed sleep";
         }
 
-        $files = [];
-        $container = Container::new()->setAccentColor(self::ACCENT);
-        if (isset($images['front.png'])) {
-            $files['front.png'] = $images['front.png'];
-            $container->addComponent(Section::new()->addComponent(TextDisplay::new($header))->setAccessory(Thumbnail::new('attachment://front.png')->setDescription((self::flat($summary['name'] ?? null) ?? "Character $slot") . ', front')));
-        } else {
-            $container->addComponent(TextDisplay::new($header));
-        }
-
+        // The card's text, block by block; fit() keeps the whole card inside Discord's text limit.
+        $blocks = ['header' => $header];
         if ($sign = self::plain($summary['sign'] ?? null)) {
             $text = self::plain(self::signDetail($summary['sign'] ?? '', $summary['sign_text'] ?? null));
-            $container->addComponent(TextDisplay::new("**Born under $sign**".($text ? "\n$text" : '')));
+            $blocks['sign'] = "**Born under $sign**".($text ? "\n$text" : '');
         }
         if ($flavor = self::plain($summary['flavor'] ?? null)) {
             // Placeholders like [hair color] were filled in by the game when the sheet was saved.
-            $container->addComponent(Separator::new())->addComponent(TextDisplay::new("### Flavour text\n$flavor"));
+            $blocks['flavor'] = "### Flavour text\n$flavor";
         }
         $equipment = $slots[$slot]['equipment'] ?? [];
         if ($equipment) {
@@ -206,10 +199,9 @@ final class CharacterView extends BaseAction
                 $line = '**'.ucfirst($entry['slot']).'** '.self::plain($entry['name']);
                 $lines[] = $n === $item ? "▸ $line" : $line;
             }
-            $container->addComponent(Separator::new())->addComponent(TextDisplay::new("### Equipment\n".implode("\n", $lines)));
+            $blocks['equipment'] = "### Equipment\n".implode("\n", $lines);
             if ($item !== null && isset($equipment[$item])) {
-                $text = self::plain($equipment[$item]['text']) ?? 'Nothing more to see.';
-                $container->addComponent(TextDisplay::new('**'.self::plain($equipment[$item]['name'])."**\n$text"));
+                $blocks['item'] = '**'.self::plain($equipment[$item]['name'])."**\n".(self::plain($equipment[$item]['text']) ?? 'Nothing more to see.');
             }
         }
         if ($skills = array_slice($summary['skills'] ?? [], 0, self::SKILLS_SHOWN, true)) {
@@ -217,7 +209,32 @@ final class CharacterView extends BaseAction
             foreach ($skills as $skill => $value) {
                 $lines[] = '**'.ucwords(str_replace('_', ' ', $skill)).'** '.rtrim(rtrim(number_format($value, 1, '.', ''), '0'), '.');
             }
-            $container->addComponent(Separator::new())->addComponent(TextDisplay::new("### Skills\n".implode(' · ', $lines)));
+            $blocks['skills'] = "### Skills\n".implode(' · ', $lines);
+        }
+        $blocks = self::fit($blocks);
+
+        $files = [];
+        $container = Container::new()->setAccentColor(self::ACCENT);
+        if (isset($images['front.png'])) {
+            $files['front.png'] = $images['front.png'];
+            $container->addComponent(Section::new()->addComponent(TextDisplay::new($blocks['header']))->setAccessory(Thumbnail::new('attachment://front.png')->setDescription((self::flat($summary['name'] ?? null) ?? "Character $slot") . ', front')));
+        } else {
+            $container->addComponent(TextDisplay::new($blocks['header']));
+        }
+        if (isset($blocks['sign'])) {
+            $container->addComponent(TextDisplay::new($blocks['sign']));
+        }
+        if (isset($blocks['flavor'])) {
+            $container->addComponent(Separator::new())->addComponent(TextDisplay::new($blocks['flavor']));
+        }
+        if (isset($blocks['equipment'])) {
+            $container->addComponent(Separator::new())->addComponent(TextDisplay::new($blocks['equipment']));
+            if (isset($blocks['item'])) {
+                $container->addComponent(TextDisplay::new($blocks['item']));
+            }
+        }
+        if (isset($blocks['skills'])) {
+            $container->addComponent(Separator::new())->addComponent(TextDisplay::new($blocks['skills']));
         }
 
         if ($facings && count($facings) > 1) {
@@ -270,6 +287,33 @@ final class CharacterView extends BaseAction
         }
 
         return $reply;
+    }
+
+    /**
+     * Clips the card's text blocks to one budget under Reply::TEXT_LIMIT, leaving
+     * room for the avatar heading and alt text. The header, an opened item and the
+     * sign are kept first; flavour text gives way last of all to the rest. Short
+     * cards come back unchanged.
+     *
+     * @param  array<string, string> $blocks
+     * @return array<string, string>
+     */
+    private static function fit(array $blocks): array
+    {
+        $budget = Reply::TEXT_LIMIT - 300;
+        $out = [];
+        foreach (['header', 'item', 'sign', 'skills', 'equipment', 'flavor'] as $key) {
+            if (! isset($blocks[$key])) {
+                continue;
+            }
+            if ($budget < 20) {
+                continue;
+            }
+            $out[$key] = Reply::clip($blocks[$key], $budget);
+            $budget -= mb_strlen($out[$key]);
+        }
+
+        return $out;
     }
 
     /**
