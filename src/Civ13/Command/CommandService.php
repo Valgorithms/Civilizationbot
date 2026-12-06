@@ -31,15 +31,21 @@ final class CommandService
     public readonly Router $router;
     public readonly PrefixParser $parser;
     private readonly ?LoggerInterface $logger;
+    private readonly string $prefix;
+    private readonly \Closure $messages;
+    /** Message-handler names the hub adds itself; never offered as older commands. */
+    private const OWN_ROUTES = [Registry::ROOT, 'menu', Registry::ROOT.' ', Registry::STAFF_ROOT.' '];
 
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
         $this->logger = $logger;
+        $this->prefix = (string) ($services['prefix'] ?? '!');
+        $this->messages = \Closure::fromCallable($services['messages'] ?? [self::class, 'hubMessage']);
         $this->registry = new Registry();
         $this->gate = new Gate($hasRank);
         $this->hub = new Hub($this->registry, $this->gate);
@@ -94,6 +100,16 @@ final class CommandService
                     }
                 },
                 'prefix' => $civ13->command_symbol,
+                'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
+                    'content' => $content,
+                    'author' => $invocation->member?->user,
+                    'member' => $invocation->member,
+                    'user_id' => $invocation->userId,
+                    'guild_id' => $invocation->guildId,
+                    'channel_id' => $invocation->channelId,
+                    'guild' => $invocation->guildId ? $civ13->discord->guilds->get('id', $invocation->guildId) : null,
+                    'channel' => $invocation->channelId ? $civ13->discord->getChannel($invocation->channelId) : null,
+                ]),
             ],
             [],
             $civ13->logger
@@ -131,6 +147,59 @@ final class CommandService
         foreach ([Registry::ROOT, Registry::STAFF_ROOT] as $root) {
             $handler->offsetSet("$root ", fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, $root, substr((string) $message_filtered['message_content'], strlen($root) + 1)), [], 'str_starts_with', "/$root commands; try `$root help`");
         }
+    }
+
+    /**
+     * Offers every older `!` command in the menu, under its own rank list. The
+     * commands themselves are not changed; aliases share one entry.
+     *
+     * @param  object $handler A {@see \Civ13\MessageHandler} (anything with `toArray()`).
+     * @return int    How many commands were added.
+     */
+    public function attachLegacy(object $handler): int
+    {
+        $table = $handler->toArray();
+        $seen = [];
+        $added = 0;
+        foreach ($table['handlers'] ?? [] as $endpoint => $callback) {
+            $endpoint = (string) $endpoint;
+            if (in_array($endpoint, self::OWN_ROUTES, true) || ! is_callable($callback) || isset($seen[$id = spl_object_id((object) $callback)])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $action = new Legacy\MessageCommandAction(
+                $endpoint,
+                $callback,
+                array_values((array) ($table['required_permissions'][$endpoint] ?? [])),
+                (string) ($table['descriptions'][$endpoint] ?? ''),
+                $this->prefix,
+                $this->messages,
+            );
+            if ($this->registry->get(Registry::key($action))) {
+                continue; // two names that slug the same; the first one wins
+            }
+            try {
+                $this->registry->add($action);
+                $added++;
+            } catch (\Throwable $e) {
+                $this->logger?->warning("Menu skipped `{$this->prefix}$endpoint`: {$e->getMessage()}");
+            }
+        }
+
+        return $added;
+    }
+
+    /** A stand-in message for a menu click, from what the click itself carries. */
+    public static function hubMessage(Invocation $invocation, string $content): Legacy\HubMessage
+    {
+        // Only what the click carries; the running bot also fills in author, guild and channel.
+        return Legacy\HubMessage::make([
+            'content' => $content,
+            'member' => $invocation->member,
+            'user_id' => $invocation->userId,
+            'guild_id' => $invocation->guildId,
+            'channel_id' => $invocation->channelId,
+        ]);
     }
 
     /** Runs a prefix command and replies to its message. */

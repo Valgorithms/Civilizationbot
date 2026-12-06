@@ -88,6 +88,7 @@ class Slash
             $this->commands->attachDiscord($this->discord);
             if (isset($this->civ13->messageServiceManager)) {
                 $this->commands->attachPrefix($this->civ13->messageServiceManager->messageHandler);
+                $this->logger->info('Command menu: '.$this->commands->attachLegacy($this->civ13->messageServiceManager->messageHandler).' older commands added');
             }
         } catch (\Throwable $e) {
             $this->commands = null;
