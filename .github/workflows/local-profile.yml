@@ -68,6 +68,7 @@ jobs:
       - run: php tests/local/run.php
       - run: php tests/local/log-level.php
       - run: php tests/local/admin-sync-projection.php
+      - run: php tests/local/god-role.php
       - run: php tests/local/admin-file-sync-profile.php
       - run: php tests/local/admin-file-writer.php
         timeout-minutes: 2

@@ -301,6 +301,7 @@ $options = [
         //'Moderator' => '823302316743589938', // Deprecated
         //'Mentor' => '469297467918254085', // Deprecated
         'Parolemin' => '743971427929030748', // Parole Admin
+        //'God' => '', // Staff-played god players: writes `ckey;God;0` (no staff rights). Set this role's ID to enable; staff roles always win.
         /* Discord Player Roles */
         'SS14 Verified' => '1352299214326992937', // SS14 Verified
         'Verified' => '468982790772228127', // Verified

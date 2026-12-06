@@ -98,7 +98,7 @@ final class AdminFileSync
                 if (!$this->configurationCurrent()) { throw new \RuntimeException('Admin file configuration changed during validation'); }
                 if (!is_int($now)) { throw new \RuntimeException('Expected explicit Unix time'); }
                 return AdminSyncSnapshotGate::renderCached($current['status'],$snapshot['records'],$membership,
-                    $this->guildId,$generation,$now,$this->roleIds,GameServer::ADMIN_PERMISSIONS,$this->trigger->state());
+                    $this->guildId,$generation,$now,$this->roleIds,self::permissions($this->roleIds,$membership),$this->trigger->state());
             },
             fn (string $bytes,int $generation,callable $guard): mixed => ($this->writer)($bytes,$generation,$guard));
         $this->trigger=new AdminCacheSyncTrigger(true,$this->guildId,fn ()=>$this->coordinator->request(),
@@ -205,7 +205,7 @@ final class AdminFileSync
             throw new \RuntimeException('Target guild cache is not ready');
         }
         $epoch=$this->trigger->epoch(); $roles=[]; $members=[];
-        foreach (GameServer::ADMIN_PERMISSIONS as $name=>$_) {
+        foreach (GameServer::adminPermissions($this->roleIds) as $name=>$_) {
             $id=$this->roleIds[$name];
             if ($guild->roles->get('id',$id)!==null) { $roles[]=$id; }
         }
@@ -219,6 +219,16 @@ final class AdminFileSync
             $members[]=['id'=>$member->id,'roles'=>$held];
         }
         return ['guild_id'=>$this->guildId,'generation'=>$generation,'cache_epoch'=>$epoch,'roles'=>$roles,'members'=>$members];
+    }
+
+    /** Staff ranks, plus God only while its role still exists in the guild, so a deleted God role never stops the staff list. */
+    private static function permissions(array $roleIds, array $membership): array
+    {
+        $permissions=GameServer::adminPermissions($roleIds);
+        if (isset($permissions['God']) && !in_array($roleIds['God'],$membership['roles'] ?? [],true)) {
+            unset($permissions['God']);
+        }
+        return $permissions;
     }
 
     private static function seconds(mixed $value,int $maximum): bool
