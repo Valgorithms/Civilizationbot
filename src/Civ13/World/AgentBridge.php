@@ -36,7 +36,7 @@ final class AgentBridge
 {
     public const AGENT = 'discordbot';
     public const TOKEN_FILE = 'discordbot-token.txt';
-    public const ACTIONS = ['orders_list', 'orders_post', 'orders_cancel'];
+    public const ACTIONS = ['orders_list', 'orders_post', 'orders_cancel', 'ai_slots', 'ai_request', 'ai_result'];
     public const TIMEOUT_SECONDS = 5.0;
     public const MAX_REPLY_BYTES = 65540;
 
@@ -47,6 +47,11 @@ final class AgentBridge
     public function __construct(private LoopInterface $loop, private ConnectorInterface $connector, callable $root, private float $timeout = self::TIMEOUT_SECONDS)
     {
         $this->root = \Closure::fromCallable($root);
+    }
+
+    public function loop(): LoopInterface
+    {
+        return $this->loop;
     }
 
     public static function create(LoopInterface $loop, callable $root): self
