@@ -17,6 +17,7 @@ use React\Promise\Deferred;
 use React\Promise\PromiseInterface;
 
 use function React\Promise\reject;
+use function React\Promise\resolve;
 
 /**
  * AI jobs for a Discord user's inactive characters (Civ13 `ai_slots`,
@@ -40,6 +41,8 @@ final class AiJobs
         'planks' => ['Queue planks', 1, 1],
         'bricks' => ['Queue stone bricks', 2, 2],
     ];
+    /** Bridge errors where the game answered and accepted nothing. */
+    public const ANSWERED = ['refused', 'not_found', 'invalid_args', 'unauthorized', 'forbidden', 'unconfigured'];
     public const POLL_SECONDS = 1.0;
     public const WAIT_SECONDS = 20.0;
 
@@ -79,7 +82,11 @@ final class AiJobs
             }
             $args = ['discord' => $discordId, 'slot' => $slot, 'job' => $job] + ($quantity !== null ? ['quantity' => $quantity] : []);
 
-            return $this->bridge->call($found['port'], 'ai_request', $args)->then(fn ($job) => $this->await($found['port'], $job));
+            return $this->bridge->call($found['port'], 'ai_request', $args)->then(
+                fn ($job) => $this->await($found['port'], $job),
+                // A lost reply may follow an accepted request: never invite a blind retry.
+                fn (\Throwable $e) => $e instanceof AgentBridgeError && in_array($e->code_name, self::ANSWERED, true) ? reject($e) : resolve(self::unconfirmed())
+            );
         });
     }
 
@@ -106,7 +113,12 @@ final class AiJobs
                 }
                 $found = ['slots' => self::rows($result['slots']), 'jobs' => ($result['jobs'] ?? false) === true, 'starts' => ($result['starts'] ?? false) === true, 'port' => $port];
 
-                return $found['starts'] || ! $ports ? $found : $this->firstAnswer($ports, $discordId, null)->then(null, fn () => $found);
+                // A later land wins only if it can start jobs, or reach jobs when this one can't.
+                // Its errors never hide this land's good answer.
+                return $found['starts'] || ! $ports ? $found : $this->firstAnswer($ports, $discordId, null)->then(
+                    fn (array $later) => $later['starts'] || (! $found['jobs'] && $later['jobs']) ? $later : $found,
+                    fn () => $found
+                );
             },
             // An account problem is the same in every land; only transport failures move on.
             fn (\Throwable $e) => $e instanceof AgentBridgeError && in_array($e->code_name, ['not_found', 'refused'], true) ? reject($e) : $this->firstAnswer($ports, $discordId, $e)
@@ -134,24 +146,51 @@ final class AiJobs
             return reject(new AgentBridgeError('no_reply', "That land didn't answer."));
         }
         if (($job['done'] ?? false) === true) {
-            return \React\Promise\resolve(self::outcome($job));
+            return resolve(self::outcome($job));
         }
         $deferred = new Deferred();
-        $deadline = microtime(true) + $this->wait;
-        $tick = function () use (&$tick, $port, $id, $deferred, $deadline) {
-            $this->bridge->call($port, 'ai_result', ['job' => (string) $id])->then(function ($report) use (&$tick, $deferred, $deadline) {
-                if (is_array($report) && ($report['done'] ?? false) === true) {
-                    $deferred->resolve(self::outcome($report));
-                } elseif (microtime(true) >= $deadline) {
-                    $deferred->resolve(['state' => 'UNCONFIRMED', 'message' => 'The request was sent, but no answer came back in time. Check the AI job before trying again.']);
-                } else {
-                    $this->bridge->loop()->addTimer($this->poll, $tick);
-                }
-            }, fn (\Throwable $e) => $deferred->reject($e));
+        $settled = false;
+        $loop = $this->bridge->loop();
+        $timer = null;
+        $finish = function (array $outcome) use (&$settled, &$timer, $deferred, $loop) {
+            if ($settled) {
+                return;
+            }
+            $settled = true;
+            if ($timer !== null) {
+                $loop->cancelTimer($timer);
+            }
+            $deferred->resolve($outcome);
         };
-        $this->bridge->loop()->addTimer($this->poll, $tick);
+        // The wait is bounded by its own timer, whatever the polls are doing.
+        $deadline = $loop->addTimer($this->wait, fn () => $finish(self::unconfirmed()));
+        $tick = function () use (&$tick, &$settled, &$timer, $port, $id, $finish, $loop, $deadline) {
+            $timer = null;
+            if ($settled) {
+                return;
+            }
+            $this->bridge->call($port, 'ai_result', ['job' => (string) $id])->then(function ($report) use (&$tick, &$settled, &$timer, $finish, $loop, $deadline) {
+                if (is_array($report) && ($report['done'] ?? false) === true) {
+                    $loop->cancelTimer($deadline);
+                    $finish(self::outcome($report));
+                } elseif (! $settled) {
+                    $timer = $loop->addTimer($this->poll, $tick);
+                }
+            }, function () use ($finish, $loop, $deadline) {
+                // The job was accepted; only watching it failed.
+                $loop->cancelTimer($deadline);
+                $finish(self::unconfirmed());
+            });
+        };
+        $timer = $loop->addTimer($this->poll, $tick);
 
         return $deferred->promise();
+    }
+
+    /** @return array{state: string, message: string} */
+    public static function unconfirmed(): array
+    {
+        return ['state' => 'UNCONFIRMED', 'message' => 'The request was sent, but no answer came back in time. Check the AI job before trying again.'];
     }
 
     /** @return array{state: string, message: string} */

@@ -123,6 +123,31 @@ check(end($sent)['args'] === ['discord' => $me, 'slot' => 2, 'job' => 'wood', 'q
 $down = new AiJobs(new AgentBridge(Loop::get(), new FakeConnector(), fn () => resolve($root), 0.2), 0.01, 0.2);
 check(str_contains(text(settle((new AiView($down))->run($slash()))), "didn't answer"), 'no awake land answering is explained');
 
+// Review follow-ups: one menu per card, route choice, and uncertain outcomes.
+check(substr_count($card, CustomId::pick(AiRun::KEY)) === 1, 'every character shares one job menu, so custom ids stay unique');
+$route = new FakeConnector();
+$route->ports[42001] = fn (array $q) => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => false]]);
+$route->ports[42002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => false, 'starts' => false]]);
+$routed = new AiJobs(new AgentBridge(Loop::get(), $route, fn () => resolve($root), 0.5), 0.01, 0.3);
+check(settle($routed->slots($me))['port'] === 42001, "a later land without job access never replaces Gaia's usable route");
+$route->ports[42001] = fn (array $q) => $q['action'] === 'ai_slots' ? json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => true]]) : null;
+$lost = settle($routed->request($me, 2, 'study'));
+check($lost['state'] === 'UNCONFIRMED' && str_contains($lost['message'], 'Check the AI job'), 'a lost reply to the request is unconfirmed, never a retry prompt');
+$route->ports[42001] = fn (array $q) => match ($q['action']) {
+    'ai_slots' => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => true]]),
+    'ai_request' => json_encode(['ok' => true, 'result' => ['job' => '9', 'done' => false]]),
+    'ai_result' => json_encode(['ok' => false, 'error' => 'not_found', 'detail' => 'no such job']),
+};
+check(settle($routed->request($me, 2, 'study'))['state'] === 'UNCONFIRMED', 'an accepted job that cannot be watched stays unconfirmed');
+$route->ports[42001] = fn (array $q) => match ($q['action']) {
+    'ai_slots' => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => true]]),
+    'ai_request' => json_encode(['ok' => true, 'result' => ['job' => '9', 'done' => false]]),
+    'ai_result' => null, // every poll hangs until the bridge times out
+};
+$started = microtime(true);
+$hung = settle($routed->request($me, 2, 'study'));
+check($hung['state'] === 'UNCONFIRMED' && microtime(true) - $started < 0.5 + 0.3 + 0.2, 'the wait ends on its own timer even while a poll hangs');
+
 // Registration and schema budget with every real /civ command.
 $service = new CommandService(fn () => true, ['status' => fn () => null, 'lookup' => fn () => null, 'characters' => fn () => resolve([]), 'world' => fn () => resolve(null), 'boards' => new WorkBoards($bridge), 'ai' => $jobs]);
 $schema = $service->registry->schema(Registry::ROOT);

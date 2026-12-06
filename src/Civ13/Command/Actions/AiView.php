@@ -102,6 +102,8 @@ final class AiView extends BaseAction
         }
         $rows = [];
         $others = 0;
+        $options = 0;
+        $select = StringSelect::new(CustomId::pick(AiRun::KEY))->setPlaceholder('Choose a character and a job');
         foreach ($found['slots'] as $slot) {
             $name = self::name($slot);
             if ($slot['active']) {
@@ -114,12 +116,16 @@ final class AiView extends BaseAction
             if (! $found['jobs']) {
                 continue;
             }
-            $select = StringSelect::new(CustomId::pick(AiRun::KEY))->setPlaceholder(Reply::clip("Choose a job for $name", 150));
+            // One menu for every character: custom ids must be unique in a message.
+            $short = $slot['name'] !== null ? Reply::clip($slot['name'], 40) : "Character {$slot['slot']}";
             foreach (AiJobs::JOBS as $job => $label) {
                 if (in_array($job, ['status', 'reclaim'], true) || $found['starts']) {
-                    $select->addOption(SelectMenuOption::new($label, "$job-{$slot['slot']}"));
+                    $select->addOption(SelectMenuOption::new(Reply::clip("$short: $label", 100), "$job-{$slot['slot']}"));
+                    ++$options;
                 }
             }
+        }
+        if ($options) {
             $rows[] = ActionRow::new()->addComponent($select);
         }
         if (! $others) {
