@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Civ13\Command\Actions;
 
+use Civ13\Async\FileReader;
 use Civ13\Character\Portrait;
 use Civ13\Command\BaseAction;
 use Civ13\Command\CustomId;
@@ -31,6 +32,7 @@ use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\Components\Thumbnail;
 use React\Promise\PromiseInterface;
 
+use function React\Promise\reject;
 use function React\Promise\resolve;
 
 /**
@@ -47,8 +49,8 @@ final class CharacterView extends BaseAction
     private \Closure $load;
 
     /**
-     * @param callable(string): array{ckey: string, slots: array<int, array{summary: ?array, portraits: ?array}>} $load
-     *        Characters for a Discord user ID; throws InvalidArgumentException with a message for the user.
+     * @param callable(string): (array{ckey: string, slots: array<int, array{summary: ?array, portraits: ?array}>}|PromiseInterface) $load
+     *        Characters for a Discord user ID, or a promise of them; throws or rejects with InvalidArgumentException carrying a message for the user.
      */
     public function __construct(callable $load)
     {
@@ -77,25 +79,90 @@ final class CharacterView extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
-        $found = ($this->load)($invocation->userId);
-        $slots = $found['slots'];
-        if (! $slots) {
-            return resolve(Reply::text("No character sheet yet. Your sheet is saved each time your character sleeps in their own bed.", 'My character'));
-        }
-        $wanted = $invocation->arg('value');
-        $slot = is_string($wanted) && ctype_digit($wanted) && isset($slots[(int) $wanted]) ? (int) $wanted : array_key_first($slots);
+        return self::promise($this->load, $invocation->userId)->then(function (array $found) use ($invocation) {
+            $slots = $found['slots'];
+            if (! $slots) {
+                return Reply::text("No character sheet yet. Your sheet is saved each time your character sleeps in their own bed.", 'My character');
+            }
+            $wanted = $invocation->arg('value');
+            $slot = is_string($wanted) && ctype_digit($wanted) && isset($slots[(int) $wanted]) ? (int) $wanted : array_key_first($slots);
 
-        return resolve(self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE));
+            return self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE);
+        });
     }
 
-    /** @param array<int, array{summary: ?array, portraits: ?array}> $slots */
-    public static function card(int $slot, array $slots, bool $controls): Reply
+    /**
+     * A loader's answer as a promise, whether it returned a value, a promise or threw.
+     *
+     * @return PromiseInterface<mixed>
+     */
+    public static function promise(\Closure $load, mixed ...$args): PromiseInterface
+    {
+        try {
+            return resolve($load(...$args));
+        } catch (\Throwable $e) {
+            return reject($e);
+        }
+    }
+
+    /**
+     * The card, after drawing each portrait on its own loop tick so the
+     * drawing never holds the event loop for long.
+     *
+     * @param  array<int, array{summary: ?array, portraits: ?array}> $slots
+     * @return PromiseInterface<Reply>
+     */
+    public static function card(int $slot, array $slots, bool $controls): PromiseInterface
+    {
+        $facings = self::facings($slots[$slot] ?? []);
+        $jobs = [];
+        if ($front = $facings['south'] ?? ($facings ? reset($facings) : null)) {
+            $jobs['front.png'] = [$front, 4];
+        }
+        if (count($facings) > 1) {
+            foreach (Portrait::FACINGS as $facing) {
+                if (isset($facings[$facing])) {
+                    $jobs["$facing.png"] = [$facings[$facing], 6];
+                }
+            }
+        }
+        $images = [];
+        $chain = resolve(null);
+        foreach ($jobs as $file => [$facing, $scale]) {
+            // Plain closures, not fn(): an arrow function would capture $images by value.
+            $chain = $chain->then(function () use (&$images, $file, $facing, $scale) {
+                return FileReader::later(function () use (&$images, $file, $facing, $scale) {
+                    if (($png = Portrait::png($facing, $scale)) !== null) {
+                        $images[$file] = $png;
+                    }
+                });
+            });
+        }
+
+        return $chain->then(function () use ($slot, $slots, $controls, &$images) {
+            return self::build($slot, $slots, $controls, $images);
+        });
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    private static function facings(array $entry): array
+    {
+        $facings = $entry['portraits'] ?? null;
+        if (! $facings && ! empty($entry['summary']['portrait'])) {
+            $facings = ['south' => $entry['summary']['portrait']]; // older sheets: front view only
+        }
+
+        return $facings ?: [];
+    }
+
+    /**
+     * @param array<int, array{summary: ?array, portraits: ?array}> $slots
+     * @param array<string, string>                                  $images Drawn PNGs by file name.
+     */
+    private static function build(int $slot, array $slots, bool $controls, array $images): Reply
     {
         $summary = $slots[$slot]['summary'] ?? [];
-        $facings = $slots[$slot]['portraits'] ?? null;
-        if (! $facings && ! empty($summary['portrait'])) {
-            $facings = ['south' => $summary['portrait']]; // older sheets: front view only
-        }
+        $facings = self::facings($slots[$slot] ?? []);
         $name = self::plain($summary['name'] ?? null) ?? "Character $slot";
         $facts = array_filter([
             isset($summary['age']) ? "{$summary['age']} years old" : null,
@@ -108,10 +175,9 @@ final class CharacterView extends BaseAction
         }
 
         $files = [];
-        $front = $facings['south'] ?? ($facings ? reset($facings) : null);
         $container = Container::new()->setAccentColor(self::ACCENT);
-        if ($front && ($png = Portrait::png($front, 4))) {
-            $files['front.png'] = $png;
+        if (isset($images['front.png'])) {
+            $files['front.png'] = $images['front.png'];
             $container->addComponent(Section::new()->addComponent(TextDisplay::new($header))->setAccessory(Thumbnail::new('attachment://front.png')->setDescription((self::flat($summary['name'] ?? null) ?? "Character $slot") . ', front')));
         } else {
             $container->addComponent(TextDisplay::new($header));
@@ -132,8 +198,8 @@ final class CharacterView extends BaseAction
         if ($facings && count($facings) > 1) {
             $gallery = MediaGallery::new();
             foreach (Portrait::FACINGS as $facing) {
-                if (isset($facings[$facing]) && ($png = Portrait::png($facings[$facing], 6))) {
-                    $files["$facing.png"] = $png;
+                if (isset($facings[$facing], $images["$facing.png"])) {
+                    $files["$facing.png"] = $images["$facing.png"];
                     $gallery->addItem("attachment://$facing.png", "$name, ".strtolower(Portrait::LABELS[$facing]));
                 }
             }

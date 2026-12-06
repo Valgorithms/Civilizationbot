@@ -27,8 +27,6 @@ use Discord\Builders\Components\StringSelect;
 use Discord\Builders\Components\TextDisplay;
 use React\Promise\PromiseInterface;
 
-use function React\Promise\resolve;
-
 /**
  * `/civ world overview`: every land and ocean with whether it is online, its
  * players and epoch, and a picker that opens one region's card. The same
@@ -38,9 +36,11 @@ final class WorldOverview extends BaseAction
 {
     public const ACCENT = 0x3b6e8f;
     public const KEY = 'world.overview';
+    /** Text for both region sections, leaving room for the header within Discord's 4,000. */
+    private const TEXT_BUDGET = 3600;
     private \Closure $load;
 
-    /** @param callable(): ?array $load The WorldStatus snapshot, or null when there is none. */
+    /** @param callable(): (?array|PromiseInterface) $load The WorldStatus snapshot (or a promise of it), null when there is none. */
     public function __construct(callable $load)
     {
         $this->load = \Closure::fromCallable($load);
@@ -68,18 +68,22 @@ final class WorldOverview extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
-        $world = ($this->load)();
-        if (! $world || ! $world['regions']) {
-            return resolve(Reply::text("The world's status isn't available right now. Try again in a few minutes.", 'World overview'));
-        }
+        return CharacterView::promise($this->load)->then(function (?array $world) use ($invocation) {
+            if (! $world || ! $world['regions']) {
+                return Reply::text("The world's status isn't available right now. Try again in a few minutes.", 'World overview');
+            }
 
-        return resolve(self::card($world, $invocation->source !== Invocation::SOURCE_SHARE));
+            return self::card($world, $invocation->source !== Invocation::SOURCE_SHARE);
+        });
     }
 
     public static function card(array $world, bool $controls): Reply
     {
         $container = Container::new()->setAccentColor(self::ACCENT)
             ->addComponent(TextDisplay::new("## World overview\n".self::updated($world)));
+        // Discord allows 4,000 characters of text across a whole message, so both
+        // sections share one budget; lines that do not fit are counted instead.
+        $budget = self::TEXT_BUDGET;
         foreach (['Land' => 'Lands', 'Ocean' => 'Oceans'] as $kind => $heading) {
             $lines = [];
             foreach ($world['regions'] as $region) {
@@ -87,14 +91,25 @@ final class WorldOverview extends BaseAction
                     $lines[] = self::line($region, $region['id'] === $world['mainland']);
                 }
             }
-            if ($lines) {
-                $container->addComponent(Separator::new())->addComponent(TextDisplay::new(Reply::clip("### $heading\n".implode("\n", $lines), 3500)));
+            if (! $lines) {
+                continue;
             }
+            $text = "### $heading";
+            foreach ($lines as $n => $line) {
+                $more = count($lines) - $n;
+                if (mb_strlen($text) + mb_strlen($line) + 40 > $budget) {
+                    $text .= "\n-# and $more more, in the picker below";
+                    break;
+                }
+                $text .= "\n$line";
+            }
+            $budget -= mb_strlen($text);
+            $container->addComponent(Separator::new())->addComponent(TextDisplay::new($text));
         }
         $components = [$container];
         if ($controls) {
             $select = StringSelect::new(CustomId::pick(WorldRegion::KEY))->setPlaceholder('Open a region');
-            foreach (array_slice($world['regions'], 0, Registry::MAX_OPTIONS, true) as $id => $region) {
+            foreach (array_slice($world['regions'], 0, Registry::MAX_OPTIONS, true) as $id => $region) { // WorldStatus keeps at most 25
                 $select->addOption(SelectMenuOption::new(Reply::clip(str_replace('@', "@\u{200B}", $region['name']), 90), $id)->setDescription("{$region['kind']} · {$region['state']}"));
             }
             $components[] = ActionRow::new()->addComponent($select);

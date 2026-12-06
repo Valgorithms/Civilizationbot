@@ -13,11 +13,15 @@ declare(strict_types=1);
 
 namespace Civ13\World;
 
+use Civ13\Async\FileReader;
+use React\Promise\PromiseInterface;
+
 /**
  * The public state of a region group's lands and oceans, read from the status
  * snapshot the host service writes every few seconds
  * (`<group root>/launcher-host-status.json`, Civ13 gaia_host.py). Reading it
- * never contacts or wakes a world.
+ * never contacts or wakes a world, and the file is read through FileReader so
+ * the event loop keeps running.
  *
  * Only what the game's own public World Overview shows is kept (Civ13
  * region_gateway_overview.dm): lands and oceans, whether each is online,
@@ -31,6 +35,8 @@ final class WorldStatus
     /** Older snapshots read as Unknown, like the game's public overview. */
     public const MAX_AGE = 120;
     private const MAX_BYTES = 8388608;
+    /** One select menu's worth, so every listed region can be picked on the overview. */
+    public const MAX_REGIONS = 25;
     private const KINDS = ['SURFACE' => 'Land', 'OCEANIC' => 'Ocean'];
     private const STATES = ['awake' => 'Online', 'asleep' => 'Asleep', 'cold' => 'Asleep', 'stopped' => 'Offline'];
     private const STAGES = ['MAINLAND' => 'Mainland', 'CLOSED' => 'Unexplored', 'FRONTIER' => 'Frontier', 'COLONY' => 'Colonised', 'OPEN' => 'Settled'];
@@ -42,25 +48,26 @@ final class WorldStatus
      * The lands and oceans, in the group's order, or null when there is no
      * readable snapshot.
      *
-     * @return ?array{sampled_at: int, fresh: bool, mainland: ?string, regions: array<string, array{id: string, name: string, kind: string, state: string, players: ?int, epoch: ?string, season: ?string, clock: ?string, phase: ?string, stage: ?string, paused: bool}>}
+     * @return PromiseInterface<?array{sampled_at: int, fresh: bool, mainland: ?string, regions: array<string, array{id: string, name: string, kind: string, state: string, players: ?int, epoch: ?string, season: ?string, clock: ?string, phase: ?string, stage: ?string, paused: bool}>}>
      */
-    public static function read(string $root, ?int $now = null): ?array
+    public static function read(string $root, ?int $now = null): PromiseInterface
     {
-        $now ??= time();
-        $path = rtrim($root, '/\\').'/'.self::FILE;
-        if (! is_file($path) || ($size = @filesize($path)) === false || $size > self::MAX_BYTES) {
-            return null;
-        }
-        $snapshot = json_decode((string) @file_get_contents($path), true);
+        return FileReader::json(rtrim($root, '/\\').'/'.self::FILE, self::MAX_BYTES)
+            ->then(fn ($snapshot) => self::parse($snapshot, $now ?? time()));
+    }
+
+    /** The same, from an already decoded snapshot. */
+    public static function parse(mixed $snapshot, int $now): ?array
+    {
         $status = is_array($snapshot) ? ($snapshot['status'] ?? null) : null;
         $sampled = is_array($snapshot) ? ($snapshot['sampled_at'] ?? null) : null;
-        if (($snapshot['schema'] ?? null) !== 1 || ! is_int($sampled) || ! is_array($status) || ! is_array($status['regions'] ?? null)) {
+        if (! is_array($snapshot) || ($snapshot['schema'] ?? null) !== 1 || ! is_int($sampled) || ! is_array($status) || ! is_array($status['regions'] ?? null)) {
             return null;
         }
         $fresh = $sampled <= $now + 60 && $now - $sampled <= self::MAX_AGE;
         $regions = [];
         foreach ($status['regions'] as $id => $entry) {
-            if (! is_string($id) || ! self::validId($id) || ! is_array($entry) || ! isset(self::KINDS[$entry['kind'] ?? ''])) {
+            if (! is_string($id) || ! self::validId($id) || ! is_array($entry) || ! is_string($entry['kind'] ?? null) || ! isset(self::KINDS[$entry['kind']])) {
                 continue;
             }
             $name = self::text($entry['name'] ?? null);
@@ -68,7 +75,7 @@ final class WorldStatus
                 continue;
             }
             $regions[$id] = self::region($id, $name, $entry, $fresh);
-            if (count($regions) >= 50) {
+            if (count($regions) >= self::MAX_REGIONS) {
                 break;
             }
         }
@@ -105,12 +112,12 @@ final class WorldStatus
     private static function region(string $id, string $name, array $entry, bool $fresh): array
     {
         $kind = self::KINDS[$entry['kind']];
-        $state = ! $fresh ? 'Unknown' : (empty($entry['keep_down']) ? (self::STATES[$entry['state'] ?? ''] ?? 'Unknown') : 'Offline');
+        $state = ! $fresh ? 'Unknown' : (empty($entry['keep_down']) ? (is_string($entry['state'] ?? null) ? (self::STATES[$entry['state']] ?? 'Unknown') : 'Unknown') : 'Offline');
         $view = $state === 'Online' && is_array($entry['region_view'] ?? null) && ! isset($entry['region_view']['error']) ? $entry['region_view'] : [];
         $players = $view['players'] ?? null;
         $epoch = $view['epoch']['ordinal'] ?? null;
         $calendar = is_array($view['calendar'] ?? null) ? $view['calendar'] : [];
-        $season = is_string($calendar['season'] ?? null) ? (self::SEASONS[$calendar['season']] ?? null) : null;
+        $season = is_string($calendar['season'] ?? null) ? (self::SEASONS[$calendar['season']] ?? null) : null; // string keys only
         $clock = is_string($calendar['clock'] ?? null) && preg_match('/^\d\d:\d\d [AP]M$/D', $calendar['clock']) ? ltrim($calendar['clock'], '0') : null;
         $phase = in_array($calendar['phase'] ?? null, self::PHASES, true) ? $calendar['phase'] : null;
         $land = $kind === 'Land' && is_array($entry['land'] ?? null) ? $entry['land'] : [];
@@ -125,7 +132,7 @@ final class WorldStatus
             'season' => $season,
             'clock' => $clock,
             'phase' => $phase,
-            'stage' => self::STAGES[$land['stage'] ?? ''] ?? null,
+            'stage' => is_string($land['stage'] ?? null) ? (self::STAGES[$land['stage']] ?? null) : null,
             'paused' => ($land['paused'] ?? false) === true,
         ];
     }

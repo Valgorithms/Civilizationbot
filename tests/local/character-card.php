@@ -26,6 +26,7 @@ function settle(PromiseInterface $promise): mixed
 {
     $done = false; $out = null; $error = null;
     $promise->then(function ($v) use (&$out, &$done) { $out = $v; $done = true; }, function ($e) use (&$error, &$done) { $error = $e; $done = true; });
+    if (! $done) { \React\EventLoop\Loop::run(); } // file reads and drawing happen on later loop ticks
     if ($error) { throw $error; }
     if (! $done) { throw new LogicException('promise is still pending'); }
     return $out;
@@ -50,15 +51,15 @@ file_put_contents("$root/shared-records/players/e/examplekey.json", json_encode(
 file_put_contents("$root/shared-records/index.json", json_encode(['accounts' => ['d:123456789012345678' => 'examplekey']]));
 
 // Reading.
-check(CharacterRecords::root("$root/group.json") === $root && CharacterRecords::root('') === null && CharacterRecords::root("$root/missing.json") === null, 'the group root comes from the shard group file');
-check(CharacterRecords::accountCkey($root, '123456789012345678') === 'examplekey' && CharacterRecords::accountCkey($root, '999999999999999999') === null && CharacterRecords::accountCkey($root, '../x') === null, 'Discord-login accounts resolve through the shared index');
-$slots = CharacterRecords::slots($root, 'examplekey');
+check(settle(CharacterRecords::root("$root/group.json")) === $root && settle(CharacterRecords::root('')) === null && settle(CharacterRecords::root("$root/missing.json")) === null, 'the group root comes from the shard group file');
+check(settle(CharacterRecords::accountCkey($root, '123456789012345678')) === 'examplekey' && settle(CharacterRecords::accountCkey($root, '999999999999999999')) === null && settle(CharacterRecords::accountCkey($root, '../x')) === null, 'Discord-login accounts resolve through the shared index');
+$slots = settle(CharacterRecords::slots($root, 'examplekey'));
 check(array_keys($slots) === [1, 2], 'newest saved slot first; revoked and unrelated records are ignored');
 check($slots[1]['summary']['name'] === '@everyone *Aldric*' && $slots[1]['summary']['age'] === 31, 'the newest sheet for a slot wins');
 check(array_keys($slots[1]['summary']['skills']) === ['farming', 'strength'] && $slots[1]['summary']['skills']['strength'] === 12.3, 'only sane skills are kept, highest first');
 check(array_keys($slots[1]['portraits']) === ['south', 'north', 'east'], 'a facing that fails its check is dropped');
 check($slots[2]['portraits'] === null && $slots[2]['summary']['portrait'] === ['#0000ff', '1~1024.'], 'an older sheet keeps its front portrait without the backdrop');
-check(CharacterRecords::slots($root, '../../etc') === [] && CharacterRecords::slots($root, 'nobody') === [], 'bad or unknown ckeys read nothing');
+check(settle(CharacterRecords::slots($root, '../../etc')) === [] && settle(CharacterRecords::slots($root, 'nobody')) === [], 'bad or unknown ckeys read nothing');
 
 // Decoding and drawing.
 check(Portrait::unpack('0~4.ab', 6) === '0000ab' && Portrait::unpack('0~4.ab', 7) === null && Portrait::unpack('~4.', 4) === null && Portrait::unpack('0~9999.', 4) === null, 'runs expand exactly');
@@ -111,7 +112,7 @@ $shared = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_S
 check(str_contains($shared, 'Second') && ! str_contains($shared, 'civ:v:') && ! str_contains($shared, 'civ:p:'), 'a shared card shows the chosen slot without the owner\'s controls');
 $bogus = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_HUB, '7', null, ['value' => '99'], null, null)))->toMessage()));
 check(str_contains($bogus, 'Aldric'), 'an unknown slot falls back to the newest character');
-check((function () use ($view) { try { $view->run(new Invocation(Invocation::SOURCE_SLASH, '8', null, [], null, null)); } catch (InvalidArgumentException $e) { return $e->getMessage() === 'not linked'; } return false; })(), 'an unlinked caller gets the loader\'s message');
+check((function () use ($view) { try { settle($view->run(new Invocation(Invocation::SOURCE_SLASH, '8', null, [], null, null))); } catch (InvalidArgumentException $e) { return $e->getMessage() === 'not linked'; } return false; })(), 'an unlinked caller gets the loader\'s message, as a rejection');
 $empty = new CharacterView(fn (string $id): array => ['ckey' => 'x', 'slots' => []]);
 check(str_contains(json_encode(json(settle($empty->run(new Invocation(Invocation::SOURCE_SLASH, '7', null, [], null, null)))->toMessage())), 'No character sheet yet'), 'no sheet yet is explained');
 

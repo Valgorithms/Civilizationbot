@@ -40,8 +40,8 @@ final class WorldRegion extends BaseAction
     private ?\Closure $characters;
 
     /**
-     * @param callable(): ?array               $load       The WorldStatus snapshot, or null.
-     * @param ?callable(string): array         $characters The caller's characters (CharacterView's loader); optional.
+     * @param callable(): (?array|PromiseInterface)        $load       The WorldStatus snapshot (or a promise of it), or null.
+     * @param ?callable(string): (array|PromiseInterface)  $characters The caller's characters (CharacterView's loader); optional.
      */
     public function __construct(callable $load, ?callable $characters = null)
     {
@@ -76,21 +76,24 @@ final class WorldRegion extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
-        $world = ($this->load)();
-        if (! $world || ! $world['regions']) {
-            return resolve(Reply::text("The world's status isn't available right now. Try again in a few minutes.", 'Region info'));
-        }
-        $wanted = $invocation->arg('value') ?? $invocation->arg('region');
-        $id = is_string($wanted) ? WorldStatus::find($world['regions'], $wanted) : null;
-        if ($id === null) {
-            $names = array_map(fn (array $region): string => WorldOverview::name($region['name']), $world['regions']);
+        return CharacterView::promise($this->load)->then(function (?array $world) use ($invocation) {
+            if (! $world || ! $world['regions']) {
+                return Reply::text("The world's status isn't available right now. Try again in a few minutes.", 'Region info');
+            }
+            $wanted = $invocation->arg('value') ?? $invocation->arg('region');
+            $id = is_string($wanted) ? WorldStatus::find($world['regions'], $wanted) : null;
+            if ($id === null) {
+                $names = array_map(fn (array $region): string => WorldOverview::name($region['name']), $world['regions']);
 
-            return resolve(Reply::error(Reply::clip("There's no land or ocean by that name. Try one of: ".implode(', ', $names).'.', 1000)));
-        }
-        $shared = $invocation->source === Invocation::SOURCE_SHARE;
-        $mine = $shared ? [] : $this->charactersIn($invocation->userId, $world['regions'][$id]['name']);
+                return Reply::error(Reply::clip("There's no land or ocean by that name. Try one of: ".implode(', ', $names).'.', 1000));
+            }
+            // Character names only go in private replies: slash commands and hub clicks
+            // answer ephemerally, while a prefix reply or a share posts in the channel.
+            $private = in_array($invocation->source, [Invocation::SOURCE_SLASH, Invocation::SOURCE_HUB], true);
+            $mine = $private ? $this->charactersIn($invocation->userId, $world['regions'][$id]['name']) : resolve([]);
 
-        return resolve(self::card($world, $id, $mine, ! $shared));
+            return $mine->then(fn (array $names) => self::card($world, $id, $names, $invocation->source !== Invocation::SOURCE_SHARE));
+        });
     }
 
     /** @param list<string> $mine Names of the caller's characters who last slept here. */
@@ -135,25 +138,23 @@ final class WorldRegion extends BaseAction
         return Reply::v2($components);
     }
 
-    /** @return list<string> */
-    private function charactersIn(string $userId, string $regionName): array
+    /** @return PromiseInterface<list<string>> */
+    private function charactersIn(string $userId, string $regionName): PromiseInterface
     {
         if (! $this->characters) {
-            return [];
-        }
-        try {
-            $slots = ($this->characters)($userId)['slots'] ?? [];
-        } catch (\Throwable) {
-            return []; // not linked or no records: the card still shows the region
-        }
-        $names = [];
-        foreach ($slots as $slot => $entry) {
-            $land = $entry['summary']['land'] ?? null;
-            if (is_string($land) && mb_strtolower(html_entity_decode($land, ENT_QUOTES | ENT_HTML5, 'UTF-8')) === mb_strtolower($regionName)) {
-                $names[] = is_string($entry['summary']['name'] ?? null) ? $entry['summary']['name'] : "Character $slot";
-            }
+            return resolve([]);
         }
 
-        return $names;
+        return CharacterView::promise($this->characters, $userId)->then(function (array $found) use ($regionName) {
+            $names = [];
+            foreach ($found['slots'] ?? [] as $slot => $entry) {
+                $land = $entry['summary']['land'] ?? null;
+                if (is_string($land) && mb_strtolower(html_entity_decode($land, ENT_QUOTES | ENT_HTML5, 'UTF-8')) === mb_strtolower($regionName)) {
+                    $names[] = is_string($entry['summary']['name'] ?? null) ? $entry['summary']['name'] : "Character $slot";
+                }
+            }
+
+            return $names;
+        }, fn () => []); // not linked or no records: the card still shows the region
     }
 }

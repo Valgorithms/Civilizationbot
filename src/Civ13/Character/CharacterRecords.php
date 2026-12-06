@@ -13,10 +13,16 @@ declare(strict_types=1);
 
 namespace Civ13\Character;
 
+use Civ13\Async\FileReader;
+use React\Promise\PromiseInterface;
+
+use function React\Promise\resolve;
+
 /**
  * Reads a player's character sheets from the region group's shared records
  * (`<group root>/shared-records/players/<k>/<ckey>.json`), which the coordinator
  * publishes on the host. Read-only and offline: no land is asked or woken.
+ * Files are read through FileReader, so the event loop keeps running.
  *
  * Lands write two record kinds per slot when a character sleeps in their bed
  * (Civ13 character_summary.dm, character_portraits.dm). Only the newest
@@ -30,27 +36,30 @@ final class CharacterRecords
     private const MAX_TEXT = 400;
     public const MAX_SLOTS = 25;
 
-    /** The group root from a shard group file, or null. */
-    public static function root(string $groupFile): ?string
+    /** The group root from a shard group file, or null. @return PromiseInterface<?string> */
+    public static function root(string $groupFile): PromiseInterface
     {
         if ($groupFile === '') {
-            return null;
+            return resolve(null);
         }
-        $group = self::json($groupFile, 1048576);
 
-        return is_array($group) && is_string($group['root'] ?? null) && $group['root'] !== '' ? rtrim($group['root'], '/\\') : null;
+        return FileReader::json($groupFile, 1048576)->then(
+            fn ($group) => is_array($group) && is_string($group['root'] ?? null) && $group['root'] !== '' ? rtrim($group['root'], '/\\') : null
+        );
     }
 
-    /** The ckey a Discord-login account (`d:<id>`) belongs to, from the shared index, or null. */
-    public static function accountCkey(string $root, string $discordId): ?string
+    /** The ckey a Discord-login account (`d:<id>`) belongs to, from the shared index, or null. @return PromiseInterface<?string> */
+    public static function accountCkey(string $root, string $discordId): PromiseInterface
     {
         if (! preg_match('/^\d{17,20}$/D', $discordId)) {
-            return null;
+            return resolve(null);
         }
-        $index = self::json($root.'/'.self::DIR.'/index.json', self::MAX_BYTES);
-        $ckey = is_array($index) && is_array($index['accounts'] ?? null) ? ($index['accounts']["d:$discordId"] ?? null) : null;
 
-        return is_string($ckey) && self::validCkey($ckey) ? $ckey : null;
+        return FileReader::json($root.'/'.self::DIR.'/index.json', self::MAX_BYTES)->then(function ($index) use ($discordId) {
+            $ckey = is_array($index) && is_array($index['accounts'] ?? null) ? ($index['accounts']["d:$discordId"] ?? null) : null;
+
+            return is_string($ckey) && self::validCkey($ckey) ? $ckey : null;
+        });
     }
 
     public static function validCkey(string $ckey): bool
@@ -61,14 +70,24 @@ final class CharacterRecords
     /**
      * Slot => array{summary: ?array, portraits: ?array}, newest saved first.
      *
-     * @return array<int, array{summary: ?array, portraits: ?array}>
+     * @return PromiseInterface<array<int, array{summary: ?array, portraits: ?array}>>
      */
-    public static function slots(string $root, string $ckey): array
+    public static function slots(string $root, string $ckey): PromiseInterface
     {
         if (! self::validCkey($ckey)) {
-            return [];
+            return resolve([]);
         }
-        $records = self::json($root.'/'.self::DIR.'/players/'.$ckey[0].'/'.$ckey.'.json', self::MAX_BYTES);
+
+        return FileReader::json($root.'/'.self::DIR.'/players/'.$ckey[0].'/'.$ckey.'.json', self::MAX_BYTES)->then(fn ($records) => self::slotsFrom($records));
+    }
+
+    /**
+     * The slots in one decoded player file.
+     *
+     * @return array<int, array{summary: ?array, portraits: ?array}>
+     */
+    public static function slotsFrom(mixed $records): array
+    {
         if (is_array($records) && isset($records['records']) && is_array($records['records'])) {
             $records = $records['records'];
         }
@@ -155,21 +174,5 @@ final class CharacterRecords
     private static function after(string $a, string $b): bool
     {
         return strlen($a) !== strlen($b) ? strlen($a) > strlen($b) : strcmp($a, $b) > 0;
-    }
-
-    private static function json(string $path, int $max): mixed
-    {
-        if (! is_file($path) || ! is_readable($path) || ($size = @filesize($path)) === false || $size > $max) {
-            return null;
-        }
-        $text = @file_get_contents($path);
-        if (! is_string($text)) {
-            return null;
-        }
-        try {
-            return json_decode($text, true, 64, JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return null;
-        }
     }
 }
