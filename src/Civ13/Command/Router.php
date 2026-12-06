@@ -1,0 +1,292 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is a part of the Civilizationbot project.
+ *
+ * Copyright (c) 2021-present Valithor Obsidion <valithor@civ13.org>
+ *
+ * This file is subject to the MIT license that is bundled
+ * with this source code in the LICENSE.md file.
+ */
+
+namespace Civ13\Command;
+
+use Discord\Builders\MessageBuilder;
+use Discord\Parts\Interactions\Interaction;
+use Discord\Parts\User\Member;
+use Psr\Log\LoggerInterface;
+use React\Promise\PromiseInterface;
+
+use function React\Promise\resolve;
+
+/**
+ * Turns slash commands, hub clicks and form submits into {@see Invocation}s,
+ * runs the {@see Action} and sends its {@see Reply} back the right way.
+ *
+ * Hub clicks are routed by `custom_id` alone ({@see CustomId}), never by
+ * per-message listener closures, so old hub messages keep working after a
+ * restart. Every run checks the {@see Gate} again.
+ */
+final class Router
+{
+    /** Discord message flag for messages only the caller can see. */
+    private const EPHEMERAL = 64;
+
+    public function __construct(
+        private readonly Registry $registry,
+        private readonly Hub $hub,
+        private readonly Gate $gate,
+        private readonly ?LoggerInterface $logger = null,
+    ) {
+    }
+
+    /** Handles any interaction; returns null when it is not one of ours. */
+    public function handle(Interaction $interaction): ?PromiseInterface
+    {
+        if (! in_array($interaction->type, [Interaction::TYPE_MESSAGE_COMPONENT, Interaction::TYPE_MODAL_SUBMIT], true)) {
+            return null;
+        }
+        if (! $decoded = CustomId::decode((string) ($interaction->data->custom_id ?? ''))) {
+            return null;
+        }
+        $member = $this->member($interaction);
+        try {
+            switch ($decoded['kind']) {
+                case 'home':
+                    return $this->show($interaction, $this->hub->home($member)->toMessage());
+                case 'select':
+                    $values = $interaction->data->values ?? [];
+                    $slug = (string) (is_array($values) ? reset($values) : '');
+
+                    return $this->show($interaction, $this->hub->category($slug, 0, $member)->toMessage());
+                case 'category':
+                    return $this->show($interaction, $this->hub->category($decoded['category'], $decoded['page'], $member)->toMessage());
+                case 'run':
+                    return $this->runFromHub($interaction, $decoded['key']);
+                case 'form':
+                    return $this->submitForm($interaction, $decoded['key']);
+            }
+        } catch (\Throwable $e) {
+            $this->logger?->error("Command hub failed for `{$interaction->data->custom_id}`: {$e->getMessage()}");
+
+            return $this->show($interaction, Reply::error('Something went wrong. Please try again.')->toMessage());
+        }
+
+        return null;
+    }
+
+    /** Runs a slash command for `$action`. */
+    public function handleSlash(Interaction $interaction, Action $action): PromiseInterface
+    {
+        $member = $this->member($interaction);
+        if (! $this->gate->allows($action, $member)) {
+            return $interaction->respondWithMessage(Reply::error("You don't have permission to use that command.")->toMessage(), true);
+        }
+        try {
+            $args = $this->coerce($action, self::slashOptions($interaction->data->options ?? []));
+        } catch (\InvalidArgumentException $e) {
+            return $interaction->respondWithMessage(Reply::error($e->getMessage())->toMessage(), true);
+        }
+        $invocation = $this->invocation(Invocation::SOURCE_SLASH, $interaction, $args);
+
+        return $interaction->acknowledgeWithResponse($action->ephemeral())
+            ->then(fn () => $this->execute($action, $invocation))
+            ->then(fn (Reply $reply) => $interaction->updateOriginalResponse($reply->toMessage()));
+    }
+
+    /**
+     * Runs a command for a prefix message and resolves to the {@see Reply}.
+     *
+     * @param array<string, string|null> $raw Raw arguments by parameter name.
+     */
+    public function runPrefix(Action $action, Invocation $base, array $raw): PromiseInterface
+    {
+        if (! $this->gate->allows($action, $base->member)) {
+            return resolve(Reply::error("You don't have permission to use that command."));
+        }
+        try {
+            $args = $this->coerce($action, $raw);
+        } catch (\InvalidArgumentException $e) {
+            return resolve(Reply::error($e->getMessage()));
+        }
+
+        return $this->execute($action, new Invocation(Invocation::SOURCE_PREFIX, $base->userId, $base->member, $args, $base->guildId, $base->channelId));
+    }
+
+    private function runFromHub(Interaction $interaction, string $key): PromiseInterface
+    {
+        $member = $this->member($interaction);
+        $action = $this->registry->get($key);
+        if (! $action || ! $this->gate->allows($action, $member)) {
+            return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
+        }
+        if ($action->params()) {
+            return $interaction->showModal($action->label(), CustomId::form($key), $this->hub->form($action));
+        }
+
+        return $this->deliver($interaction, $action, $this->invocation(Invocation::SOURCE_HUB, $interaction, []));
+    }
+
+    private function submitForm(Interaction $interaction, string $key): PromiseInterface
+    {
+        $member = $this->member($interaction);
+        $action = $this->registry->get($key);
+        if (! $action || ! $this->gate->allows($action, $member)) {
+            return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
+        }
+        try {
+            $args = $this->coerce($action, self::formValues($interaction->data->components ?? []));
+        } catch (\InvalidArgumentException $e) {
+            return $this->show($interaction, Reply::error($e->getMessage())->toMessage(extra: $this->hub->resultNavigation($action)), $action);
+        }
+
+        return $this->deliver($interaction, $action, $this->invocation(Invocation::SOURCE_HUB, $interaction, $args));
+    }
+
+    /** Runs a command from the hub and puts the result where the click came from. */
+    private function deliver(Interaction $interaction, Action $action, Invocation $invocation): PromiseInterface
+    {
+        $inPlace = $this->fromPrivateMessage($interaction);
+        $ack = $inPlace ? $interaction->acknowledge() : $interaction->acknowledgeWithResponse(true);
+
+        return $ack
+            ->then(fn () => $this->execute($action, $invocation))
+            ->then(function (Reply $reply) use ($interaction, $action, $inPlace) {
+                if ($reply->isLegacy()) {
+                    return $interaction->sendFollowUpMessage($reply->toMessage(), true);
+                }
+
+                return $interaction->updateOriginalResponse($reply->toMessage($this->hub->resultNavigation($action)));
+            });
+    }
+
+    /**
+     * Shows a hub view. Clicks on a private hub update it in place; clicks on a
+     * public hub (a panel or a `!menu` reply) open a private copy for the clicker.
+     */
+    private function show(Interaction $interaction, MessageBuilder $builder, ?Action $action = null): PromiseInterface
+    {
+        return $this->fromPrivateMessage($interaction)
+            ? $interaction->updateMessage($builder)
+            : $interaction->respondWithMessage($builder, true);
+    }
+
+    private function fromPrivateMessage(Interaction $interaction): bool
+    {
+        $message = $interaction->message ?? null;
+
+        return $message !== null && (((int) ($message->flags ?? 0)) & self::EPHEMERAL) === self::EPHEMERAL;
+    }
+
+    /** Runs an action, turning failures into an error reply. */
+    private function execute(Action $action, Invocation $invocation): PromiseInterface
+    {
+        try {
+            $promise = $action->run($invocation);
+        } catch (\Throwable $e) {
+            $promise = \React\Promise\reject($e);
+        }
+
+        return $promise->then(
+            fn ($reply) => $reply instanceof Reply ? $reply : Reply::error('That command returned nothing.'),
+            function (\Throwable $e) use ($action) {
+                $this->logger?->error('Command `'.Registry::key($action)."` failed: {$e->getMessage()}");
+
+                return Reply::error($e instanceof \InvalidArgumentException ? $e->getMessage() : 'That command failed. Staff can find the details in the bot log.');
+            }
+        );
+    }
+
+    /**
+     * @param  array<string, mixed> $raw
+     * @return array<string, string|int|bool|null>
+     */
+    private function coerce(Action $action, array $raw): array
+    {
+        $args = [];
+        foreach ($action->params() as $param) {
+            $value = $raw[$param->name] ?? null;
+            $args[$param->name] = $param->coerce($value === null ? null : (is_bool($value) ? ($value ? 'true' : 'false') : (string) $value));
+        }
+
+        return $args;
+    }
+
+    /** @param array<string, string|int|bool|null> $args */
+    private function invocation(string $source, Interaction $interaction, array $args): Invocation
+    {
+        $member = $this->member($interaction);
+        $userId = (string) ($member->id ?? $interaction->user->id ?? '');
+
+        return new Invocation($source, $userId, $member, $args, $interaction->guild_id ?? null, $interaction->channel_id ?? null);
+    }
+
+    /**
+     * Leaf option values of a slash command, below any subcommand or group.
+     *
+     * @return array<string, mixed>
+     */
+    public static function slashOptions(iterable $options): array
+    {
+        $values = [];
+        foreach ($options as $option) {
+            if (in_array((int) ($option->type ?? 0), [1, 2], true)) {
+                return self::slashOptions($option->options ?? []);
+            }
+            $values[(string) $option->name] = $option->value ?? null;
+        }
+
+        return $values;
+    }
+
+    /**
+     * Submitted form values by field `custom_id`. Labels wrap one component;
+     * older forms put inputs in action rows.
+     *
+     * @return array<string, string|null>
+     */
+    public static function formValues(iterable $components): array
+    {
+        $values = [];
+        foreach ($components as $container) {
+            $children = ($container->component ?? null) ? [$container->component] : ($container->components ?? []);
+            foreach ($children as $component) {
+                if (! isset($component->custom_id)) {
+                    continue;
+                }
+                if (isset($component->values)) {
+                    $list = is_array($component->values) ? $component->values : iterator_to_array($component->values);
+                    $values[(string) $component->custom_id] = $list ? (string) reset($list) : null;
+                } else {
+                    $values[(string) $component->custom_id] = isset($component->value) ? (string) $component->value : null;
+                }
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * The member as Discord sent it with this interaction. The library prefers
+     * its member cache, which can lag behind a role removal, so permission
+     * checks read the roles in the interaction itself.
+     */
+    private function member(Interaction $interaction): ?Member
+    {
+        $raw = $interaction->getRawAttributes()['member'] ?? null;
+        if ($raw instanceof Member) {
+            return $raw;
+        }
+        if (is_object($raw) || is_array($raw)) {
+            try {
+                return $interaction->getDiscord()->getFactory()->part(Member::class, (array) $raw + ['guild_id' => $interaction->guild_id ?? null], true);
+            } catch (\Throwable) {
+                return null; // no member we can trust; staff actions are refused
+            }
+        }
+
+        return $interaction->member ?? null;
+    }
+}

@@ -1,0 +1,218 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is a part of the Civilizationbot project.
+ *
+ * Copyright (c) 2021-present Valithor Obsidion <valithor@civ13.org>
+ *
+ * This file is subject to the MIT license that is bundled
+ * with this source code in the LICENSE.md file.
+ */
+
+namespace Civ13\Command;
+
+use Discord\Parts\Channel\Message;
+use Discord\Parts\Interactions\Interaction;
+use Psr\Log\LoggerInterface;
+use React\Promise\PromiseInterface;
+
+/**
+ * Wires the command registry into Discord: the `/civ` and `/civstaff` slash
+ * commands, the `!civ`, `!civstaff` and `!menu` prefix commands, and the hub's
+ * interaction router. Construction has no side effects; the attach methods do.
+ */
+final class CommandService
+{
+    public readonly Registry $registry;
+    public readonly Gate $gate;
+    public readonly Hub $hub;
+    public readonly Router $router;
+    public readonly PrefixParser $parser;
+    private readonly ?LoggerInterface $logger;
+
+    /**
+     * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
+     * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
+     * @param array{status?: callable, lookup?: callable, prefix?: string} $services
+     */
+    public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
+    {
+        $this->logger = $logger;
+        $this->registry = new Registry();
+        $this->gate = new Gate($hasRank);
+        $this->hub = new Hub($this->registry, $this->gate);
+        $this->router = new Router($this->registry, $this->hub, $this->gate, $logger);
+        $this->parser = new PrefixParser($this->registry);
+        $this->registry->add(
+            new Actions\Menu($this->hub),
+            new Actions\Help($this->registry, $this->gate, $services['prefix'] ?? '!'),
+            new Actions\Ping(),
+        );
+        if (isset($services['status'])) {
+            $this->registry->add(new Actions\ServerStatus($services['status']));
+        }
+        if (isset($services['lookup'])) {
+            $this->registry->add(new Actions\Whois($services['lookup']));
+        }
+        $this->registry->add(...$actions);
+    }
+
+    /**
+     * Whether `$member` holds one of `$ranks`, read from the role IDs the
+     * member was built with (for interactions, the IDs Discord sent), so a
+     * role object missing from the cache neither grants nor denies access.
+     *
+     * @param array<string, string> $roleIds Rank name => role ID.
+     * @param list<string>          $ranks
+     */
+    public static function memberHasRank(array $roleIds, \Discord\Parts\User\Member $member, array $ranks): bool
+    {
+        $held = array_map('strval', (array) ($member->getRawAttributes()['roles'] ?? []));
+        foreach ($ranks as $rank) {
+            if (isset($roleIds[$rank]) && in_array((string) $roleIds[$rank], $held, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The service for a running bot. */
+    public static function forBot(\Civ13\Civ13 $civ13): self
+    {
+        return new self(
+            fn ($member, array $ranks): bool => self::memberHasRank($civ13->role_ids, $member, $ranks),
+            [
+                'status' => fn () => $civ13->createServerstatusEmbed(),
+                'lookup' => function (string $id) use ($civ13): ?array {
+                    try {
+                        return ($civ13->verifier ?? null)?->get('discord', $id) ?: null;
+                    } catch (\Throwable) {
+                        throw new \InvalidArgumentException("The verified list isn't available right now. Try again in a few minutes.");
+                    }
+                },
+                'prefix' => $civ13->command_symbol,
+            ],
+            [],
+            $civ13->logger
+        );
+    }
+
+    /**
+     * Listens for the slash commands and hub interactions.
+     *
+     * @param object $discord A Discord client with `listenCommand()` and `on()`.
+     */
+    public function attachDiscord(object $discord): void
+    {
+        foreach ($this->registry->all() as $action) {
+            $discord->listenCommand([Registry::root($action), ...$action->path()], fn (Interaction $interaction) => $this->router->handleSlash($interaction, $action)->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e)));
+        }
+        $discord->on(\Discord\WebSockets\Event::INTERACTION_CREATE, fn (Interaction $interaction) => $this->router->handle($interaction)?->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e)));
+    }
+
+    /** A reply that Discord refused; logged so nothing rejects unhandled. */
+    private function logDelivery(Interaction $interaction, \Throwable $e): void
+    {
+        $this->logger?->warning('Command reply not delivered for `'.($interaction->data->custom_id ?? $interaction->data->name ?? '?')."`: {$e->getMessage()}");
+    }
+
+    /**
+     * Adds `!civ ...`, `!civstaff ...` and `!menu` to a message handler.
+     *
+     * @param object $handler A {@see \Civ13\MessageHandler} (anything with its `offsetSet()`).
+     */
+    public function attachPrefix(object $handler): void
+    {
+        $handler->offsetSet(Registry::ROOT, fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, Registry::ROOT, ''), [], 'exact', 'Open the command menu');
+        $handler->offsetSet('menu', fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, Registry::ROOT, ''), [], 'exact', 'Open the command menu');
+        foreach ([Registry::ROOT, Registry::STAFF_ROOT] as $root) {
+            $handler->offsetSet("$root ", fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, $root, substr((string) $message_filtered['message_content'], strlen($root) + 1)), [], 'str_starts_with', "/$root commands; try `$root help`");
+        }
+    }
+
+    /** Runs a prefix command and replies to its message. */
+    public function prefix(Message $message, string $root, string $text): PromiseInterface
+    {
+        $base = new Invocation(Invocation::SOURCE_PREFIX, (string) ($message->author->id ?? ''), $message->member ?? null, [], $message->guild_id ?? null, $message->channel_id ?? null);
+        if (trim($text) === '') {
+            return $message->reply($this->hub->home($base->member)->toMessage());
+        }
+        if (! $parsed = $this->parser->parse($root, $text)) {
+            return $message->reply(Reply::error("There's no `$root ".strtok(trim($text), ' ')."` command. Try `".Registry::ROOT." help` or `menu`.")->toMessage());
+        }
+
+        $action = $parsed['action'];
+        if ($action->ephemeral() && Registry::root($action) === Registry::STAFF_ROOT) {
+            // Staff results are private; a channel reply would show them to everyone.
+            return $message->reply(Reply::text("Staff results are private. Use `/".Registry::STAFF_ROOT.' '.implode(' ', $action->path())."` or the menu (`/".Registry::ROOT." menu`).")->toMessage());
+        }
+
+        return $this->router->runPrefix($action, $base, $parsed['raw'])
+            ->then(fn (Reply $reply) => $message->reply($reply->toMessage()));
+    }
+
+    /**
+     * Saves `/civ` and `/civstaff` only when their schema changed, so restarts
+     * don't spend Discord's daily command-create budget.
+     *
+     * @param  object                     $commands The global command repository (with `get()`).
+     * @param  callable(array): mixed     $save     Saves one schema (with its `id` when it already exists).
+     * @return PromiseInterface<list<string>> Roots whose save completed; rejects when a save fails.
+     */
+    public function reconcile(object $commands, callable $save): PromiseInterface
+    {
+        $saves = [];
+        foreach ([Registry::ROOT, Registry::STAFF_ROOT] as $root) {
+            $schema = $this->registry->schema($root);
+            if (! $schema['options']) {
+                continue;
+            }
+            $existing = $commands->get('name', $root);
+            $current = $existing ? json_decode(json_encode($existing), true) : null;
+            if ($current && self::normalize($current) === self::normalize($schema)) {
+                continue;
+            }
+            if ($existing) {
+                $schema['id'] = $existing->id;
+            }
+            $saves[] = \React\Promise\resolve($save($schema))->then(fn () => $root);
+        }
+
+        return \React\Promise\all($saves);
+    }
+
+    /** The parts of a command schema that matter for "did it change". */
+    public static function normalize(array $node): array
+    {
+        $out = [
+            'type' => (int) ($node['type'] ?? 1),
+            'name' => (string) ($node['name'] ?? ''),
+            'description' => (string) ($node['description'] ?? ''),
+        ];
+        if (! empty($node['required'])) {
+            $out['required'] = true;
+        }
+        if (isset($node['max_length'])) {
+            $out['max_length'] = (int) $node['max_length'];
+        }
+        if (isset($node['contexts'])) {
+            $contexts = array_map('intval', (array) $node['contexts']);
+            sort($contexts);
+            $out['contexts'] = $contexts;
+        }
+        if (isset($node['default_member_permissions'])) {
+            $out['default_member_permissions'] = (string) $node['default_member_permissions'];
+        }
+        if (! empty($node['choices'])) {
+            $out['choices'] = array_map(fn ($c) => [(string) $c['name'], (string) $c['value']], array_values((array) $node['choices']));
+        }
+        if (! empty($node['options'])) {
+            $out['options'] = array_map(fn ($o) => self::normalize((array) $o), array_values((array) $node['options']));
+        }
+
+        return $out;
+    }
+}

@@ -1,0 +1,150 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is a part of the Civilizationbot project.
+ *
+ * Copyright (c) 2021-present Valithor Obsidion <valithor@civ13.org>
+ *
+ * This file is subject to the MIT license that is bundled
+ * with this source code in the LICENSE.md file.
+ */
+
+namespace Civ13\Command;
+
+use Discord\Builders\Components\ActionRow;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
+use Discord\Builders\MessageBuilder;
+
+/**
+ * What a command returns. Components V2 replies render in place inside the hub;
+ * a legacy reply (one that carries files) is sent as its own private message.
+ */
+final class Reply
+{
+    /** Discord's text budget for one Components V2 message. */
+    public const TEXT_LIMIT = 4000;
+
+    /** @param list<object> $components Top-level V2 components (Container, ActionRow, ...). */
+    private function __construct(
+        private readonly array $components,
+        private readonly ?MessageBuilder $legacy = null,
+    ) {
+    }
+
+    /** @param list<object> $components */
+    public static function v2(array $components): self
+    {
+        return new self(array_values($components));
+    }
+
+    /** A single Container holding Markdown text, optionally with a heading. */
+    public static function text(string $text, ?string $heading = null): self
+    {
+        $container = Container::new();
+        if ($heading !== null) {
+            $container->addComponent(TextDisplay::new('## '.$heading));
+        }
+        $container->addComponent(TextDisplay::new(self::clip($text, self::TEXT_LIMIT - 200)));
+
+        return new self([$container]);
+    }
+
+    public static function error(string $text): self
+    {
+        return new self([Container::new()->setAccentColor(0xd83c3e)->addComponent(TextDisplay::new(self::clip($text, 1000)))]);
+    }
+
+    /**
+     * Wraps a reply built for the old message path. Content and embeds become
+     * V2 text, link buttons are kept; a reply with files stays legacy.
+     */
+    public static function fromLegacy(MessageBuilder $builder): self
+    {
+        if ($builder->getFiles()) {
+            return new self([], $builder);
+        }
+        if ($builder->getFlags() & 32768) {
+            return new self($builder->getComponents());
+        }
+        $container = Container::new();
+        $budget = self::TEXT_LIMIT - 200;
+        $add = function (string $text) use ($container, &$budget): void {
+            if ($budget <= 0 || ($text = trim($text)) === '') {
+                return;
+            }
+            $text = self::clip($text, $budget);
+            $budget -= mb_strlen($text);
+            $container->addComponent(TextDisplay::new($text));
+        };
+        $add((string) $builder->getContent());
+        $first = true;
+        foreach ($builder->getEmbeds() ?? [] as $embed) {
+            $embed = json_decode(json_encode($embed), true) ?: [];
+            if (! $first) {
+                $container->addComponent(Separator::new());
+            }
+            $first = false;
+            $lines = [];
+            if (! empty($embed['title'])) {
+                $lines[] = '### '.$embed['title'];
+            }
+            if (! empty($embed['description'])) {
+                $lines[] = $embed['description'];
+            }
+            foreach ($embed['fields'] ?? [] as $field) {
+                $lines[] = '**'.($field['name'] ?? '').'**'.PHP_EOL.($field['value'] ?? '');
+            }
+            if (! empty($embed['footer']['text'])) {
+                $lines[] = '-# '.$embed['footer']['text'];
+            }
+            $add(implode(PHP_EOL, $lines));
+        }
+        $components = [$container];
+        foreach ($builder->getComponents() as $row) {
+            if ($row instanceof ActionRow) {
+                $components[] = $row;
+            }
+        }
+
+        return new self($components);
+    }
+
+    public function isLegacy(): bool
+    {
+        return $this->legacy !== null;
+    }
+
+    /** @return list<object> */
+    public function components(): array
+    {
+        return $this->components;
+    }
+
+    /**
+     * The message to send.
+     *
+     * @param list<object> $extra More top-level components, such as hub navigation.
+     */
+    public function toMessage(array $extra = []): MessageBuilder
+    {
+        if ($this->legacy !== null) {
+            return $this->legacy;
+        }
+        // Mentions show but never ping: converted embed text would otherwise notify people.
+        $builder = MessageBuilder::new()->setV2Flag()->setAllowedMentions(['parse' => []]);
+        foreach ([...$this->components, ...$extra] as $component) {
+            $builder->addComponent($component);
+        }
+
+        return $builder;
+    }
+
+    public static function clip(string $text, int $limit): string
+    {
+        return mb_strlen($text) <= $limit ? $text : rtrim(mb_substr($text, 0, max(0, $limit - 1))).'…';
+    }
+}
