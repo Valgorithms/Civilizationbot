@@ -34,6 +34,8 @@ final class CharacterRecords
     public const DIR = 'shared-records';
     private const MAX_BYTES = 8388608;
     private const MAX_TEXT = 400;
+    /** Flavour text characters the game keeps on a sheet (CHARACTER_SUMMARY_FLAVOR_MAX). */
+    private const MAX_FLAVOR = 1200;
     public const MAX_SLOTS = 25;
 
     /** The group root from a shard group file, or null. @return PromiseInterface<?string> */
@@ -131,6 +133,8 @@ final class CharacterRecords
             $value = $body[$field] ?? null;
             $out[$field] = is_string($value) && $value !== '' && mb_strlen($value) <= self::MAX_TEXT ? $value : null;
         }
+        $flavor = $body['flavor'] ?? null;
+        $out['flavor'] = is_string($flavor) && trim($flavor) !== '' && mb_strlen($flavor) <= self::MAX_FLAVOR ? $flavor : null;
         $age = $body['age'] ?? null;
         $out['age'] = is_int($age) && $age >= 0 && $age < 1000 ? $age : null;
         $skills = [];
