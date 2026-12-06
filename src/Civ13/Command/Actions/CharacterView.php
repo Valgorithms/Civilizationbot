@@ -229,9 +229,13 @@ final class CharacterView extends BaseAction
         }
         if (isset($blocks['equipment'])) {
             $container->addComponent(Separator::new())->addComponent(TextDisplay::new($blocks['equipment']));
-            if (isset($blocks['item'])) {
-                $container->addComponent(TextDisplay::new($blocks['item']));
+        }
+        // The opened item shows even when a long card left no room for the list.
+        if (isset($blocks['item'])) {
+            if (! isset($blocks['equipment'])) {
+                $container->addComponent(Separator::new());
             }
+            $container->addComponent(TextDisplay::new($blocks['item']));
         }
         if (isset($blocks['skills'])) {
             $container->addComponent(Separator::new())->addComponent(TextDisplay::new($blocks['skills']));

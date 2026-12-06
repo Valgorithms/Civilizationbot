@@ -128,6 +128,12 @@ $texts = 0;
 $data = json($full);
 array_walk_recursive($data, function ($value, $key) use (&$texts) { if ($key === 'content' && is_string($value)) { $texts += mb_strlen($value); } });
 check($texts > 3000 && $texts <= Reply::TEXT_LIMIT - 300 && str_contains(json_encode(json($full)), str_repeat('t', 600)), 'the fullest card keeps the opened item and fits the text limit');
+$escaped = [1 => ['summary' => ['at' => '1795953600', 'name' => str_repeat('*', 400), 'land' => str_repeat('_', 400), 'faction' => str_repeat('#', 400), 'sign' => str_repeat('~', 400), 'sign_text' => str_repeat('-', 400), 'skills' => [], 'portrait' => null],
+    'portraits' => null, 'equipment' => [['slot' => 'head', 'name' => 'felt hat', 'text' => 'A soft felt hat with a narrow brim.']]]];
+$data = json(settle(CharacterView::card(1, $escaped, true, 0))->toMessage());
+$texts = 0;
+array_walk_recursive($data, function ($value, $key) use (&$texts) { if ($key === 'content' && is_string($value)) { $texts += mb_strlen($value); } });
+check($texts <= Reply::TEXT_LIMIT - 300 && str_contains(json_encode($data), 'A soft felt hat with a narrow brim.'), 'the opened item shows even when escaped long fields crowd out the list');
 check(CustomId::decode(CustomId::pick('character.view', 'item')) === ['kind' => 'pick', 'key' => 'character.view'] && CustomId::decode('civ:v:character.view:x y') === null, 'a tagged select decodes to its command');
 check(str_contains($payload, '**Farming** 40') && str_contains($payload, '**Strength** 12.3'), 'skills are listed');
 if (true) { // portraits are drawn in plain PHP, with no image extension
