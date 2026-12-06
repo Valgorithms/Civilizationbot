@@ -39,7 +39,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -64,6 +64,12 @@ final class CommandService
         }
         if (isset($services['characters'])) {
             $this->registry->add(new Actions\CharacterView($services['characters']));
+        }
+        if (isset($services['world'])) {
+            $this->registry->add(
+                new Actions\WorldOverview($services['world']),
+                new Actions\WorldRegion($services['world'], $services['characters'] ?? null),
+            );
         }
         $this->registry->add(...$actions);
     }
@@ -91,35 +97,56 @@ final class CommandService
     /**
      * The caller's characters from the region group's shared records, found
      * through their verified link (or a Discord-login account in the index).
+     * Every file is read through FileReader, so the event loop keeps running.
      *
-     * @throws \InvalidArgumentException With a message for the user.
+     * @return PromiseInterface<array{ckey: string, slots: array}> Rejects with InvalidArgumentException carrying a message for the user.
      */
-    public static function charactersFor(\Civ13\Civ13 $civ13, string $discordId): array
+    public static function charactersFor(\Civ13\Civ13 $civ13, string $discordId): PromiseInterface
     {
-        $root = null;
+        return self::groupRoot($civ13)->then(function (?string $root) use ($civ13, $discordId) {
+            if (! $root) {
+                throw new \InvalidArgumentException("Character cards aren't available on this bot.");
+            }
+            try {
+                $ckey = ($civ13->verifier ?? null)?->get('discord', $discordId)['ss13'] ?? null;
+            } catch (\Throwable) {
+                $ckey = null; // fall back to the shared index below
+            }
+            $ckey = is_string($ckey) ? \Civ13\Civ13::sanitizeInput($ckey) : '';
+            $found = \Civ13\Character\CharacterRecords::validCkey($ckey) ? \React\Promise\resolve($ckey) : \Civ13\Character\CharacterRecords::accountCkey($root, $discordId);
+
+            return $found->then(function (?string $ckey) use ($root) {
+                if (! $ckey) {
+                    throw new \InvalidArgumentException('Your Discord account isn\'t linked to a game account yet. Use Verify Discord in game, or `/approveme`.');
+                }
+
+                return \Civ13\Character\CharacterRecords::slots($root, $ckey)->then(fn (array $slots) => ['ckey' => $ckey, 'slots' => $slots]);
+            });
+        });
+    }
+
+    /**
+     * The region group's root folder from the first game server that has one, or null.
+     *
+     * @return PromiseInterface<?string>
+     */
+    public static function groupRoot(\Civ13\Civ13 $civ13): PromiseInterface
+    {
+        $files = [];
         foreach ($civ13->enabled_gameservers ?? [] as $server) {
-            if (method_exists($server, 'regionGroupFile') && ($root = \Civ13\Character\CharacterRecords::root($server->regionGroupFile()))) {
-                break;
+            if (method_exists($server, 'regionGroupFile') && ($file = (string) $server->regionGroupFile()) !== '') {
+                $files[] = $file;
             }
         }
-        if (! $root) {
-            throw new \InvalidArgumentException("Character cards aren't available on this bot.");
-        }
-        $ckey = null;
-        try {
-            $ckey = ($civ13->verifier ?? null)?->get('discord', $discordId)['ss13'] ?? null;
-        } catch (\Throwable) {
-            $ckey = null; // fall back to the shared index below
-        }
-        $ckey = is_string($ckey) ? \Civ13\Civ13::sanitizeInput($ckey) : '';
-        if (! \Civ13\Character\CharacterRecords::validCkey($ckey)) {
-            $ckey = \Civ13\Character\CharacterRecords::accountCkey($root, $discordId) ?? '';
-        }
-        if ($ckey === '') {
-            throw new \InvalidArgumentException('Your Discord account isn\'t linked to a game account yet. Use Verify Discord in game, or `/approveme`.');
-        }
+        $next = function (int $i) use (&$next, $files): PromiseInterface {
+            if (! isset($files[$i])) {
+                return \React\Promise\resolve(null);
+            }
 
-        return ['ckey' => $ckey, 'slots' => \Civ13\Character\CharacterRecords::slots($root, $ckey)];
+            return \Civ13\Character\CharacterRecords::root($files[$i])->then(fn (?string $root) => $root ?? $next($i + 1));
+        };
+
+        return $next(0);
     }
 
     /** The service for a running bot. */
@@ -137,7 +164,8 @@ final class CommandService
                     }
                 },
                 'prefix' => $civ13->command_symbol,
-                'characters' => fn (string $discordId): array => self::charactersFor($civ13, $discordId),
+                'characters' => fn (string $discordId): PromiseInterface => self::charactersFor($civ13, $discordId),
+                'world' => fn (): PromiseInterface => self::groupRoot($civ13)->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,
