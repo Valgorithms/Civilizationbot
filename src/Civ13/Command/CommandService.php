@@ -39,7 +39,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -64,6 +64,12 @@ final class CommandService
         }
         if (isset($services['characters'])) {
             $this->registry->add(new Actions\CharacterView($services['characters']));
+        }
+        if (isset($services['world'])) {
+            $this->registry->add(
+                new Actions\WorldOverview($services['world']),
+                new Actions\WorldRegion($services['world'], $services['characters'] ?? null),
+            );
         }
         $this->registry->add(...$actions);
     }
@@ -96,13 +102,7 @@ final class CommandService
      */
     public static function charactersFor(\Civ13\Civ13 $civ13, string $discordId): array
     {
-        $root = null;
-        foreach ($civ13->enabled_gameservers ?? [] as $server) {
-            if (method_exists($server, 'regionGroupFile') && ($root = \Civ13\Character\CharacterRecords::root($server->regionGroupFile()))) {
-                break;
-            }
-        }
-        if (! $root) {
+        if (! $root = self::groupRoot($civ13)) {
             throw new \InvalidArgumentException("Character cards aren't available on this bot.");
         }
         $ckey = null;
@@ -122,6 +122,18 @@ final class CommandService
         return ['ckey' => $ckey, 'slots' => \Civ13\Character\CharacterRecords::slots($root, $ckey)];
     }
 
+    /** The region group's root folder from the first game server that has one, or null. */
+    public static function groupRoot(\Civ13\Civ13 $civ13): ?string
+    {
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            if (method_exists($server, 'regionGroupFile') && ($root = \Civ13\Character\CharacterRecords::root($server->regionGroupFile()))) {
+                return $root;
+            }
+        }
+
+        return null;
+    }
+
     /** The service for a running bot. */
     public static function forBot(\Civ13\Civ13 $civ13): self
     {
@@ -138,6 +150,7 @@ final class CommandService
                 },
                 'prefix' => $civ13->command_symbol,
                 'characters' => fn (string $discordId): array => self::charactersFor($civ13, $discordId),
+                'world' => fn (): ?array => ($root = self::groupRoot($civ13)) ? \Civ13\World\WorldStatus::read($root) : null,
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,
