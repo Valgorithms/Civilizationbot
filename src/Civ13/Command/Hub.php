@@ -92,7 +92,7 @@ final class Hub
             ->addComponent(ActionRow::new()->addComponent($this->categorySelect($categories, $slug)))
             ->addComponent(Separator::new());
         foreach (array_slice($actions, $page * self::PER_PAGE, self::PER_PAGE) as $action) {
-            $usage = '/'.Registry::root($action).' '.implode(' ', $action->path());
+            $usage = $action instanceof HubOnly ? $action->usage() : '/'.Registry::root($action).' '.implode(' ', $action->path());
             $container->addComponent(
                 Section::new()
                     ->addComponent(TextDisplay::new("**{$action->label()}**\n{$action->description()}\n-# `$usage`"))

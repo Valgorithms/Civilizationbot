@@ -33,7 +33,7 @@ final class PrefixParser
         $words = self::words($text);
         $best = null;
         foreach ($this->registry->all() as $action) {
-            if (Registry::root($action) !== $root) {
+            if ($action instanceof HubOnly || Registry::root($action) !== $root) {
                 continue;
             }
             $path = $action->path();

@@ -41,9 +41,10 @@ function walk(array $node): array
 /** Resolved value of an already-settled promise; throws its rejection. */
 function settle(PromiseInterface $promise): mixed
 {
-    $out = null; $error = null;
-    $promise->then(function ($v) use (&$out) { $out = $v; }, function ($e) use (&$error) { $error = $e; });
+    $done = false; $out = null; $error = null;
+    $promise->then(function ($v) use (&$out, &$done) { $out = $v; $done = true; }, function ($e) use (&$error, &$done) { $error = $e; $done = true; });
     if ($error) { throw $error; }
+    if (! $done) { throw new LogicException('promise is still pending'); }
     return $out;
 }
 function throws(callable $fn, string $class): bool { try { $fn(); } catch (Throwable $e) { return $e instanceof $class; } return false; }
@@ -54,9 +55,14 @@ final class FixtureInteraction extends \Discord\Parts\Interactions\Interaction
     public array $calls = [];
     public function __isset(string $name): bool { return isset($this->props[$name]); }
     public function __get(string $name) { return $this->props[$name] ?? null; }
-    public function acknowledge(): PromiseInterface { $this->calls[] = ['ack']; return resolve(null); }
-    public function acknowledgeWithResponse(bool $ephemeral = false): PromiseInterface { $this->calls[] = ['ackResponse', $ephemeral]; return resolve(null); }
-    public function updateOriginalResponse(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['edit', json($builder)]; return resolve(null); }
+    /** Set to a pending or rejected promise to model a slow or failing gateway. */
+    public ?PromiseInterface $ackResult = null;
+    public ?PromiseInterface $editResult = null;
+    public array $raw = [];
+    public function getRawAttributes(): array { return $this->raw; }
+    public function acknowledge(): PromiseInterface { $this->calls[] = ['ack']; return $this->ackResult ?? resolve(null); }
+    public function acknowledgeWithResponse(bool $ephemeral = false): PromiseInterface { $this->calls[] = ['ackResponse', $ephemeral]; return $this->ackResult ?? resolve(null); }
+    public function updateOriginalResponse(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['edit', json($builder)]; return $this->editResult ?? resolve(null); }
     public function updateMessage(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['update', json($builder)]; return resolve(null); }
     public function respondWithMessage(MessageBuilder|string $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['respond', json($builder), $ephemeral]; return resolve(null); }
     public function sendFollowUpMessage(MessageBuilder $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['followup', json($builder), $ephemeral]; return resolve(null); }
@@ -287,5 +293,90 @@ $failing->props['message'] = (object) ['flags' => 64];
 $failing->calls = [];
 check(throws(fn () => settle($router->handle($failing)), RuntimeException::class), 'a rejected hub acknowledgement rejects the returned promise');
 check($failing->calls === [['ack']], 'a rejected hub acknowledgement sends nothing more');
+
+// Pending acknowledgement: nothing runs until Discord accepts it.
+$deferred = new \React\Promise\Deferred();
+$slow = $click('civ:r:ping', $player);
+$slow->ackResult = $deferred->promise();
+$pending = $router->handle($slow);
+check(throws(fn () => settle($pending), LogicException::class) && $slow->calls === [['ack']], 'a pending acknowledgement holds the command back');
+$deferred->resolve(null);
+settle($pending);
+check($slow->calls[1][0] === 'edit' && str_contains(json_encode($slow->calls[1][1]), 'Pong!'), 'the command runs once the acknowledgement lands');
+// Failed response delivery rejects the returned promise.
+$lost = $click('civ:r:ping', $player);
+$lost->editResult = \React\Promise\reject(new RuntimeException('message deleted'));
+check(throws(fn () => settle($router->handle($lost)), RuntimeException::class), 'a reply Discord refuses rejects the returned promise');
+
+// Roles come from the interaction payload, not the member cache.
+$roleService = new CommandService(fn (Member $m, array $ranks): bool => CommandService::memberHasRank(['Admin' => '111'], $m, $ranks), ['lookup' => static fn (string $id): ?array => ['ss13' => 'examplekey']]);
+$stale = $withRoles(['111']);   // cached: still Admin
+$revoked = $withRoles(['999']); // payload: role removed
+$form = $click('civ:f:whois', $stale, true);
+$form->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
+$form->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'user', 'values' => ['123456789012345678']]]];
+$form->raw = ['member' => $revoked];
+$roleService->router->handle($form);
+check(str_contains(json_encode($form->calls[0][1] ?? []), 'available to you') && !str_contains(json_encode($form->calls), 'examplekey'), 'a role removed since the cache was filled is refused on submit');
+$fresh = $click('civ:f:whois', $withRoles([]), true);
+$fresh->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
+$fresh->props['data']->components = $form->props['data']->components;
+$fresh->raw = ['member' => $withRoles(['111'])];
+$roleService->router->handle($fresh);
+check(str_contains(json_encode($fresh->calls), 'examplekey'), 'an allowed role in the payload passes without a role cache');
+
+// Older ! commands in the menu.
+final class FixtureLegacyHandler
+{
+    public array $handlers = [];
+    public array $ranks = [];
+    public array $about = [];
+    public function add(array $names, callable $callback, array $ranks = [], string $about = ''): self
+    {
+        foreach ($names as $name) { $this->handlers[$name] = $callback; $this->ranks[$name] = $ranks; $this->about[$name] = $about; }
+        return $this;
+    }
+    public function toArray(): array { return ['handlers' => $this->handlers, 'required_permissions' => $this->ranks, 'match_methods' => [], 'descriptions' => $this->about]; }
+}
+$legacyCalls = [];
+$pong = new class { public function __invoke(\Discord\Parts\Channel\Message $message, string $command, array $filtered): PromiseInterface { return $message->reply('Pong (old)!'); } };
+$legacy = (new FixtureLegacyHandler())
+    ->add(['oldping', 'op'], $pong, [], 'Old ping')
+    ->add(['ckeyof'], function (\Discord\Parts\Channel\Message $message, string $command, array $filtered) use (&$legacyCalls): PromiseInterface {
+        $legacyCalls[] = [$command, $filtered['message_content'], $message->user_id];
+        return $message->react('👍');
+    }, ['Owner', 'Admin'], 'Look up a ckey')
+    ->add(['broken'], fn (\Discord\Parts\Channel\Message $message, string $command, array $filtered): PromiseInterface => $message->react('🔥'), ['Admin'])
+    ->add(['civ', 'menu', 'civ ', 'civstaff '], $pong);
+$before = $service->registry->schema(Registry::ROOT);
+check($service->attachLegacy($legacy) === 3, 'each older command is added once; aliases and the menu routes are skipped');
+check($service->registry->schema(Registry::ROOT) === $before && $service->registry->schema(Registry::STAFF_ROOT) === $staff, 'older commands never enter the slash schemas');
+check($service->parser->parse('civ', 'legacy oldping') === null, 'older commands keep their own ! form, not a civ subcommand');
+$playerHome = json_encode(json($service->hub->home($player)->toMessage()));
+$adminHome = json_encode(json($service->hub->home($admin)->toMessage()));
+check(str_contains($playerHome, 'more-commands') && !str_contains($playerHome, 'staff-commands') && str_contains($adminHome, 'staff-commands'), 'older commands are grouped by their rank list and hidden from people who lack it');
+check(str_contains(json_encode(json($service->hub->category('staff-commands', 0, $admin)->toMessage())), '!ckeyof'), 'the menu shows how to type an older command');
+$run = $click('civ:f:legacy.oldping', $player, true);
+$run->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
+$run->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'text', 'value' => '']]];
+settle($router->handle($run));
+check(str_contains(json_encode($run->calls), 'Pong (old)!'), 'an older command\'s reply is shown privately in the menu');
+$staffRun = $click('civ:f:legacy.ckeyof', $admin, true);
+$staffRun->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
+$staffRun->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'text', 'value' => 'Some Key']]];
+settle($router->handle($staffRun));
+check(array_map(fn ($c) => array_slice($c, 0, 2), $legacyCalls) === [['ckeyof', 'ckeyof Some Key']] && str_contains(json_encode($staffRun->calls), 'Done.'), 'arguments reach the older command as if typed, and a reaction becomes a result');
+$denied = $click('civ:f:legacy.ckeyof', $player, true);
+$denied->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
+$denied->props['data']->components = $staffRun->props['data']->components;
+$router->handle($denied);
+check(count($legacyCalls) === 1 && str_contains(json_encode($denied->calls), 'available to you'), 'the older command\'s rank list is enforced on every run');
+$fail = $click('civ:f:legacy.broken', $admin, true);
+$fail->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
+$fail->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'text', 'value' => '']]];
+settle($router->handle($fail));
+check(str_contains(json_encode($fail->calls), 'reported a problem'), 'a failure reaction is shown as an error');
+$helpText = json_encode(json(settle($service->registry->get('help')->run(new Invocation('hub', '1', $admin, [], null, null)))->toMessage()));
+check(str_contains($helpText, 'older') && !str_contains($helpText, 'ckeyof'), 'help lists slash commands and counts the older ones');
 
 echo "PASS command hub: registry limits, slash schema, custom ids, prefix parsing, V2 hub views, permission re-checks, forms, legacy replies and schema reconciliation\n";

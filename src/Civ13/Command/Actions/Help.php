@@ -53,10 +53,15 @@ final class Help extends BaseAction
     public function run(Invocation $invocation): PromiseInterface
     {
         $lines = ["Run any of these as a slash command, as a `{$this->prefix}` command, or from `/civ menu`.", ''];
+        $older = 0;
         foreach ($this->registry->categories() as $slug => $name) {
             $entries = [];
             foreach ($this->registry->inCategory($slug) as $action) {
                 if (! $this->gate->allows($action, $invocation->member)) {
+                    continue;
+                }
+                if ($action instanceof \Civ13\Command\HubOnly) {
+                    $older++;
                     continue;
                 }
                 $args = implode(' ', array_map(fn (Param $p) => $p->required ? "<{$p->name}>" : "[{$p->name}]", $action->params()));
@@ -67,6 +72,11 @@ final class Help extends BaseAction
                 $lines[] = "**$name**";
                 array_push($lines, ...$entries);
             }
+        }
+
+        if ($older) {
+            $lines[] = '';
+            $lines[] = "Plus $older older `{$this->prefix}` commands; open `/civ menu` to browse and run them.";
         }
 
         return resolve(Reply::text(implode(PHP_EOL, $lines), 'Commands'));

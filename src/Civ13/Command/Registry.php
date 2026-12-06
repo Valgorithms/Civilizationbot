@@ -101,7 +101,7 @@ final class Registry
     {
         $options = [];
         foreach ($this->actions as $action) {
-            if (self::root($action) !== $root) {
+            if ($action instanceof HubOnly || self::root($action) !== $root) {
                 continue;
             }
             $path = $action->path();

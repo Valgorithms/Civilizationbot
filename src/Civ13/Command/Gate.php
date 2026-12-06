@@ -32,7 +32,7 @@ final class Gate
 
     public function allows(Action $action, ?Member $member): bool
     {
-        $ranks = $action->tier()->ranks();
+        $ranks = $action instanceof HubOnly ? $action->ranks() : $action->tier()->ranks();
         if (! $ranks) {
             return true;
         }
