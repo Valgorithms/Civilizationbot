@@ -134,6 +134,12 @@ $data = json(settle(CharacterView::card(1, $escaped, true, 0))->toMessage());
 $texts = 0;
 array_walk_recursive($data, function ($value, $key) use (&$texts) { if ($key === 'content' && is_string($value)) { $texts += mb_strlen($value); } });
 check($texts <= Reply::TEXT_LIMIT - 300 && str_contains(json_encode($data), 'A soft felt hat with a narrow brim.'), 'the opened item shows even when escaped long fields crowd out the list');
+$starred = $escaped;
+$starred[1]['equipment'] = [['slot' => 'head', 'name' => str_repeat('*', 100), 'text' => str_repeat('*', 600)]];
+$data = json(settle(CharacterView::card(1, $starred, true, 0))->toMessage());
+$texts = 0;
+array_walk_recursive($data, function ($value, $key) use (&$texts) { if ($key === 'content' && is_string($value)) { $texts += mb_strlen($value); } });
+check($texts <= Reply::TEXT_LIMIT - 300 && str_contains(json_encode($data, JSON_UNESCAPED_SLASHES), str_repeat('\\\\*', 600)), 'an opened item keeps its whole text ahead of a long escaped header');
 check(CustomId::decode(CustomId::pick('character.view', 'item')) === ['kind' => 'pick', 'key' => 'character.view'] && CustomId::decode('civ:v:character.view:x y') === null, 'a tagged select decodes to its command');
 check(str_contains($payload, '**Farming** 40') && str_contains($payload, '**Strength** 12.3'), 'skills are listed');
 if (true) { // portraits are drawn in plain PHP, with no image extension

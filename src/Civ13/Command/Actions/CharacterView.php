@@ -295,7 +295,7 @@ final class CharacterView extends BaseAction
 
     /**
      * Clips the card's text blocks to one budget under Reply::TEXT_LIMIT, leaving
-     * room for the avatar heading and alt text. The header, an opened item and the
+     * room for the avatar heading and alt text. An opened item, the header and the
      * sign are kept first; flavour text gives way last of all to the rest. Short
      * cards come back unchanged.
      *
@@ -306,7 +306,7 @@ final class CharacterView extends BaseAction
     {
         $budget = Reply::TEXT_LIMIT - 300;
         $out = [];
-        foreach (['header', 'item', 'sign', 'skills', 'equipment', 'flavor'] as $key) {
+        foreach (['item', 'header', 'sign', 'skills', 'equipment', 'flavor'] as $key) {
             if (! isset($blocks[$key])) {
                 continue;
             }
