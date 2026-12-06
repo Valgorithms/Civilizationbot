@@ -1,0 +1,142 @@
+<?php
+declare(strict_types=1);
+
+// Character cards: shared-record reading, portrait decoding and drawing, the
+// /civ character view card and its select/share buttons. Temporary files and
+// injected interaction doubles only: no bot bootstrap, Discord or game server.
+$loader = require $argv[1] ?? __DIR__.'/../../vendor/autoload.php';
+$loader->addPsr4('Civ13\\', __DIR__.'/../../src/Civ13/', true);
+
+use Civ13\Character\CharacterRecords;
+use Civ13\Character\Portrait;
+use Civ13\Command\Actions\CharacterView;
+use Civ13\Command\CommandService;
+use Civ13\Command\CustomId;
+use Civ13\Command\Invocation;
+use Civ13\Command\Registry;
+use Discord\Builders\MessageBuilder;
+use Discord\Parts\User\Member;
+use React\Promise\PromiseInterface;
+
+use function React\Promise\resolve;
+
+function check(bool $ok, string $label): void { if (! $ok) { throw new RuntimeException("FAIL $label"); } }
+function json(object|array $value): array { return json_decode(json_encode($value), true); }
+function settle(PromiseInterface $promise): mixed
+{
+    $done = false; $out = null; $error = null;
+    $promise->then(function ($v) use (&$out, &$done) { $out = $v; $done = true; }, function ($e) use (&$error, &$done) { $error = $e; $done = true; });
+    if ($error) { throw $error; }
+    if (! $done) { throw new LogicException('promise is still pending'); }
+    return $out;
+}
+
+// A temporary region group with one player's records.
+$root = sys_get_temp_dir().'/civ-character-card-'.bin2hex(random_bytes(4));
+mkdir("$root/shared-records/players/e", 0777, true);
+file_put_contents("$root/group.json", json_encode(['root' => $root]));
+$facing = ['#ff0000,#00ff00', '0~512.1~256.2~256.'];
+$records = ['version' => 1, 'ckey' => 'examplekey', 'records' => [
+    ['id' => 'a', 'kind' => 'character_summary', 'at' => '1795900000', 'body' => ['slot' => 1, 'name' => 'Old Name', 'skills' => []]],
+    ['id' => 'b', 'kind' => 'character_summary', 'at' => '1795953600', 'body' => ['slot' => 1, 'name' => '@everyone *Aldric*', 'age' => 31, 'land' => 'Gaia', 'faction' => 'Rome',
+        'sign' => 'the Ox', 'sign_text' => 'Born in early spring: a ploughman.', 'skills' => ['strength' => 12.34, 'farming' => 40, 'bogus skill!' => 5, 'medical' => -1]]],
+    ['id' => 'c', 'kind' => 'character_portraits', 'at' => '1795953600', 'body' => ['slot' => 1, 'size' => 32, 'hash' => 'x',
+        'facings' => ['south' => $facing, 'north' => $facing, 'east' => $facing, 'west' => ['#zzzzzz', '0~1024.']]]],
+    ['id' => 'd', 'kind' => 'character_summary', 'at' => '1795800000', 'body' => ['slot' => 2, 'name' => 'Second', 'portrait' => [32, 32, '#30271e,#0000ff', '1~1024.']]],
+    ['id' => 'e', 'kind' => 'character_summary', 'at' => '1795999999', 'revoked' => ['id' => 'f'], 'body' => ['slot' => 3, 'name' => 'Revoked']],
+    ['id' => 'g', 'kind' => 'admin_note', 'at' => '1795999999', 'body' => ['slot' => 4, 'text' => 'staff only']],
+]];
+file_put_contents("$root/shared-records/players/e/examplekey.json", json_encode($records));
+file_put_contents("$root/shared-records/index.json", json_encode(['accounts' => ['d:123456789012345678' => 'examplekey']]));
+
+// Reading.
+check(CharacterRecords::root("$root/group.json") === $root && CharacterRecords::root('') === null && CharacterRecords::root("$root/missing.json") === null, 'the group root comes from the shard group file');
+check(CharacterRecords::accountCkey($root, '123456789012345678') === 'examplekey' && CharacterRecords::accountCkey($root, '999999999999999999') === null && CharacterRecords::accountCkey($root, '../x') === null, 'Discord-login accounts resolve through the shared index');
+$slots = CharacterRecords::slots($root, 'examplekey');
+check(array_keys($slots) === [1, 2], 'newest saved slot first; revoked and unrelated records are ignored');
+check($slots[1]['summary']['name'] === '@everyone *Aldric*' && $slots[1]['summary']['age'] === 31, 'the newest sheet for a slot wins');
+check(array_keys($slots[1]['summary']['skills']) === ['farming', 'strength'] && $slots[1]['summary']['skills']['strength'] === 12.3, 'only sane skills are kept, highest first');
+check(array_keys($slots[1]['portraits']) === ['south', 'north', 'east'], 'a facing that fails its check is dropped');
+check($slots[2]['portraits'] === null && $slots[2]['summary']['portrait'] === ['#0000ff', '1~1024.'], 'an older sheet keeps its front portrait without the backdrop');
+check(CharacterRecords::slots($root, '../../etc') === [] && CharacterRecords::slots($root, 'nobody') === [], 'bad or unknown ckeys read nothing');
+
+// Decoding and drawing.
+check(Portrait::unpack('0~4.ab', 6) === '0000ab' && Portrait::unpack('0~4.ab', 7) === null && Portrait::unpack('~4.', 4) === null && Portrait::unpack('0~9999.', 4) === null, 'runs expand exactly');
+check(Portrait::valid(['#ff0000', '2~1024.']) === null && Portrait::valid(['#ff0000', '1~1023.']) === null && Portrait::valid(["#ff0000');", '1~1024.']) === null && Portrait::valid(['#ff0000', '1~1024.']) !== null, 'tampered facings are refused');
+if (function_exists('imagecreatetruecolor')) {
+    $png = Portrait::png($facing, 4);
+    $size = getimagesizefromstring($png);
+    check($size[0] === 128 && $size[1] === 128, 'a facing draws at four times its size');
+    $image = imagecreatefromstring($png);
+    $at = fn (int $x, int $y) => imagecolorsforindex($image, imagecolorat($image, $x, $y));
+    check($at(5, 5)['alpha'] === 127 && $at(5, 70)['red'] === 255 && $at(5, 100)['green'] === 255, 'empty pixels stay transparent and colours land in their rows');
+    check(getimagesizefromstring(Portrait::draw([$facing, $facing]))[0] === 256, 'facings can be drawn side by side');
+}
+
+// The card.
+$view = new CharacterView(fn (string $id): array => $id === '7' ? ['ckey' => 'examplekey', 'slots' => $slots] : throw new InvalidArgumentException('not linked'));
+$reply = settle($view->run(new Invocation(Invocation::SOURCE_SLASH, '7', null, [], null, null)));
+$payload = json_encode(json($reply->toMessage()), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+check(str_contains($payload, 'Aldric') && str_contains($payload, '31 years old') && str_contains($payload, 'Rome') && str_contains($payload, 'Born under the Ox'), 'the card shows the sheet');
+check(! str_contains($payload, '@everyone') && str_contains($payload, '\\\\*Aldric\\\\*'), 'player-chosen names cannot ping or format');
+check(str_contains($payload, '**Farming** 40') && str_contains($payload, '**Strength** 12.3'), 'skills are listed');
+if (function_exists('imagecreatetruecolor')) {
+    check(str_contains($payload, 'attachment://front.png') && array_keys($reply->files()) === ['front.png', 'south.png', 'north.png', 'east.png'], 'the avatar shows each side that was drawn');
+}
+check(str_contains($payload, CustomId::pick('character.view')) && str_contains($payload, CustomId::share('character.view', '1')), 'the owner can switch characters and share the card');
+$shared = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_SHARE, '7', null, ['value' => '2'], null, null)))->toMessage()));
+check(str_contains($shared, 'Second') && ! str_contains($shared, 'civ:v:') && ! str_contains($shared, 'civ:p:'), 'a shared card shows the chosen slot without the owner\'s controls');
+$bogus = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_HUB, '7', null, ['value' => '99'], null, null)))->toMessage()));
+check(str_contains($bogus, 'Aldric'), 'an unknown slot falls back to the newest character');
+check((function () use ($view) { try { $view->run(new Invocation(Invocation::SOURCE_SLASH, '8', null, [], null, null)); } catch (InvalidArgumentException $e) { return $e->getMessage() === 'not linked'; } return false; })(), 'an unlinked caller gets the loader\'s message');
+$empty = new CharacterView(fn (string $id): array => ['ckey' => 'x', 'slots' => []]);
+check(str_contains(json_encode(json(settle($empty->run(new Invocation(Invocation::SOURCE_SLASH, '7', null, [], null, null)))->toMessage())), 'No character sheet yet'), 'no sheet yet is explained');
+
+// Ids and routing.
+check(CustomId::decode('civ:a:character.view:2') === ['kind' => 'act', 'key' => 'character.view', 'value' => '2'] && CustomId::decode('civ:p:character.view:x y') === null && CustomId::decode('civ:v:character.view') === ['kind' => 'pick', 'key' => 'character.view'], 'card ids decode and refuse junk values');
+
+final class CardInteraction extends \Discord\Parts\Interactions\Interaction
+{
+    public array $props = [];
+    public array $calls = [];
+    public function __isset(string $name): bool { return isset($this->props[$name]); }
+    public function __get(string $name) { return $this->props[$name] ?? null; }
+    public function getRawAttributes(): array { return []; }
+    public function acknowledge(): PromiseInterface { $this->calls[] = ['ack']; return resolve(null); }
+    public function acknowledgeWithResponse(bool $ephemeral = false): PromiseInterface { $this->calls[] = ['ackResponse', $ephemeral]; return resolve(null); }
+    public function updateOriginalResponse(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['edit', json($builder), count($builder->getFiles())]; return resolve(null); }
+    public function updateMessage(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['update', json($builder)]; return resolve(null); }
+    public function respondWithMessage(MessageBuilder|string $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['respond', json($builder), $ephemeral]; return resolve(null); }
+}
+$member = (new ReflectionClass(Member::class))->newInstanceWithoutConstructor();
+$service = new CommandService(fn (Member $m, array $ranks): bool => false, ['characters' => fn (string $id): array => ['ckey' => 'examplekey', 'slots' => $slots]]);
+$schema = $service->registry->schema(Registry::ROOT);
+$group = array_values(array_filter($schema['options'], fn ($o) => $o['name'] === 'character'))[0] ?? null;
+check($group && $group['type'] === 2 && $group['options'][0]['name'] === 'view' && Registry::schemaSize($schema) < Registry::SCHEMA_BUDGET, '/civ character view sits in the character group');
+$click = function (string $id, array $values = []) use ($member): CardInteraction {
+    $i = (new ReflectionClass(CardInteraction::class))->newInstanceWithoutConstructor();
+    $i->props = ['type' => \Discord\Parts\Interactions\Interaction::TYPE_MESSAGE_COMPONENT, 'data' => (object) ['custom_id' => $id, 'values' => $values], 'member' => $member, 'message' => (object) ['flags' => 64], 'user' => (object) ['id' => '7']];
+    return $i;
+};
+$pick = $click(CustomId::pick('character.view'), ['2']);
+settle($service->router->handle($pick));
+check($pick->calls[0] === ['ack'] && $pick->calls[1][0] === 'edit' && str_contains(json_encode($pick->calls[1][1]), 'Second'), 'picking a character updates the private card in place');
+$junk = $click(CustomId::pick('character.view'), ['../2']);
+$service->router->handle($junk);
+check($junk->calls[0][0] === 'update' && str_contains(json_encode($junk->calls[0][1]), "isn't valid"), 'a forged select value is refused');
+$share = $click(CustomId::share('character.view', '1'));
+settle($service->router->handle($share));
+check($share->calls[0] === ['ackResponse', false] && str_contains(json_encode($share->calls[1][1]), 'Aldric') && ! str_contains(json_encode($share->calls[1][1]), 'civ:p:'), 'Share posts the card in the channel without controls');
+if (function_exists('imagecreatetruecolor')) {
+    check($share->calls[1][2] === 4, 'the shared card carries its portrait files');
+}
+
+array_map('unlink', glob("$root/shared-records/players/e/*") ?: []);
+@rmdir("$root/shared-records/players/e");
+@rmdir("$root/shared-records/players");
+@unlink("$root/shared-records/index.json");
+@rmdir("$root/shared-records");
+@unlink("$root/group.json");
+@rmdir($root);
+
+echo "PASS character card: shared-record reading, portrait decoding and drawing, card layout, privacy, select and share\n";

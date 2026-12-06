@@ -67,6 +67,17 @@ final class Router
                     return $this->runFromHub($interaction, $decoded['key']);
                 case 'form':
                     return $this->submitForm($interaction, $decoded['key']);
+                case 'act':
+                    return $this->runWithValue($interaction, $decoded['key'], $decoded['value'], false);
+                case 'pick':
+                    $values = $interaction->data->values ?? [];
+                    $value = (string) (is_array($values) ? reset($values) : '');
+
+                    return CustomId::validValue($value)
+                        ? $this->runWithValue($interaction, $decoded['key'], $value, false)
+                        : $this->show($interaction, Reply::error("That choice isn't valid.")->toMessage());
+                case 'share':
+                    return $this->runWithValue($interaction, $decoded['key'], $decoded['value'], true);
             }
         } catch (\Throwable $e) {
             $this->logger?->error("Command hub failed for `{$interaction->data->custom_id}`: {$e->getMessage()}");
@@ -143,6 +154,28 @@ final class Router
         }
 
         return $this->deliver($interaction, $action, $this->invocation(Invocation::SOURCE_HUB, $interaction, $args));
+    }
+
+    /**
+     * Runs a command with a value from a card's button or select (`value` arg,
+     * checked by the command itself). Private runs update the card in place;
+     * a share posts the result as a new message in the channel.
+     */
+    private function runWithValue(Interaction $interaction, string $key, string $value, bool $public): PromiseInterface
+    {
+        $member = $this->member($interaction);
+        $action = $this->registry->get($key);
+        if (! $action || ! $this->gate->allows($action, $member)) {
+            return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
+        }
+        $invocation = $this->invocation(Invocation::SOURCE_HUB, $interaction, ['value' => $value]);
+        if (! $public) {
+            return $this->deliver($interaction, $action, $invocation);
+        }
+
+        return $interaction->acknowledgeWithResponse(false)
+            ->then(fn () => $this->execute($action, new Invocation(Invocation::SOURCE_SHARE, $invocation->userId, $invocation->member, $invocation->args, $invocation->guildId, $invocation->channelId)))
+            ->then(fn (Reply $reply) => $interaction->updateOriginalResponse($reply->toMessage()));
     }
 
     /** Runs a command from the hub and puts the result where the click came from. */
