@@ -137,7 +137,9 @@ final class CharacterView extends BaseAction
                     $gallery->addItem("attachment://$facing.png", "$name, ".strtolower(Portrait::LABELS[$facing]));
                 }
             }
-            $container->addComponent(Separator::new())->addComponent(TextDisplay::new('### Avatar'))->addComponent($gallery);
+            if ($gallery->getItems()) { // a gallery may not be empty
+                $container->addComponent(Separator::new())->addComponent(TextDisplay::new('### Avatar'))->addComponent($gallery);
+            }
         }
 
         $components = [$container];
