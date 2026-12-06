@@ -109,7 +109,7 @@ final class WorkBoards
     {
         $value = $board['slot'].'-'.$order.'-'.$board['region'];
 
-        return preg_match('/^[a-z0-9_-]{1,24}$/D', $value) === 1 ? $value : null;
+        return self::parseOrderValue($value) === ['slot' => $board['slot'], 'order' => $order, 'region' => $board['region']] ? $value : null;
     }
 
     /** @return ?array{slot: int, order: int, region: string} */

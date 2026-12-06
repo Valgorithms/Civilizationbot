@@ -73,7 +73,7 @@ final class Router
                     $values = $interaction->data->values ?? [];
                     $value = (string) (is_array($values) ? reset($values) : '');
 
-                    return CustomId::validValue($value)
+                    return CustomId::validPick($value)
                         ? $this->runWithValue($interaction, $decoded['key'], $value, false)
                         : $this->show($interaction, Reply::error("That choice isn't valid.")->toMessage());
                 case 'share':

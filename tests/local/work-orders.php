@@ -174,6 +174,10 @@ foreach ([Invocation::SOURCE_PREFIX, Invocation::SOURCE_SHARE] as $source) {
 // Posting.
 $post = new WorkOrderPost($boards);
 check(count($post->params()) <= 5, 'the post form fits one modal');
+$before = count($connector->requests);
+check(str_contains(text(settle($post->run($slash(['good' => 'logs', 'quantity' => 4, 'pay' => 3, 'payment' => 'copper'])))), 'No answer from Atlantic Ocean') && $posted === [], 'a post never picks a board while a land is silent');
+check(str_contains(text(settle((new WorkOrderCancel($boards))->run($slash(['order' => 3])))), 'No answer from Atlantic Ocean') && ! in_array('orders_cancel', array_column($connector->requests, 'action'), true), 'a typed cancel never guesses while a land is silent');
+$connector->ports[41004] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => []] + $meta]);
 $done = text(settle($post->run($slash(['good' => 'logs', 'quantity' => 4, 'pay' => 3, 'payment' => 'copper', 'priority' => 'urgent']))));
 check($posted === [['discord' => '111111111111111111', 'slot' => 1, 'commodity' => 'logs', 'quantity' => 4, 'denomination' => 'copper', 'pay' => 3, 'urgent' => true]], 'the post goes to the officer board with exact arguments');
 check(str_contains($done, 'Posted order #9') && str_contains($done, 'Eagles board'), 'a posted order is confirmed on a refreshed card');
@@ -193,6 +197,30 @@ check($last['action'] === 'orders_cancel' && $last['port'] === 41001 && $last['a
 check(str_contains(text(settle($cancel->run($slash(['order' => 77])))), "isn't open"), 'an unknown order is refused before the game is asked');
 check(str_contains(text(settle($cancel->run($slash(['order' => 3])))), 'More than one of your boards'), 'an order number on two boards is not guessed');
 check(str_contains(text(settle($cancel->run(new Invocation(Invocation::SOURCE_HUB, '111111111111111111', null, ['value' => '2-3-europe'])))), "isn't open"), 'a picked value must match a board you are an officer on');
+
+// A lost reply is not reported as a refusal: the order may exist.
+$connector->ports[41001] = fn (array $q) => $q['action'] === 'orders_list' ? json_encode(['ok' => true, 'result' => ['characters' => [$officerRow]] + $meta]) : null;
+$connector->ports[41002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => []] + $meta]);
+$lost = text(settle($post->run($slash(['good' => 'logs', 'quantity' => 4, 'pay' => 3, 'payment' => 'copper']))));
+check(str_contains($lost, 'may or may not have gone through') && ! str_contains($lost, 'refused'), 'an unanswered post asks the player to refresh before retrying');
+check(str_contains(text(WorkOrders::failure(new AgentBridgeError('unauthorized', 'x'), 'order')), "set up to take orders"), 'a token refusal says nothing was changed');
+
+// The card stays inside Discord's 4,000-character text limit.
+$many = [];
+foreach (range(1, 6) as $n) {
+    $many[] = ['region' => "land$n", 'land' => "Land $n", 'port' => 41000 + $n, 'slot' => 1, 'name' => 'Ada', 'faction' => "Faction $n", 'officer' => true, 'treasury' => true,
+        'orders' => array_map(fn ($i) => ['id' => $i, 'item' => 'logs', 'remaining' => 100, 'pay' => 50, 'coin' => 'copper', 'urgent' => true], range(1, 40))];
+}
+$big = WorkOrders::card(['boards' => $many, 'unreachable' => [], 'meta' => null], str_repeat('n', 600));
+$texts = 0;
+$tree = json_decode(json_encode($big->toMessage()), true);
+array_walk_recursive($tree, function ($v, $k) use (&$texts) { if ($k === 'content' && is_string($v)) { $texts += mb_strlen($v); } });
+check($texts <= 4000 && str_contains(text($big), 'left out to fit'), 'a card with many full boards fits and says what it left out');
+
+// Select values round-trip for the longest region ids and order numbers.
+$long = ['slot' => 4, 'region' => str_repeat('r', 24)];
+check(WorkBoards::orderValue($long, 999999999) !== null && WorkBoards::parseOrderValue(WorkBoards::orderValue($long, 999999999)) === ['slot' => 4, 'order' => 999999999, 'region' => str_repeat('r', 24)], 'the longest value round-trips');
+check(WorkBoards::orderValue($long, 1000000000) === null && CustomId::validPick(WorkBoards::orderValue($long, 3)), 'an order the parser cannot read gets no menu entry, and the router accepts every value it encodes');
 
 // Registration and schema budget with every real /civ command.
 $service = new CommandService(fn () => true, ['status' => fn () => null, 'lookup' => fn () => null, 'characters' => fn () => resolve([]), 'world' => fn () => resolve(null), 'boards' => $boards]);

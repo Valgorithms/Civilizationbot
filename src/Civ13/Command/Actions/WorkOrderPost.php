@@ -18,7 +18,6 @@ use Civ13\Command\Invocation;
 use Civ13\Command\Param;
 use Civ13\Command\Reply;
 use Civ13\Command\Tier;
-use Civ13\World\AgentBridgeError;
 use Civ13\World\WorkBoards;
 use React\Promise\PromiseInterface;
 
@@ -88,6 +87,9 @@ final class WorkOrderPost extends BaseAction
         $urgent = $invocation->arg('priority') === 'urgent';
 
         return $this->boards->load($invocation->userId)->then(function (array $found) use ($invocation, $good, $quantity, $pay, $payment, $urgent) {
+            if ($incomplete = WorkOrders::incomplete($found)) {
+                return $incomplete;
+            }
             $officerOf = array_values(array_filter($found['boards'], fn (array $board) => $board['officer']));
             if (! $officerOf) {
                 return Reply::error("None of your characters in a land that's awake is the leader or treasurer of a faction with a work board.");
@@ -103,7 +105,7 @@ final class WorkOrderPost extends BaseAction
                 'quantity' => $quantity, 'denomination' => $payment, 'pay' => $pay, 'urgent' => $urgent,
             ])->then(
                 fn ($result) => $this->boards->load($invocation->userId)->then(fn (array $fresh) => WorkOrders::card($fresh, '✅ Posted'.(is_int($result['id'] ?? null) ? " order #{$result['id']}" : ' the order').": $quantity × ".WorkOrders::goods($good)." at $pay $payment each on the ".WorkOrders::escape($board['faction']).' board.')),
-                fn (\Throwable $e) => Reply::error($e instanceof AgentBridgeError ? 'The board refused: '.$e->getMessage() : "The order couldn't be posted. Try again in a moment.")
+                fn (\Throwable $e) => WorkOrders::failure($e, 'order')
             );
         });
     }

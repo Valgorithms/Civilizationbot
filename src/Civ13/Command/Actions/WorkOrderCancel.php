@@ -18,7 +18,6 @@ use Civ13\Command\Invocation;
 use Civ13\Command\Param;
 use Civ13\Command\Reply;
 use Civ13\Command\Tier;
-use Civ13\World\AgentBridgeError;
 use Civ13\World\WorkBoards;
 use React\Promise\PromiseInterface;
 
@@ -79,6 +78,9 @@ final class WorkOrderCancel extends BaseAction
         }
 
         return $this->boards->load($invocation->userId)->then(function (array $found) use ($invocation, $picked, $order) {
+            if ($picked === null && ($incomplete = WorkOrders::incomplete($found))) {
+                return $incomplete;
+            }
             $matches = array_values(array_filter($found['boards'], fn (array $board) => $board['officer']
                 && ($picked === null || ($board['region'] === $picked['region'] && $board['slot'] === $picked['slot']))
                 && in_array($order, array_column($board['orders'], 'id'), true)));
@@ -92,7 +94,7 @@ final class WorkOrderCancel extends BaseAction
 
             return $this->boards->bridge()->call($board['port'], 'orders_cancel', ['discord' => $invocation->userId, 'slot' => $board['slot'], 'order' => $order])->then(
                 fn () => $this->boards->load($invocation->userId)->then(fn (array $fresh) => WorkOrders::card($fresh, "✅ Cancelled order #$order. Its unused coins went back to the strongbox.")),
-                fn (\Throwable $e) => Reply::error($e instanceof AgentBridgeError ? 'The board refused: '.$e->getMessage() : "The order couldn't be cancelled. Try again in a moment.")
+                fn (\Throwable $e) => WorkOrders::failure($e, 'cancellation')
             );
         });
     }
