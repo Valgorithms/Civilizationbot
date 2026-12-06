@@ -153,6 +153,7 @@ jobs:
       - run: php tests/local/unban-commands.php vendor/autoload.php
       - run: php tests/local/command-hub.php vendor/autoload.php
       - run: php tests/local/command-registration-log.php vendor/autoload.php
+      - run: php tests/local/character-autocomplete.php vendor/autoload.php
       - run: php tests/local/character-card.php vendor/autoload.php
       - run: php tests/local/god-role.php vendor/autoload.php
       - run: php tests/local/work-orders.php vendor/autoload.php

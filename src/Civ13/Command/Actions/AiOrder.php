@@ -14,6 +14,8 @@ declare(strict_types=1);
 namespace Civ13\Command\Actions;
 
 use Civ13\Command\BaseAction;
+use Civ13\Command\CharacterSlots;
+use Civ13\Command\Completes;
 use Civ13\Command\Invocation;
 use Civ13\Command\Param;
 use Civ13\Command\Reply;
@@ -27,13 +29,23 @@ use function React\Promise\resolve;
  * `/civ ai order <slot> <job> <quantity>`: wood stock, planks or stone bricks
  * for a character with a designated work chest.
  */
-final class AiOrder extends BaseAction
+final class AiOrder extends BaseAction implements Completes
 {
     public const KEY = 'ai.order';
     public const MAX = 40;
 
-    public function __construct(private AiJobs $jobs)
+    private ?\Closure $characters;
+
+    /** @param null|callable(string): (array|PromiseInterface) $characters The caller's character sheets, for slot suggestions. */
+    public function __construct(private AiJobs $jobs, ?callable $characters = null)
     {
+        $this->characters = $characters === null ? null : \Closure::fromCallable($characters);
+    }
+
+    /** Slot suggestions from the caller's own characters. */
+    public function complete(string $param, string $typed, string $userId): array|PromiseInterface
+    {
+        return $param === 'slot' ? CharacterSlots::suggest($this->characters, $userId, $typed) : [];
     }
 
     public function path(): array
@@ -69,7 +81,7 @@ final class AiOrder extends BaseAction
         }
 
         return [
-            Param::integer('slot', 'The character slot, 1 to 4'),
+            Param::integer('slot', 'The character slot, 1 to 4')->withAutocomplete(),
             Param::choice('job', 'What the workshop does', $choices),
             Param::integer('quantity', 'Logs to keep (1-40), planks (1-40) or bricks (even, 2-40)'),
         ];

@@ -81,8 +81,8 @@ final class CommandService
         if (isset($services['ai'])) {
             $this->registry->add(
                 new Actions\AiView($services['ai']),
-                new Actions\AiRun($services['ai']),
-                new Actions\AiOrder($services['ai']),
+                new Actions\AiRun($services['ai'], $services['characters'] ?? null),
+                new Actions\AiOrder($services['ai'], $services['characters'] ?? null),
             );
         }
         $this->registry->add(...$actions);
@@ -208,9 +208,60 @@ final class CommandService
     public function attachDiscord(object $discord): void
     {
         foreach ($this->registry->all() as $action) {
-            $discord->listenCommand([Registry::root($action), ...$action->path()], fn (Interaction $interaction) => $this->router->handleSlash($interaction, $action)->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e)));
+            $discord->listenCommand(
+                [Registry::root($action), ...$action->path()],
+                fn (Interaction $interaction) => $this->router->handleSlash($interaction, $action)->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e)),
+                $action instanceof Completes ? function (Interaction $interaction, $option = null) use ($action) {
+                    $this->suggest($interaction, $action, $option);
+
+                    return null; // answered asynchronously by suggest()
+                } : null
+            );
         }
         $discord->on(\Discord\WebSockets\Event::INTERACTION_CREATE, fn (Interaction $interaction) => $this->router->handle($interaction)?->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e)));
+    }
+
+    /**
+     * Answers an autocomplete request with the action's suggestions for the
+     * focused field. Suggestions only ever come from the caller's own data;
+     * any failure answers with no suggestions so Discord never waits.
+     *
+     * @return PromiseInterface<mixed>
+     */
+    public function suggest(Interaction $interaction, Completes $action, ?object $option = null): PromiseInterface
+    {
+        $field = (string) ($option->name ?? '');
+        $typed = (string) ($option->value ?? '');
+        $raw = $interaction->getRawAttributes();
+        $userId = (string) (self::field($raw['member'] ?? null, 'user')['id'] ?? self::field($raw['user'] ?? null, null)['id'] ?? $interaction->user->id ?? '');
+        try {
+            $found = $userId !== '' && $field !== '' ? \React\Promise\resolve($action->complete($field, $typed, $userId)) : \React\Promise\resolve([]);
+        } catch (\Throwable $e) {
+            $found = \React\Promise\reject($e);
+        }
+
+        return $found
+            ->then(fn ($choices) => CharacterSlots::clean(is_array($choices) ? $choices : []), function (\Throwable $e) use ($field) {
+                $this->logger?->debug("Autocomplete for `$field` gave no suggestions: {$e->getMessage()}");
+
+                return [];
+            })
+            ->then(fn (array $choices) => $interaction->autoCompleteResult($choices))
+            ->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e));
+    }
+
+    /** One raw interaction field as an array (`$key` picks a nested field). */
+    private static function field(mixed $raw, ?string $key): array
+    {
+        $raw = is_object($raw) ? json_decode(json_encode($raw), true) : $raw;
+        if (! is_array($raw)) {
+            return [];
+        }
+        if ($key === null) {
+            return $raw;
+        }
+
+        return is_array($raw[$key] ?? null) ? $raw[$key] : [];
     }
 
     /** A reply that Discord refused; logged so nothing rejects unhandled. */
@@ -350,6 +401,9 @@ final class CommandService
         ];
         if (! empty($node['required'])) {
             $out['required'] = true;
+        }
+        if (! empty($node['autocomplete'])) {
+            $out['autocomplete'] = true;
         }
         if (isset($node['max_length'])) {
             $out['max_length'] = (int) $node['max_length'];
