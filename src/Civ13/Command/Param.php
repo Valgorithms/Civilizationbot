@@ -107,10 +107,20 @@ final class Param
                 return $m[1];
         }
         if ($this->choices) {
+            // Exact values first: selects and slash choices send the value itself.
+            foreach ($this->choices as $value) {
+                if ($raw === (string) $value) {
+                    return $raw;
+                }
+            }
+            $matches = [];
             foreach ($this->choices as $label => $value) {
                 if (strcasecmp($raw, (string) $value) === 0 || strcasecmp($raw, (string) $label) === 0) {
-                    return (string) $value;
+                    $matches[(string) $value] = true;
                 }
+            }
+            if (count($matches) === 1) {
+                return (string) array_key_first($matches);
             }
 
             throw new \InvalidArgumentException("`{$this->name}` must be one of: ".implode(', ', array_values($this->choices)).'.');

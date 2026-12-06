@@ -38,6 +38,14 @@ function walk(array $node): array
     }
     return $out;
 }
+/** Resolved value of an already-settled promise; throws its rejection. */
+function settle(PromiseInterface $promise): mixed
+{
+    $out = null; $error = null;
+    $promise->then(function ($v) use (&$out) { $out = $v; }, function ($e) use (&$error) { $error = $e; });
+    if ($error) { throw $error; }
+    return $out;
+}
 function throws(callable $fn, string $class): bool { try { $fn(); } catch (Throwable $e) { return $e instanceof $class; } return false; }
 
 final class FixtureInteraction extends \Discord\Parts\Interactions\Interaction
@@ -53,6 +61,18 @@ final class FixtureInteraction extends \Discord\Parts\Interactions\Interaction
     public function respondWithMessage(MessageBuilder|string $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['respond', json($builder), $ephemeral]; return resolve(null); }
     public function sendFollowUpMessage(MessageBuilder $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['followup', json($builder), $ephemeral]; return resolve(null); }
     public function showModal(string $title, string $custom_id, $components, ?callable $submit = null): PromiseInterface { $this->calls[] = ['modal', $title, $custom_id, json($components)]; return resolve(null); }
+}
+
+final class FailingInteraction extends \Discord\Parts\Interactions\Interaction
+{
+    public array $props = [];
+    public array $calls = [];
+    public function __isset(string $name): bool { return isset($this->props[$name]); }
+    public function __get(string $name) { return $this->props[$name] ?? null; }
+    public function acknowledge(): PromiseInterface { $this->calls[] = ['ack']; return \React\Promise\reject(new RuntimeException('gateway down')); }
+    public function acknowledgeWithResponse(bool $ephemeral = false): PromiseInterface { $this->calls[] = ['ackResponse', $ephemeral]; return \React\Promise\reject(new RuntimeException('gateway down')); }
+    public function updateOriginalResponse(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['edit']; return resolve(null); }
+    public function sendFollowUpMessage(MessageBuilder $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['followup']; return resolve(null); }
 }
 
 final class FixtureMessage extends \Discord\Parts\Channel\Message
@@ -213,21 +233,51 @@ $message->props = ['author' => (object) ['id' => '1'], 'member' => $player];
 $handler->set['civ '][0]($message, 'civ ', ['message_content' => 'civ ping', 'message_content_lower' => 'civ ping']);
 check(str_contains(json_encode($message->replies[0]), 'Pong!'), 'prefix runs a command');
 $handler->set['civstaff '][0]($message, 'civstaff ', ['message_content' => 'civstaff whois 123456789012345678', 'message_content_lower' => 'civstaff whois 123456789012345678']);
-check(str_contains(json_encode($message->replies[1]), 'permission') && count($lookups) === 2, 'prefix refuses staff commands to players');
+check(str_contains(json_encode($message->replies[1]), 'private') && count($lookups) === 2, 'prefix never runs staff commands in a channel');
+$staffMessage = (new ReflectionClass(FixtureMessage::class))->newInstanceWithoutConstructor();
+$staffMessage->props = ['author' => (object) ['id' => '2'], 'member' => $admin];
+$handler->set['civstaff '][0]($staffMessage, 'civstaff ', ['message_content' => 'civstaff whois 123456789012345678', 'message_content_lower' => 'civstaff whois 123456789012345678']);
+check(str_contains(json_encode($staffMessage->replies[0]), '/civstaff whois') && !str_contains(json_encode($staffMessage->replies[0]), 'examplekey') && count($lookups) === 2, 'staff prefix results are pointed at the private slash command');
 $handler->set['menu'][0]($message, 'menu', ['message_content' => 'menu', 'message_content_lower' => 'menu']);
 check(str_contains(json_encode($message->replies[2]), 'civ:s'), 'menu opens the hub');
+check(str_contains(json_encode($message->replies[0]), '"allowed_mentions":{"parse":[]}'), 'V2 replies never ping mentioned users');
 
 // Schema reconciliation.
 $repo = new class { public array $commands = []; public function get(string $key, string $value) { return $this->commands[$value] ?? null; } };
 $saved = [];
-check($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; }) === ['civ', 'civstaff'] && !isset($saved[0]['id']), 'new commands are saved once');
+check(settle($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; })) === ['civ', 'civstaff'] && !isset($saved[0]['id']), 'new commands are saved once');
 $repo->commands['civ'] = (object) ($civ + ['id' => '900']);
 $repo->commands['civstaff'] = (object) (json_decode(json_encode($staff)) ? $staff + ['id' => '901'] : []);
 $repo->commands['civ'] = json_decode(json_encode($civ + ['id' => '900', 'version' => '1']));
 $repo->commands['civstaff'] = json_decode(json_encode($staff + ['id' => '901', 'version' => '1']));
 $saved = [];
-check($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; }) === [] && $saved === [], 'unchanged commands are not saved again');
+check(settle($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; })) === [] && $saved === [], 'unchanged commands are not saved again');
 $repo->commands['civ']->description = 'old';
-check($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; }) === ['civ'] && $saved[0]['id'] === '900', 'a changed command is saved under its id');
+check(settle($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; })) === ['civ'] && $saved[0]['id'] === '900', 'a changed command is saved under its id');
+
+// Review follow-ups.
+$conflict = new Registry();
+$conflict->add(new FixtureAction(['server', 'status']));
+$conflict->add(new FixtureAction(['server']));
+check(throws(fn () => $conflict->schema('civ'), LogicException::class), 'a group and a subcommand with one name are refused in either order');
+check(Registry::slug('2026') === 'c-2026' && is_string(array_key_first([Registry::slug('2026') => 1])), 'numeric categories keep string slugs');
+$choice = Param::choice('speed', 'Speed', ['fast' => 'slow', 'Fast mode' => 'fast']);
+check($choice->coerce('fast') === 'fast' && $choice->coerce('Fast mode') === 'fast' && $choice->coerce('SLOW') === 'slow', 'exact choice values win over labels');
+$withFile = MessageBuilder::new()->setV2Flag()->addFileFromContent('a.txt', 'x');
+check(Reply::fromLegacy($withFile)->isLegacy(), 'a V2 reply with files keeps its files');
+check(\Civ13\Command\CommandService::normalize(['name' => 'civ', 'contexts' => [2, 0, 1]]) !== \Civ13\Command\CommandService::normalize(['name' => 'civ', 'contexts' => [0]]), 'contexts count as a schema change');
+
+// Failed transport.
+check(throws(fn () => settle($service->reconcile(new class { public function get(string $k, string $v) { return null; } }, fn (array $s) => \React\Promise\reject(new RuntimeException('rate limited')))), RuntimeException::class), 'a failed save rejects instead of reporting the root as saved');
+$failing = (new ReflectionClass(FailingInteraction::class))->newInstanceWithoutConstructor();
+$failing->props = ['type' => 2, 'member' => $admin, 'user' => (object) ['id' => '1'], 'data' => (object) ['options' => [(object) ['type' => 1, 'name' => 'whois', 'options' => [(object) ['type' => 6, 'name' => 'user', 'value' => '123456789012345678']]]]]];
+$before = count($lookups);
+check(throws(fn () => settle($router->handleSlash($failing, $service->registry->get('whois'))), RuntimeException::class) && count($lookups) === $before && $failing->calls === [['ackResponse', true]], 'a rejected acknowledgement stops the command before it runs');
+$failing->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MESSAGE_COMPONENT;
+$failing->props['data'] = (object) ['custom_id' => 'civ:r:ping'];
+$failing->props['message'] = (object) ['flags' => 64];
+$failing->calls = [];
+check(throws(fn () => settle($router->handle($failing)), RuntimeException::class), 'a rejected hub acknowledgement rejects the returned promise');
+check($failing->calls === [['ack']], 'a rejected hub acknowledgement sends nothing more');
 
 echo "PASS command hub: registry limits, slash schema, custom ids, prefix parsing, V2 hub views, permission re-checks, forms, legacy replies and schema reconciliation\n";

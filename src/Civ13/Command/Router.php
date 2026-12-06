@@ -15,6 +15,7 @@ namespace Civ13\Command;
 
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\Interactions\Interaction;
+use Discord\Parts\User\Member;
 use Psr\Log\LoggerInterface;
 use React\Promise\PromiseInterface;
 
@@ -50,7 +51,7 @@ final class Router
         if (! $decoded = CustomId::decode((string) ($interaction->data->custom_id ?? ''))) {
             return null;
         }
-        $member = $interaction->member ?? null;
+        $member = $this->member($interaction);
         try {
             switch ($decoded['kind']) {
                 case 'home':
@@ -79,7 +80,7 @@ final class Router
     /** Runs a slash command for `$action`. */
     public function handleSlash(Interaction $interaction, Action $action): PromiseInterface
     {
-        $member = $interaction->member ?? null;
+        $member = $this->member($interaction);
         if (! $this->gate->allows($action, $member)) {
             return $interaction->respondWithMessage(Reply::error("You don't have permission to use that command.")->toMessage(), true);
         }
@@ -116,7 +117,7 @@ final class Router
 
     private function runFromHub(Interaction $interaction, string $key): PromiseInterface
     {
-        $member = $interaction->member ?? null;
+        $member = $this->member($interaction);
         $action = $this->registry->get($key);
         if (! $action || ! $this->gate->allows($action, $member)) {
             return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
@@ -130,7 +131,7 @@ final class Router
 
     private function submitForm(Interaction $interaction, string $key): PromiseInterface
     {
-        $member = $interaction->member ?? null;
+        $member = $this->member($interaction);
         $action = $this->registry->get($key);
         if (! $action || ! $this->gate->allows($action, $member)) {
             return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
@@ -216,7 +217,7 @@ final class Router
     /** @param array<string, string|int|bool|null> $args */
     private function invocation(string $source, Interaction $interaction, array $args): Invocation
     {
-        $member = $interaction->member ?? null;
+        $member = $this->member($interaction);
         $userId = (string) ($member->id ?? $interaction->user->id ?? '');
 
         return new Invocation($source, $userId, $member, $args, $interaction->guild_id ?? null, $interaction->channel_id ?? null);
@@ -265,5 +266,27 @@ final class Router
         }
 
         return $values;
+    }
+
+    /**
+     * The member as Discord sent it with this interaction. The library prefers
+     * its member cache, which can lag behind a role removal, so permission
+     * checks read the roles in the interaction itself.
+     */
+    private function member(Interaction $interaction): ?Member
+    {
+        $raw = $interaction->getRawAttributes()['member'] ?? null;
+        if ($raw instanceof Member) {
+            return $raw;
+        }
+        if (is_object($raw) || is_array($raw)) {
+            try {
+                return $interaction->getDiscord()->getFactory()->part(Member::class, (array) $raw + ['guild_id' => $interaction->guild_id ?? null], true);
+            } catch (\Throwable) {
+                return null; // no member we can trust; staff actions are refused
+            }
+        }
+
+        return $interaction->member ?? null;
     }
 }

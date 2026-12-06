@@ -169,7 +169,8 @@ class Slash
             if ($this->commands !== null) {
                 try {
                     // Saved only when the schema changed, to spare the daily create budget.
-                    $this->commands->reconcile($commands, fn (array $schema) => $this->save($commands, new Command($this->discord, $schema)));
+                    $this->commands->reconcile($commands, fn (array $schema) => $this->save($commands, new Command($this->discord, $schema)))
+                        ->then(null, fn (\Throwable $e) => $this->logger->error("Command hub schema not saved: {$e->getMessage()}"));
                 } catch (\Throwable $e) {
                     $this->logger->error("Command hub schema not saved: {$e->getMessage()}");
                 }

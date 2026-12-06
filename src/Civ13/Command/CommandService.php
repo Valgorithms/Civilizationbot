@@ -30,6 +30,7 @@ final class CommandService
     public readonly Hub $hub;
     public readonly Router $router;
     public readonly PrefixParser $parser;
+    private readonly ?LoggerInterface $logger;
 
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
@@ -38,6 +39,7 @@ final class CommandService
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
+        $this->logger = $logger;
         $this->registry = new Registry();
         $this->gate = new Gate($hasRank);
         $this->hub = new Hub($this->registry, $this->gate);
@@ -86,9 +88,15 @@ final class CommandService
     public function attachDiscord(object $discord): void
     {
         foreach ($this->registry->all() as $action) {
-            $discord->listenCommand([Registry::root($action), ...$action->path()], fn (Interaction $interaction) => $this->router->handleSlash($interaction, $action));
+            $discord->listenCommand([Registry::root($action), ...$action->path()], fn (Interaction $interaction) => $this->router->handleSlash($interaction, $action)->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e)));
         }
-        $discord->on(\Discord\WebSockets\Event::INTERACTION_CREATE, fn (Interaction $interaction) => $this->router->handle($interaction));
+        $discord->on(\Discord\WebSockets\Event::INTERACTION_CREATE, fn (Interaction $interaction) => $this->router->handle($interaction)?->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e)));
+    }
+
+    /** A reply that Discord refused; logged so nothing rejects unhandled. */
+    private function logDelivery(Interaction $interaction, \Throwable $e): void
+    {
+        $this->logger?->warning('Command reply not delivered for `'.($interaction->data->custom_id ?? $interaction->data->name ?? '?')."`: {$e->getMessage()}");
     }
 
     /**
@@ -113,10 +121,16 @@ final class CommandService
             return $message->reply($this->hub->home($base->member)->toMessage());
         }
         if (! $parsed = $this->parser->parse($root, $text)) {
-            return $message->reply(Reply::error("There's no `$root ".strtok(trim($text), ' ')."` command. Try `$root help` or `menu`.")->toMessage());
+            return $message->reply(Reply::error("There's no `$root ".strtok(trim($text), ' ')."` command. Try `".Registry::ROOT." help` or `menu`.")->toMessage());
         }
 
-        return $this->router->runPrefix($parsed['action'], $base, $parsed['raw'])
+        $action = $parsed['action'];
+        if ($action->ephemeral() && Registry::root($action) === Registry::STAFF_ROOT) {
+            // Staff results are private; a channel reply would show them to everyone.
+            return $message->reply(Reply::text("Staff results are private. Use `/".Registry::STAFF_ROOT.' '.implode(' ', $action->path())."` or the menu (`/".Registry::ROOT." menu`).")->toMessage());
+        }
+
+        return $this->router->runPrefix($action, $base, $parsed['raw'])
             ->then(fn (Reply $reply) => $message->reply($reply->toMessage()));
     }
 
@@ -126,11 +140,11 @@ final class CommandService
      *
      * @param  object                     $commands The global command repository (with `get()`).
      * @param  callable(array): mixed     $save     Saves one schema (with its `id` when it already exists).
-     * @return list<string>               Roots that were saved.
+     * @return PromiseInterface<list<string>> Roots whose save completed; rejects when a save fails.
      */
-    public function reconcile(object $commands, callable $save): array
+    public function reconcile(object $commands, callable $save): PromiseInterface
     {
-        $saved = [];
+        $saves = [];
         foreach ([Registry::ROOT, Registry::STAFF_ROOT] as $root) {
             $schema = $this->registry->schema($root);
             if (! $schema['options']) {
@@ -144,11 +158,10 @@ final class CommandService
             if ($existing) {
                 $schema['id'] = $existing->id;
             }
-            $save($schema);
-            $saved[] = $root;
+            $saves[] = \React\Promise\resolve($save($schema))->then(fn () => $root);
         }
 
-        return $saved;
+        return \React\Promise\all($saves);
     }
 
     /** The parts of a command schema that matter for "did it change". */
@@ -164,6 +177,11 @@ final class CommandService
         }
         if (isset($node['max_length'])) {
             $out['max_length'] = (int) $node['max_length'];
+        }
+        if (isset($node['contexts'])) {
+            $contexts = array_map('intval', (array) $node['contexts']);
+            sort($contexts);
+            $out['contexts'] = $contexts;
         }
         if (isset($node['default_member_permissions'])) {
             $out['default_member_permissions'] = (string) $node['default_member_permissions'];

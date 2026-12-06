@@ -68,7 +68,7 @@ final class Hub
             $lines[] = "**$name** · $count command".($count === 1 ? '' : 's');
         }
         $container = Container::new()->setAccentColor(self::ACCENT)
-            ->addComponent(TextDisplay::new("## Civ13 commands\nPick a category to see its commands. Everything here also works as `/civ` and as a `!` command."))
+            ->addComponent(TextDisplay::new("## Civ13 commands\nPick a category to see its commands. Everything here also works as a slash command (`/civ`, or `/civstaff` for staff) and as a `!` command."))
             ->addComponent(Separator::new())
             ->addComponent(TextDisplay::new($lines ? implode(PHP_EOL, $lines) : 'No commands are available to you here.'));
         if ($categories) {

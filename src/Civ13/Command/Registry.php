@@ -69,7 +69,10 @@ final class Registry
 
     public static function slug(string $category): string
     {
-        return trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($category)), '-') ?: 'general';
+        $slug = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($category)), '-') ?: 'general';
+
+        // A digits-only key would become an int array key and break string-typed lookups.
+        return ctype_digit($slug) ? "c-$slug" : $slug;
     }
 
     /** @return array<string, string> Slug => category name, in first-registered order. */
@@ -104,6 +107,9 @@ final class Registry
             $path = $action->path();
             $sub = ['type' => 1, 'name' => end($path), 'description' => $action->description(), 'options' => array_map(fn (Param $p) => $p->toOption(), $action->params())];
             if (count($path) === 1) {
+                if (isset($options[$path[0]])) {
+                    throw new \LogicException("`{$path[0]}` is both a subcommand and a group under /$root.");
+                }
                 $options[$path[0]] = $sub;
                 continue;
             }

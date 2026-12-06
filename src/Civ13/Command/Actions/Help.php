@@ -60,7 +60,8 @@ final class Help extends BaseAction
                     continue;
                 }
                 $args = implode(' ', array_map(fn (Param $p) => $p->required ? "<{$p->name}>" : "[{$p->name}]", $action->params()));
-                $entries[] = '`/'.Registry::root($action).' '.implode(' ', $action->path()).($args ? " $args" : '').'` - '.$action->description();
+                $usage = Registry::root($action).' '.implode(' ', $action->path()).($args ? " $args" : '');
+                $entries[] = "`/$usage` or `{$this->prefix}$usage` - ".$action->description();
             }
             if ($entries) {
                 $lines[] = "**$name**";

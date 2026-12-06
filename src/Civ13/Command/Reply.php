@@ -64,8 +64,11 @@ final class Reply
      */
     public static function fromLegacy(MessageBuilder $builder): self
     {
-        if ($builder->getFiles() || ($builder->getFlags() & 32768)) {
-            return ($builder->getFlags() & 32768) ? new self($builder->getComponents()) : new self([], $builder);
+        if ($builder->getFiles()) {
+            return new self([], $builder);
+        }
+        if ($builder->getFlags() & 32768) {
+            return new self($builder->getComponents());
         }
         $container = Container::new();
         $budget = self::TEXT_LIMIT - 200;
@@ -131,7 +134,8 @@ final class Reply
         if ($this->legacy !== null) {
             return $this->legacy;
         }
-        $builder = MessageBuilder::new()->setV2Flag();
+        // Mentions show but never ping: converted embed text would otherwise notify people.
+        $builder = MessageBuilder::new()->setV2Flag()->setAllowedMentions(['parse' => []]);
         foreach ([...$this->components, ...$extra] as $component) {
             $builder->addComponent($component);
         }
