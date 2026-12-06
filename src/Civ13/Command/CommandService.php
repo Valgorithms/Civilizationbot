@@ -59,11 +59,31 @@ final class CommandService
         $this->registry->add(...$actions);
     }
 
+    /**
+     * Whether `$member` holds one of `$ranks`, read from the role IDs the
+     * member was built with (for interactions, the IDs Discord sent), so a
+     * role object missing from the cache neither grants nor denies access.
+     *
+     * @param array<string, string> $roleIds Rank name => role ID.
+     * @param list<string>          $ranks
+     */
+    public static function memberHasRank(array $roleIds, \Discord\Parts\User\Member $member, array $ranks): bool
+    {
+        $held = array_map('strval', (array) ($member->getRawAttributes()['roles'] ?? []));
+        foreach ($ranks as $rank) {
+            if (isset($roleIds[$rank]) && in_array((string) $roleIds[$rank], $held, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** The service for a running bot. */
     public static function forBot(\Civ13\Civ13 $civ13): self
     {
         return new self(
-            fn ($member, array $ranks): bool => $civ13->hasRank($member, $ranks),
+            fn ($member, array $ranks): bool => self::memberHasRank($civ13->role_ids, $member, $ranks),
             [
                 'status' => fn () => $civ13->createServerstatusEmbed(),
                 'lookup' => function (string $id) use ($civ13): ?array {

@@ -267,6 +267,14 @@ $withFile = MessageBuilder::new()->setV2Flag()->addFileFromContent('a.txt', 'x')
 check(Reply::fromLegacy($withFile)->isLegacy(), 'a V2 reply with files keeps its files');
 check(\Civ13\Command\CommandService::normalize(['name' => 'civ', 'contexts' => [2, 0, 1]]) !== \Civ13\Command\CommandService::normalize(['name' => 'civ', 'contexts' => [0]]), 'contexts count as a schema change');
 
+$withRoles = function (array $roles): Member {
+    $m = (new ReflectionClass(Member::class))->newInstanceWithoutConstructor();
+    (fn () => $this->attributes = ['roles' => $roles])->call($m);
+    return $m;
+};
+$ids = ['Admin' => '111', 'Owner' => '222'];
+check(CommandService::memberHasRank($ids, $withRoles(['111']), ['Admin']) && !CommandService::memberHasRank($ids, $withRoles(['333']), ['Admin', 'Owner']) && !CommandService::memberHasRank($ids, $withRoles([]), ['Admin']), 'ranks are read from the role IDs sent with the member, with no role cache');
+
 // Failed transport.
 check(throws(fn () => settle($service->reconcile(new class { public function get(string $k, string $v) { return null; } }, fn (array $s) => \React\Promise\reject(new RuntimeException('rate limited')))), RuntimeException::class), 'a failed save rejects instead of reporting the root as saved');
 $failing = (new ReflectionClass(FailingInteraction::class))->newInstanceWithoutConstructor();
