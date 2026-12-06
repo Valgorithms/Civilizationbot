@@ -40,7 +40,7 @@ $facing = ['#ff0000,#00ff00', '0~512.1~256.2~256.'];
 $records = ['version' => 1, 'ckey' => 'examplekey', 'records' => [
     ['id' => 'a', 'kind' => 'character_summary', 'at' => '1795900000', 'body' => ['slot' => 1, 'name' => 'Old Name', 'skills' => []]],
     ['id' => 'b', 'kind' => 'character_summary', 'at' => '1795953600', 'body' => ['slot' => 1, 'name' => '@everyone *Aldric*', 'age' => 31, 'land' => 'Gaia', 'faction' => 'Rome',
-        'sign' => 'the Ox', 'sign_text' => 'Born in early spring: a ploughman.', 'skills' => ['strength' => 12.34, 'farming' => 40, 'bogus skill!' => 5, 'medical' => -1]]],
+        'sign' => 'the Ox', 'sign_text' => 'Born under the Ox, in early spring: a ploughman.', 'skills' => ['strength' => 12.34, 'farming' => 40, 'bogus skill!' => 5, 'medical' => -1]]],
     ['id' => 'c', 'kind' => 'character_portraits', 'at' => '1795953600', 'body' => ['slot' => 1, 'size' => 32, 'hash' => 'x',
         'facings' => ['south' => $facing, 'north' => $facing, 'east' => $facing, 'west' => ['#zzzzzz', '0~1024.']]]],
     ['id' => 'd', 'kind' => 'character_summary', 'at' => '1795800000', 'body' => ['slot' => 2, 'name' => 'Second', 'portrait' => [32, 32, '#30271e,#0000ff', '1~1024.']]],
@@ -102,6 +102,7 @@ $view = new CharacterView(fn (string $id): array => $id === '7' ? ['ckey' => 'ex
 $reply = settle($view->run(new Invocation(Invocation::SOURCE_SLASH, '7', null, [], null, null)));
 $payload = json_encode(json($reply->toMessage()), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 check(str_contains($payload, 'Aldric') && str_contains($payload, '31 years old') && str_contains($payload, 'Rome') && str_contains($payload, 'Born under the Ox'), 'the card shows the sheet');
+check(substr_count($payload, 'Born under the Ox') === 1 && str_contains($payload, 'In early spring: a ploughman.'), 'the sign heading is not repeated in its description');
 check(! str_contains($payload, '@everyone') && str_contains($payload, '\\\\*Aldric\\\\*'), 'player-chosen names cannot ping or format');
 check(str_contains($payload, '**Farming** 40') && str_contains($payload, '**Strength** 12.3'), 'skills are listed');
 if (true) { // portraits are drawn in plain PHP, with no image extension

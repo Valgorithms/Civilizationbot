@@ -184,7 +184,7 @@ final class CharacterView extends BaseAction
         }
 
         if ($sign = self::plain($summary['sign'] ?? null)) {
-            $text = self::plain($summary['sign_text'] ?? null);
+            $text = self::plain(self::signDetail($summary['sign'] ?? '', $summary['sign_text'] ?? null));
             $container->addComponent(TextDisplay::new("**Born under $sign**".($text ? "\n$text" : '')));
         }
         if ($skills = array_slice($summary['skills'] ?? [], 0, self::SKILLS_SHOWN, true)) {
@@ -233,6 +233,25 @@ final class CharacterView extends BaseAction
         }
 
         return $reply;
+    }
+
+    /**
+     * The sign's description without a repeat of the heading: the game writes
+     * "Born under the Owl, in early winter: ...", and the card already says
+     * "Born under the Owl" above it.
+     */
+    private static function signDetail(string $sign, ?string $text): ?string
+    {
+        if ($text === null || ($sign = trim($sign)) === '') {
+            return $text;
+        }
+        $prefix = '/^\s*born under\s+'.preg_quote($sign, '/').'\s*[,.:;-]?\s*/iu';
+        $rest = preg_replace($prefix, '', $text, 1);
+        if (! is_string($rest) || $rest === $text || trim($rest) === '') {
+            return $text;
+        }
+
+        return mb_strtoupper(mb_substr($rest, 0, 1)).mb_substr($rest, 1);
     }
 
     /** Game text as safe Markdown: no mentions, links or formatting from player-chosen names. */
