@@ -315,7 +315,7 @@ final class CommandService
      * @param  callable(array): mixed     $save     Saves one schema (with its `id` when it already exists).
      * @return PromiseInterface<list<string>> Roots whose save completed; rejects when a save fails.
      */
-    public function reconcile(object $commands, callable $save): PromiseInterface
+    public function reconcile(object $commands, callable $save, ?callable $unchanged = null): PromiseInterface
     {
         $saves = [];
         foreach ([Registry::ROOT, Registry::STAFF_ROOT] as $root) {
@@ -326,6 +326,9 @@ final class CommandService
             $existing = $commands->get('name', $root);
             $current = $existing ? json_decode(json_encode($existing), true) : null;
             if ($current && self::normalize($current) === self::normalize($schema)) {
+                if ($unchanged !== null) {
+                    $unchanged($root);
+                }
                 continue;
             }
             if ($existing) {

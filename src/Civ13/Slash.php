@@ -118,7 +118,15 @@ class Slash
      */
     private function save(GlobalCommandRepository|GuildCommandRepository $commands, Command $command): PromiseInterface
     {
-        return $this->civ13->then($commands->save($command))->then($this->civ13->onFulfilledDefault, $this->civ13->onRejectedDefault);
+        $tracked = \Civ13\Command\RegistrationLog::track($this->logger, self::scope($commands), ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], $commands->save($command));
+
+        return $this->civ13->then($tracked)->then($this->civ13->onFulfilledDefault, $this->civ13->onRejectedDefault);
+    }
+
+    /** `global` or `guild`, for registration log lines. */
+    private static function scope(GlobalCommandRepository|GuildCommandRepository $commands): string
+    {
+        return $commands instanceof GuildCommandRepository ? 'guild' : 'global';
     }
 
     /** Responds to `$interaction`, automatically switching to an embed (>2000 chars) or a file attachment (>4096 chars) for long content. */
@@ -170,7 +178,7 @@ class Slash
             if ($this->commands !== null) {
                 try {
                     // Saved only when the schema changed, to spare the daily create budget.
-                    $this->commands->reconcile($commands, fn (array $schema) => $this->save($commands, new Command($this->discord, $schema)))
+                    $this->commands->reconcile($commands, fn (array $schema) => $this->save($commands, new Command($this->discord, $schema)), fn (string $name) => \Civ13\Command\RegistrationLog::unchanged($this->logger, 'global', ['name' => $name], 'schema unchanged, not saved'))
                         ->then(null, fn (\Throwable $e) => $this->logger->error("Command hub schema not saved: {$e->getMessage()}"));
                 } catch (\Throwable $e) {
                     $this->logger->error("Command hub schema not saved: {$e->getMessage()}");

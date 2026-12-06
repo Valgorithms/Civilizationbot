@@ -152,6 +152,7 @@ jobs:
         run: php -d allow_url_fopen=0 -d disable_functions=fsockopen,pfsockopen,stream_socket_client,curl_exec,curl_multi_exec,socket_create,exec,shell_exec,system,passthru,proc_open,popen tests/local/shared-helpers.php vendor/autoload.php
       - run: php tests/local/unban-commands.php vendor/autoload.php
       - run: php tests/local/command-hub.php vendor/autoload.php
+      - run: php tests/local/command-registration-log.php vendor/autoload.php
       - run: php tests/local/character-card.php vendor/autoload.php
       - run: php tests/local/god-role.php vendor/autoload.php
       - run: php tests/local/work-orders.php vendor/autoload.php

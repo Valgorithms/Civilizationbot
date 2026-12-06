@@ -257,7 +257,8 @@ $repo->commands['civstaff'] = (object) (json_decode(json_encode($staff)) ? $staf
 $repo->commands['civ'] = json_decode(json_encode($civ + ['id' => '900', 'version' => '1']));
 $repo->commands['civstaff'] = json_decode(json_encode($staff + ['id' => '901', 'version' => '1']));
 $saved = [];
-check(settle($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; })) === [] && $saved === [], 'unchanged commands are not saved again');
+$kept = [];
+check(settle($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; }, function (string $root) use (&$kept) { $kept[] = $root; })) === [] && $saved === [] && $kept === ['civ', 'civstaff'], 'unchanged commands are not saved again and are reported as kept');
 $repo->commands['civ']->description = 'old';
 check(settle($service->reconcile($repo, function (array $s) use (&$saved) { $saved[] = $s; })) === ['civ'] && $saved[0]['id'] === '900', 'a changed command is saved under its id');
 

@@ -191,7 +191,9 @@ class CommandServiceManager
      */
     private function save(GlobalCommandRepository|GuildCommandRepository $commands, Command $command): PromiseInterface
     {
-        return $this->civ13->then($commands->save($command));
+        $scope = $commands instanceof GuildCommandRepository ? 'guild' : 'global';
+
+        return $this->civ13->then(\Civ13\Command\RegistrationLog::track($this->logger, $scope, ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], $commands->save($command)));
     }
 
     /** Appends this class’s built-in command definitions (currently `ping`) to `$array` and returns it. */

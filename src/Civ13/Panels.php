@@ -71,6 +71,13 @@ final class Panels
 
     // --- command registration ------------------------------------------
 
+    /** Saves one panel command, with registration debug lines. */
+    private function registered(GlobalCommandRepository $commands, Command $command): PromiseInterface
+    {
+        return \Civ13\Command\RegistrationLog::track($this->logger, 'global', ['name' => $command->name, 'type' => $command->type, 'id' => $command->id], $commands->save($command))
+            ->then(null, fn (\Throwable $e) => null);
+    }
+
     private function registerCommands(): void
     {
         if ($this->setup) {
@@ -80,14 +87,14 @@ final class Panels
 
         $this->discord->application->commands->freshen()->then(function (GlobalCommandRepository $commands): void {
             if ($this->civ13->verifier->readOnly && !$commands->get('name', 'refreshverification')) {
-                $commands->save(new Command($this->discord, [
+                $this->registered($commands, new Command($this->discord, [
                     'name' => 'refreshverification', 'description' => 'Refresh Desktop verification from the primary hosted bot.',
                     'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
                     'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
                 ]));
             }
             if (! $commands->get('name', 'staffpanel')) {
-                $commands->save(new Command($this->discord, [
+                $this->registered($commands, new Command($this->discord, [
                     'name' => 'staffpanel',
                     'description' => 'Open the staff control panel (servers, panic bunker, list refreshes).',
                     'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
@@ -95,7 +102,7 @@ final class Panels
                 ]));
             }
             if (! $commands->get('name', 'playerpanel')) {
-                $commands->save(new Command($this->discord, [
+                $this->registered($commands, new Command($this->discord, [
                     'name' => 'playerpanel',
                     'description' => 'Open your personal panel: verify, roles, rank, bans, server status.',
                     'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
