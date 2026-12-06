@@ -14,7 +14,7 @@ declare(strict_types=1);
 namespace Civ13\Character;
 
 /**
- * Decodes the game's character portraits and draws them as PNGs.
+ * Decodes the game's character portraits and draws them as PNGs, in plain PHP.
  *
  * Four-facing records (Civ13 character_portraits.dm): per facing
  * `[palette, packed]`, palette "#rrggbb,..." with entry 1 first, one
@@ -93,52 +93,93 @@ final class Portrait
         return self::valid([$colours ? implode(',', $colours) : '#000000', $portrait[3]]);
     }
 
-    /** PNG bytes of one facing, scaled up with hard pixel edges, or null without GD. */
+    /** PNG bytes of one facing, scaled up with hard pixel edges, or null. */
     public static function png(array $facing, int $scale = 4): ?string
     {
         return self::draw([$facing], $scale);
     }
 
     /**
-     * PNG bytes of several facings side by side, or null.
+     * PNG bytes of several facings side by side, or null. Written here in plain
+     * PHP (an indexed-colour PNG with a transparent entry 0), so no image
+     * extension is needed; the bytes go to Discord as message attachments.
      *
      * @param list<array{0: string, 1: string}> $facings
      */
     public static function draw(array $facings, int $scale = 4): ?string
     {
-        if (! function_exists('imagecreatetruecolor') || ! $facings) {
+        $scale = max(1, min(8, $scale));
+        $facings = array_values($facings);
+        if (! $facings || count($facings) > 4) {
             return null;
         }
-        $edge = self::SIZE * $scale;
-        $image = imagecreatetruecolor($edge * count($facings), $edge);
-        imagealphablending($image, false);
-        imagesavealpha($image, true);
-        imagefill($image, 0, 0, imagecolorallocatealpha($image, 0, 0, 0, 127));
-        foreach (array_values($facings) as $n => [$palette, $packed]) {
-            $plain = self::unpack($packed, self::SIZE * self::SIZE);
-            if ($plain === null) {
-                continue;
+        $palette = "\0\0\0"; // entry 0: transparent
+        $rows = array_fill(0, self::SIZE, '');
+        foreach ($facings as [$colours, $packed]) {
+            $plain = self::unpack((string) $packed, self::SIZE * self::SIZE);
+            $hexes = explode(',', (string) $colours);
+            if ($plain === null || self::maxIndex($plain) > count($hexes)) {
+                return null;
             }
-            $colours = [];
-            foreach (explode(',', $palette) as $i => $hex) {
-                $colours[$i + 1] = imagecolorallocate($image, hexdec(substr($hex, 1, 2)), hexdec(substr($hex, 3, 2)), hexdec(substr($hex, 5, 2)));
+            $base = intdiv(strlen($palette), 3) - 1; // this facing's colour 1 is entry $base + 1
+            foreach ($hexes as $hex) {
+                $palette .= (string) hex2bin(substr($hex, 1, 6));
             }
-            for ($p = 0; $p < self::SIZE * self::SIZE; $p++) {
-                $index = strpos(self::ALPHABET, $plain[$p]);
-                if (! $index || ! isset($colours[$index])) {
-                    continue;
+            for ($y = 0; $y < self::SIZE; $y++) {
+                $row = '';
+                for ($x = 0; $x < self::SIZE; $x++) {
+                    $index = (int) strpos(self::ALPHABET, $plain[$y * self::SIZE + $x]);
+                    $row .= str_repeat(chr($index ? $base + $index : 0), $scale);
                 }
-                $x = $n * $edge + ($p % self::SIZE) * $scale;
-                $y = intdiv($p, self::SIZE) * $scale;
-                imagefilledrectangle($image, $x, $y, $x + $scale - 1, $y + $scale - 1, $colours[$index]);
+                $rows[$y] .= $row;
             }
         }
-        ob_start();
-        imagepng($image);
-        $png = ob_get_clean();
-        imagedestroy($image);
+        $raw = '';
+        foreach ($rows as $row) {
+            $line = "\0".$row; // filter type 0 (none) per scanline
+            $raw .= str_repeat($line, $scale);
+        }
+        $width = self::SIZE * $scale * count($facings);
+        $height = self::SIZE * $scale;
+        $entries = intdiv(strlen($palette), 3);
 
-        return is_string($png) && $png !== '' ? $png : null;
+        return "\x89PNG\r\n\x1a\n"
+            .self::chunk('IHDR', pack('NNCCCCC', $width, $height, 8, 3, 0, 0, 0))
+            .self::chunk('PLTE', $palette)
+            .self::chunk('tRNS', "\0".str_repeat("\xff", $entries - 1))
+            .self::chunk('IDAT', self::zlib($raw))
+            .self::chunk('IEND', '');
+    }
+
+    private static function chunk(string $type, string $data): string
+    {
+        return pack('N', strlen($data)).$type.$data.pack('N', crc32($type.$data));
+    }
+
+    /** A zlib stream: compressed when the zlib extension is there, stored blocks otherwise. */
+    private static function zlib(string $data, bool $compress = true): string
+    {
+        if ($compress && function_exists('gzcompress') && is_string($packed = gzcompress($data, 9))) {
+            return $packed;
+        }
+        $out = "\x78\x01";
+        $blocks = str_split($data, 65535);
+        foreach ($blocks as $i => $block) {
+            $length = strlen($block);
+            $out .= chr($i === count($blocks) - 1 ? 1 : 0).pack('vv', $length, $length ^ 0xffff).$block;
+        }
+        $a = 1;
+        $b = 0;
+        foreach (str_split($data, 4096) as $piece) {
+            foreach (unpack('C*', $piece) as $byte) {
+                $a += $byte;
+                $b += $a;
+            }
+            $a %= 65521;
+            $b %= 65521;
+        }
+
+        return $out.pack('N', ($b << 16) | $a);
     }
 
     private static function maxIndex(string $plain): int

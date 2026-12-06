@@ -63,15 +63,38 @@ check(CharacterRecords::slots($root, '../../etc') === [] && CharacterRecords::sl
 // Decoding and drawing.
 check(Portrait::unpack('0~4.ab', 6) === '0000ab' && Portrait::unpack('0~4.ab', 7) === null && Portrait::unpack('~4.', 4) === null && Portrait::unpack('0~9999.', 4) === null, 'runs expand exactly');
 check(Portrait::valid(['#ff0000', '2~1024.']) === null && Portrait::valid(['#ff0000', '1~1023.']) === null && Portrait::valid(["#ff0000');", '1~1024.']) === null && Portrait::valid(['#ff0000', '1~1024.']) !== null, 'tampered facings are refused');
-if (function_exists('imagecreatetruecolor')) {
-    $png = Portrait::png($facing, 4);
-    $size = getimagesizefromstring($png);
-    check($size[0] === 128 && $size[1] === 128, 'a facing draws at four times its size');
-    $image = imagecreatefromstring($png);
-    $at = fn (int $x, int $y) => imagecolorsforindex($image, imagecolorat($image, $x, $y));
-    check($at(5, 5)['alpha'] === 127 && $at(5, 70)['red'] === 255 && $at(5, 100)['green'] === 255, 'empty pixels stay transparent and colours land in their rows');
-    check(getimagesizefromstring(Portrait::draw([$facing, $facing]))[0] === 256, 'facings can be drawn side by side');
+/** A tiny PNG reader for the encoder's own output: size and RGBA at a pixel, no image extension. */
+function png_pixels(string $png): array
+{
+    check(substr($png, 0, 8) === "\x89PNG\r\n\x1a\n", 'the portrait is a PNG');
+    $at = 8; $chunks = []; $idat = '';
+    while ($at < strlen($png)) {
+        $length = unpack('N', substr($png, $at, 4))[1];
+        $type = substr($png, $at + 4, 4);
+        $data = substr($png, $at + 8, $length);
+        check(unpack('N', substr($png, $at + 8 + $length, 4))[1] === crc32($type.$data), "the $type chunk's checksum is right");
+        $type === 'IDAT' ? $idat .= $data : $chunks[$type] = $data;
+        $at += 12 + $length;
+    }
+    $header = unpack('Nwidth/Nheight/Cdepth/Ctype', $chunks['IHDR']);
+    check($header['depth'] === 8 && $header['type'] === 3 && isset($chunks['IEND']), 'an 8-bit indexed PNG');
+    $raw = gzuncompress($idat);
+    return ['width' => $header['width'], 'height' => $header['height'], 'at' => function (int $x, int $y) use ($raw, $header, $chunks): array {
+        $line = $header['width'] + 1;
+        check($raw[$y * $line] === "\0", 'scanlines use no filter');
+        $i = ord($raw[$y * $line + 1 + $x]);
+        return ['index' => $i, 'rgb' => bin2hex(substr($chunks['PLTE'], $i * 3, 3)), 'alpha' => ord($chunks['tRNS'][$i] ?? "\xff")];
+    }];
 }
+$png = png_pixels(Portrait::png($facing, 4));
+check($png['width'] === 128 && $png['height'] === 128, 'a facing draws at four times its size');
+check($png['at'](5, 5)['alpha'] === 0 && $png['at'](5, 70)['rgb'] === 'ff0000' && $png['at'](5, 100)['rgb'] === '00ff00' && $png['at'](5, 100)['alpha'] === 255, 'empty pixels stay transparent and colours land in their rows');
+$pair = png_pixels(Portrait::draw([$facing, ['#0000ff', '1~1024.']]));
+check($pair['width'] === 256 && $pair['at'](5, 70)['rgb'] === 'ff0000' && $pair['at'](200, 5)['rgb'] === '0000ff', 'facings are drawn side by side, each with its own colours');
+check(Portrait::draw([['#ff0000', '2~1024.']]) === null && Portrait::draw([]) === null, 'a facing using a missing colour draws nothing');
+$stored = (new ReflectionMethod(Portrait::class, 'zlib'));
+$sample = str_repeat("portrait\0", 20000);
+check(gzuncompress($stored->invoke(null, $sample)) === $sample && gzuncompress($stored->invoke(null, $sample, false)) === $sample, 'image data round-trips, compressed or in stored blocks without the zlib extension');
 
 // The card.
 $view = new CharacterView(fn (string $id): array => $id === '7' ? ['ckey' => 'examplekey', 'slots' => $slots] : throw new InvalidArgumentException('not linked'));
@@ -80,7 +103,7 @@ $payload = json_encode(json($reply->toMessage()), JSON_UNESCAPED_SLASHES | JSON_
 check(str_contains($payload, 'Aldric') && str_contains($payload, '31 years old') && str_contains($payload, 'Rome') && str_contains($payload, 'Born under the Ox'), 'the card shows the sheet');
 check(! str_contains($payload, '@everyone') && str_contains($payload, '\\\\*Aldric\\\\*'), 'player-chosen names cannot ping or format');
 check(str_contains($payload, '**Farming** 40') && str_contains($payload, '**Strength** 12.3'), 'skills are listed');
-if (function_exists('imagecreatetruecolor')) {
+if (true) { // portraits are drawn in plain PHP, with no image extension
     check(str_contains($payload, 'attachment://front.png') && array_keys($reply->files()) === ['front.png', 'south.png', 'north.png', 'east.png'], 'the avatar shows each side that was drawn');
 }
 check(str_contains($payload, CustomId::pick('character.view')) && str_contains($payload, CustomId::share('character.view', '1')), 'the owner can switch characters and share the card');
@@ -127,7 +150,7 @@ check($junk->calls[0][0] === 'update' && str_contains(json_encode($junk->calls[0
 $share = $click(CustomId::share('character.view', '1'));
 settle($service->router->handle($share));
 check($share->calls[0] === ['ackResponse', false] && str_contains(json_encode($share->calls[1][1]), 'Aldric') && ! str_contains(json_encode($share->calls[1][1]), 'civ:p:'), 'Share posts the card in the channel without controls');
-if (function_exists('imagecreatetruecolor')) {
+if (true) {
     check($share->calls[1][2] === 4, 'the shared card carries its portrait files');
 }
 
