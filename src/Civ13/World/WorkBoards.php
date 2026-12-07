@@ -13,9 +13,11 @@ declare(strict_types=1);
 
 namespace Civ13\World;
 
+use React\Promise\Deferred;
 use React\Promise\PromiseInterface;
 
 use function React\Promise\all;
+use function React\Promise\resolve;
 
 /**
  * The faction work boards a Discord user can see, gathered from every land
@@ -26,8 +28,24 @@ final class WorkBoards
 {
     public const MAX_ORDERS = 8;
 
-    public function __construct(private AgentBridge $bridge)
+    /** Seconds a woken land has to answer before the card says it is still waking. */
+    public const WAKE_WAIT = 45.0;
+    public const WAKE_POLL = 2.0;
+
+    /** Seconds a woken land counts as awake while the status snapshot catches up. */
+    public const WOKEN_GRACE = 120;
+
+    private ?\Closure $characters;
+    /** @var array<string, array{name: string, port: int, until: int}> */
+    private array $woken = [];
+
+    /**
+     * @param null|callable(string): (array|PromiseInterface) $characters The caller's character sheets
+     *        (their `region`), to offer waking a suspended land where one of them is.
+     */
+    public function __construct(private AgentBridge $bridge, ?callable $characters = null, private float $wakeWait = self::WAKE_WAIT, private float $wakePoll = self::WAKE_POLL)
     {
+        $this->characters = $characters === null ? null : \Closure::fromCallable($characters);
     }
 
     public function bridge(): AgentBridge
@@ -38,17 +56,136 @@ final class WorkBoards
     /**
      * @return PromiseInterface<array{boards: list<array>, unreachable: list<string>, meta: ?array}>
      */
-    public function load(string $discordId): PromiseInterface
+    public function load(string $discordId, array $woken = []): PromiseInterface
     {
-        return $this->bridge->regions()->then(function (array $regions) use ($discordId) {
+        return $this->bridge->snapshot()->then(function ($snapshot) use ($discordId, $woken) {
+            $now = time();
+            // A land just woken counts as awake before the next status snapshot says so.
+            foreach ($this->woken as $id => $land) {
+                if ($land['until'] < $now) {
+                    unset($this->woken[$id]);
+                } elseif (! isset($woken[$id])) {
+                    $woken[$id] = ['name' => $land['name'], 'port' => $land['port']];
+                }
+            }
+            $regions = ($snapshot === null ? [] : AgentBridge::awake($snapshot, $now)) + $woken;
             $calls = [];
             foreach ($regions as $id => $region) {
                 $calls[$id] = $this->bridge->call($region['port'], 'orders_list', ['discord' => $discordId])
                     ->then(fn ($result) => ['ok' => true, 'result' => $result], fn (\Throwable $e) => ['ok' => false, 'error' => $e]);
             }
+            $sleeping = array_diff_key($snapshot === null ? [] : AgentBridge::sleeping($snapshot, $now), $regions);
 
-            return all($calls)->then(fn (array $replies) => self::collect($regions, $replies));
+            return all([all($calls), $this->homes($discordId, $sleeping)])
+                ->then(fn (array $both) => self::collect($regions, $both[0]) + ['sleeping' => $both[1]]);
         });
+    }
+
+    /**
+     * The sleeping lands where the caller has a character, from their sheets.
+     *
+     * @param  array<string, array{name: string, port: int, cold: bool}> $sleeping
+     * @return PromiseInterface<list<array{region: string, land: string, cold: bool}>>
+     */
+    private function homes(string $discordId, array $sleeping): PromiseInterface
+    {
+        if ($this->characters === null || ! $sleeping) {
+            return resolve([]);
+        }
+        try {
+            $found = resolve(($this->characters)($discordId));
+        } catch (\Throwable) {
+            return resolve([]);
+        }
+
+        return $found->then(fn ($found) => self::homesFrom(is_array($found['slots'] ?? null) ? $found['slots'] : [], $sleeping), fn () => []);
+    }
+
+    /** Pure: sleeping lands named in the caller's character sheets. */
+    public static function homesFrom(array $slots, array $sleeping): array
+    {
+        $out = [];
+        foreach ($slots as $slot) {
+            $region = is_array($slot['summary'] ?? null) ? ($slot['summary']['region'] ?? null) : null;
+            if (is_string($region) && isset($sleeping[$region]) && ! isset($out[$region])) {
+                $out[$region] = ['region' => $region, 'land' => $sleeping[$region]['name'], 'cold' => $sleeping[$region]['cold']];
+            }
+        }
+
+        return array_values($out);
+    }
+
+    /**
+     * Wakes a suspended land where the caller has a character, then waits for it
+     * to answer. Never starts a land shut down to disk.
+     *
+     * @return PromiseInterface<array{land: string, awake: bool, region: array<string, array{name: string, port: int}>}> Rejects with InvalidArgumentException carrying a message for the user.
+     */
+    public function wake(string $discordId, string $regionId): PromiseInterface
+    {
+        return $this->bridge->snapshot()->then(function ($snapshot) use ($discordId, $regionId) {
+            $sleeping = $snapshot === null ? [] : AgentBridge::sleeping($snapshot, time());
+            $awake = $snapshot === null ? [] : AgentBridge::awake($snapshot, time());
+            if (isset($awake[$regionId])) {
+                return ['land' => $awake[$regionId]['name'], 'awake' => true, 'region' => [$regionId => $awake[$regionId]]];
+            }
+            if (! isset($sleeping[$regionId])) {
+                throw new \InvalidArgumentException("That land isn't asleep, so it can't be woken from here.");
+            }
+            $land = $sleeping[$regionId];
+
+            return $this->homes($discordId, [$regionId => $land])->then(function (array $homes) use ($regionId, $land) {
+                if (! $homes) {
+                    throw new \InvalidArgumentException("None of your characters is in {$land['name']}.");
+                }
+
+                return $this->bridge->hostState($regionId, $land['port']);
+            })->then(function (array $state) use ($regionId, $land) {
+                $region = [$regionId => ['name' => $land['name'], 'port' => $land['port']]];
+                if ($state['state'] === 'awake') {
+                    $this->woken[$regionId] = ['name' => $land['name'], 'port' => $land['port'], 'until' => time() + self::WOKEN_GRACE];
+
+                    return ['land' => $land['name'], 'awake' => true, 'region' => $region];
+                }
+                if ($state['cold'] || ! in_array($state['state'], ['asleep', 'waking'], true)) {
+                    throw new \InvalidArgumentException("{$land['name']} is shut down, not just asleep. It starts again when someone travels there in game.");
+                }
+
+                return ($state['state'] === 'waking' ? resolve(null) : $this->bridge->wake($regionId, $land['port']))
+                    ->then(fn () => $this->awaitAwake($regionId, $land['port']))
+                    ->then(function (bool $awake) use ($land, $region, $regionId) {
+                        if ($awake) {
+                            $this->woken[$regionId] = ['name' => $land['name'], 'port' => $land['port'], 'until' => time() + self::WOKEN_GRACE];
+                        }
+
+                        return ['land' => $land['name'], 'awake' => $awake, 'region' => $awake ? $region : []];
+                    });
+            });
+        });
+    }
+
+    /** @return PromiseInterface<bool> Whether the land is awake before the wait runs out. */
+    private function awaitAwake(string $regionId, int $port): PromiseInterface
+    {
+        $deferred = new Deferred();
+        $loop = $this->bridge->loop();
+        $deadline = microtime(true) + $this->wakeWait;
+        $poll = function () use (&$poll, $deferred, $loop, $deadline, $regionId, $port): void {
+            $this->bridge->hostState($regionId, $port)->then(
+                fn (array $state) => $state['state'] === 'awake',
+                fn () => false
+            )->then(function (bool $awake) use (&$poll, $deferred, $loop, $deadline): void {
+                if ($awake || microtime(true) + $this->wakePoll > $deadline) {
+                    $deferred->resolve($awake);
+
+                    return;
+                }
+                $loop->addTimer($this->wakePoll, $poll);
+            });
+        };
+        $loop->addTimer($this->wakePoll, $poll);
+
+        return $deferred->promise();
     }
 
     /**

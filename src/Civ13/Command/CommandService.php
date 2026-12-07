@@ -182,7 +182,7 @@ final class CommandService
                 'prefix' => $civ13->command_symbol,
                 'characters' => fn (string $discordId): PromiseInterface => self::charactersFor($civ13, $discordId),
                 'world' => fn (): PromiseInterface => self::groupRoot($civ13)->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null),
-                'boards' => new \Civ13\World\WorkBoards($bridge),
+                'boards' => new \Civ13\World\WorkBoards($bridge, fn (string $id): PromiseInterface => self::charactersFor($civ13, $id)),
                 'ai' => new \Civ13\World\AiJobs($bridge),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,

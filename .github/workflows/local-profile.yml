@@ -159,6 +159,7 @@ jobs:
       - run: php tests/local/character-card.php vendor/autoload.php
       - run: php tests/local/god-role.php vendor/autoload.php
       - run: php tests/local/work-orders.php vendor/autoload.php
+      - run: php tests/local/work-orders-wake.php vendor/autoload.php
       - run: php tests/local/ai-jobs.php vendor/autoload.php
       - run: php tests/local/world-cards.php vendor/autoload.php
       - run: php tests/local/adminlist-consumers.php vendor/autoload.php
