@@ -39,7 +39,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, notices?: \Civ13\World\Notices} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -84,6 +84,9 @@ final class CommandService
                 new Actions\AiRun($services['ai'], $services['characters'] ?? null),
                 new Actions\AiOrder($services['ai'], $services['characters'] ?? null),
             );
+        }
+        if (isset($services['notices'])) {
+            $this->registry->add(new Actions\NotifySettings($services['notices']));
         }
         $this->registry->add(...$actions);
     }
@@ -184,6 +187,7 @@ final class CommandService
                 'world' => fn (): PromiseInterface => self::groupRoot($civ13)->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null),
                 'boards' => new \Civ13\World\WorkBoards($bridge),
                 'ai' => new \Civ13\World\AiJobs($bridge),
+                'notices' => \Civ13\World\Notices::forBot($civ13),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,

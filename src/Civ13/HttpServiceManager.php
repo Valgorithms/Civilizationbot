@@ -367,6 +367,32 @@ class HttpServiceManager
     }
 
     /**
+     * Notices about one player's own character (Civ13 discord_notices.dm): sent as
+     * DMs only to the verified owner, only for kinds they turned on with
+     * `/civ notify settings`. Accepted at once; delivery happens on the loop.
+     */
+    public function handlePlayerNoticeWebhook(ServerRequestInterface $request, GameServer $gameserver, ?\Civ13\World\Notices $notices = null): HttpResponse
+    {
+        $secret = $this->civ13->options['http_key'] ?? '';
+        $key = $request->getQueryParams()['key'] ?? null;
+        if (!is_string($secret) || $secret === '' || !is_string($key) || !hash_equals($secret, $key) || $gameserver->legacy_relay) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        $data = self::decodeParamData($request);
+        if (\Civ13\World\Notices::validate($data) === null) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        try {
+            ($notices ?? \Civ13\World\Notices::forBot($this->civ13))->deliver($data)
+                ->then(null, fn (\Throwable $e) => $this->logger->warning("Player notice not delivered: {$e->getMessage()}"));
+        } catch (\Throwable $e) {
+            $this->logger->warning("Player notice not delivered: {$e->getMessage()}");
+        }
+
+        return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+    }
+
+    /**
      * Planned shutdown notices (Civ13 shutdown_notice.dm): "scheduled" when a restart or shutdown
      * starts counting down (seconds is the players' warning, 0 = at once), "cancelled" when an
      * admin calls it off. Posted to the server's discussion channel, like world saves; no pings.
@@ -1869,6 +1895,11 @@ class HttpServiceManager
                 ->offsetSet(
                     $server_endpoint.'/world_save',
                     fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleWorldSaveWebhook($request, $gameserver),
+                    true
+                )
+                ->offsetSet(
+                    $server_endpoint.'/player_notice',
+                    fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handlePlayerNoticeWebhook($request, $gameserver),
                     true
                 )
                 ->offsetSet(

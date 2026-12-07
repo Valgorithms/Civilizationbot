@@ -1,0 +1,269 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is a part of the Civilizationbot project.
+ *
+ * Copyright (c) 2021-present Valithor Obsidion <valithor@civ13.org>
+ *
+ * This file is subject to the MIT license that is bundled
+ * with this source code in the LICENSE.md file.
+ */
+
+namespace Civ13\World;
+
+use Civ13\Command\Reply;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\TextDisplay;
+use Discord\Builders\MessageBuilder;
+use Psr\Log\LoggerInterface;
+use React\Promise\PromiseInterface;
+
+use function React\Promise\all;
+use function React\Promise\resolve;
+
+/**
+ * Opt-in DMs about a player's own characters (Civ13 discord_notices.dm sends
+ * a `player_notice` webhook). Everything is off until the player turns it on
+ * with `/civ notify settings`. Only the verified owner of the character's
+ * game account is ever told, and each player gets at most a few DMs an hour.
+ */
+final class Notices
+{
+    /** Kind => [toggle label, DM heading]. */
+    public const KINDS = [
+        'died' => ['Died while I was away', 'Your character died'],
+        'hurt' => ['Hurt while I was away', 'Your character was hurt'],
+        'restart' => ['My land is restarting', 'Planned restart'],
+        'order_filled' => ['My work order was filled', 'Work order filled'],
+        'ai_job' => ['My AI job ended', 'AI job ended'],
+    ];
+    public const FILE = 'notify_prefs.json';
+    public const PER_HOUR = 6;
+    /** Seconds before the same text may be sent to the same person again. */
+    public const REPEAT = 600;
+    private const TEXT = 300;
+
+    /** @var array<string, array<string, true>> Discord ID => kinds turned on */
+    private array $prefs;
+    /** @var array<string, list<int>> Discord ID => send times in the last hour */
+    private array $recent = [];
+    /** @var array<string, int> Discord ID + text hash => last send time */
+    private array $repeats = [];
+    private \Closure $save;
+    private \Closure $accounts;
+    private \Closure $send;
+    private \Closure $clock;
+
+    private static ?\WeakMap $bots = null;
+
+    /**
+     * @param array|null                          $prefs    Saved preferences, as written by `$save`.
+     * @param callable(array): mixed              $save     Persists the preferences.
+     * @param callable(string): list<string>      $accounts The Discord IDs verified to a game account (ckey or `d:<id>`).
+     * @param callable(string, MessageBuilder): mixed $send Sends a DM; may return a promise.
+     */
+    public function __construct(?array $prefs, callable $save, callable $accounts, callable $send, ?callable $clock = null, private ?LoggerInterface $logger = null)
+    {
+        $this->prefs = self::cleanPrefs($prefs ?? []);
+        $this->save = \Closure::fromCallable($save);
+        $this->accounts = \Closure::fromCallable($accounts);
+        $this->send = \Closure::fromCallable($send);
+        $this->clock = $clock ? \Closure::fromCallable($clock) : fn (): int => time();
+    }
+
+    /** The one service of a running bot (shared by `/civ notify` and the webhook). */
+    public static function forBot(\Civ13\Civ13 $civ13): self
+    {
+        self::$bots ??= new \WeakMap();
+
+        if (isset(self::$bots[$civ13])) {
+            return self::$bots[$civ13];
+        }
+        try {
+            $saved = is_file($civ13->filecache_path.self::FILE) ? $civ13->VarLoad(self::FILE) : null;
+        } catch (\Throwable) {
+            $saved = null; // never blocks booting: settings start empty
+        }
+
+        return self::$bots[$civ13] = new self(
+            $saved,
+            fn (array $prefs) => $civ13->VarSave(self::FILE, $prefs),
+            function (string $account) use ($civ13): array {
+                if (str_starts_with($account, 'd:')) {
+                    return [substr($account, 2)];
+                }
+                try {
+                    $id = ($civ13->verifier ?? null)?->get('ss13', $account)['discord'] ?? null;
+                } catch (\Throwable) {
+                    $id = null;
+                }
+
+                return is_string($id) || is_int($id) ? [(string) $id] : [];
+            },
+            fn (string $id, MessageBuilder $message): PromiseInterface => $civ13->discord->users->fetch($id)->then(fn ($user) => $user->sendMessage($message)),
+            null,
+            $civ13->logger
+        );
+    }
+
+    /** @return array<string, bool> Every kind and whether this person has it on. */
+    public function settings(string $discordId): array
+    {
+        $out = [];
+        foreach (array_keys(self::KINDS) as $kind) {
+            $out[$kind] = isset($this->prefs[$discordId][$kind]);
+        }
+
+        return $out;
+    }
+
+    public function wants(string $discordId, string $kind): bool
+    {
+        return isset($this->prefs[$discordId][$kind]);
+    }
+
+    /** Turns one kind on or off; returns its new state. */
+    public function toggle(string $discordId, string $kind): bool
+    {
+        if (! isset(self::KINDS[$kind]) || ! self::validId($discordId)) {
+            throw new \InvalidArgumentException("That notice isn't one of the choices.");
+        }
+        $on = ! isset($this->prefs[$discordId][$kind]);
+        if ($on) {
+            $this->prefs[$discordId][$kind] = true;
+        } else {
+            unset($this->prefs[$discordId][$kind]);
+            if (! $this->prefs[$discordId]) {
+                unset($this->prefs[$discordId]);
+            }
+        }
+        try {
+            ($this->save)($this->prefs);
+        } catch (\Throwable $e) {
+            $this->logger?->warning("Notice settings not saved: {$e->getMessage()}");
+        }
+
+        return $on;
+    }
+
+    /**
+     * Sends one game notice to each verified owner who wants it.
+     *
+     * @return PromiseInterface<int> How many DMs were sent.
+     */
+    public function deliver(array $notice): PromiseInterface
+    {
+        $notice = self::validate($notice);
+        if ($notice === null) {
+            throw new \InvalidArgumentException('Not a valid notice.');
+        }
+        $now = ($this->clock)();
+        $sends = [];
+        foreach (array_unique(($this->accounts)($notice['ckey'])) as $id) {
+            if (! self::validId($id) || ! $this->wants($id, $notice['kind']) || ! $this->allow($id, $notice['text'], $now)) {
+                continue;
+            }
+            try {
+                $sends[] = resolve(($this->send)($id, self::message($notice)))->then(fn () => 1, function (\Throwable $e) use ($notice) {
+                    $this->logger?->info("Notice `{$notice['kind']}` not delivered: {$e->getMessage()}");
+
+                    return 0;
+                });
+            } catch (\Throwable $e) {
+                $this->logger?->info("Notice `{$notice['kind']}` not delivered: {$e->getMessage()}");
+            }
+        }
+
+        return all($sends)->then(fn (array $sent) => array_sum($sent));
+    }
+
+    /** At most PER_HOUR DMs an hour per person, and never the same text twice in REPEAT seconds. */
+    private function allow(string $id, string $text, int $now): bool
+    {
+        $this->recent[$id] = array_values(array_filter($this->recent[$id] ?? [], fn (int $at) => $now - $at < 3600 && $at <= $now));
+        $repeat = $id.':'.md5($text);
+        if (count($this->recent[$id]) >= self::PER_HOUR || (isset($this->repeats[$repeat]) && $now - $this->repeats[$repeat] < self::REPEAT)) {
+            return false;
+        }
+        $this->recent[$id][] = $now;
+        $this->repeats[$repeat] = $now;
+        if (count($this->repeats) > 2000) {
+            $this->repeats = array_filter($this->repeats, fn (int $at) => $now - $at < self::REPEAT);
+        }
+
+        return true;
+    }
+
+    /**
+     * A notice with every field checked, or null.
+     *
+     * @return array{ckey: string, kind: string, text: string, land: ?string, character: ?string}|null
+     */
+    public static function validate(array $notice): ?array
+    {
+        $ckey = $notice['ckey'] ?? null;
+        $kind = $notice['kind'] ?? null;
+        $text = $notice['text'] ?? null;
+        if (! is_string($kind) || ! isset(self::KINDS[$kind]) || ! is_string($text) || ($text = self::plain($text)) === '' || ! is_string($ckey)) {
+            return null;
+        }
+        if (! preg_match('/^[a-z0-9]{1,32}$/D', $ckey) && ! (str_starts_with($ckey, 'd:') && self::validId(substr($ckey, 2)))) {
+            return null;
+        }
+        $land = is_string($notice['land'] ?? null) ? self::plain($notice['land'], 80) : '';
+        $region = is_string($notice['region_name'] ?? null) ? self::plain($notice['region_name'], 80) : '';
+
+        return ['ckey' => $ckey, 'kind' => $kind, 'text' => mb_substr($text, 0, self::TEXT), 'land' => ($land !== '' ? $land : ($region !== '' ? $region : null)), 'character' => null];
+    }
+
+    /** The DM: a small private card. */
+    public static function message(array $notice): MessageBuilder
+    {
+        $heading = self::KINDS[$notice['kind']][1];
+        $where = $notice['land'] ? " · {$notice['land']}" : '';
+
+        return Reply::v2([
+            Container::new()->setAccentColor(0x6b8e23)
+                ->addComponent(TextDisplay::new("### $heading$where\n".self::escape($notice['text'])))
+                ->addComponent(TextDisplay::new('-# You get this because you turned it on. Change it with `/civ notify settings`.')),
+        ])->toMessage();
+    }
+
+    /** Game text as one plain line: no control characters or Markdown tricks. */
+    private static function plain(string $text, int $limit = self::TEXT): string
+    {
+        $text = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $text));
+
+        return mb_substr($text, 0, $limit);
+    }
+
+    private static function escape(string $text): string
+    {
+        return addcslashes($text, '\\*_~`|>#<[]()@:');
+    }
+
+    private static function validId(string $id): bool
+    {
+        return preg_match('/^[1-9][0-9]{16,19}$/D', $id) === 1;
+    }
+
+    /** @return array<string, array<string, true>> */
+    private static function cleanPrefs(array $prefs): array
+    {
+        $out = [];
+        foreach ($prefs as $id => $kinds) {
+            if (! is_string($id) && ! is_int($id) || ! self::validId((string) $id) || ! is_array($kinds)) {
+                continue;
+            }
+            foreach ($kinds as $kind => $on) {
+                if (is_string($kind) && isset(self::KINDS[$kind]) && $on === true) {
+                    $out[(string) $id][$kind] = true;
+                }
+            }
+        }
+
+        return $out;
+    }
+}
