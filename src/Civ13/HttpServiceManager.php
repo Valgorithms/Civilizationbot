@@ -277,6 +277,9 @@ class HttpServiceManager
             'X-Civ13-Game-Ready'=>$result['ack']], json_encode($result['body'], JSON_THROW_ON_ERROR));
     }
 
+    /** Region ids whose round starts are announced; a notice with no region (single-world servers) always is. */
+    private const ANNOUNCED_ROUND_REGIONS = ['gaia', 'battle'];
+
     /** Round identity is authenticated; a channel name is not a player-count source. */
     public function handleRoundStartWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
     {
@@ -296,6 +299,12 @@ class HttpServiceManager
         catch (\Throwable $error) {
             $this->logger->error('Round persistence failed', ['exception' => $error]);
             return new HttpResponse(HttpResponse::STATUS_SERVICE_UNAVAILABLE);
+        }
+        // Only the mainland (Gaia) and the TDM Battle region announce rounds; the gateway,
+        // Barracks, tutorial and other regions restart too often and would spam the channel.
+        $region = $data['region'] ?? null;
+        if (is_string($region) && $region !== '' && !in_array(strtolower($region), self::ANNOUNCED_ROUND_REGIONS, true)) {
+            return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
         }
         // A round reloaded from a save keeps its identity; announce it without the ping.
         $name = self::noticeServerName($gameserver, $data);
