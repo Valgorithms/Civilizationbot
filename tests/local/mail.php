@@ -98,6 +98,33 @@ check(str_contains($done, 'sent a letter to Bo Tanner. It arrives in about 30 mi
 check(str_contains(text(settle($send->run($slash(['to' => 'Nobody', 'letter' => 'Hi', 'from' => 1])))), 'The board refused: No member of Eagles'), "the board's reason is shown");
 check(str_contains(text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' => str_repeat('x', Mail::TEXT + 1)])))), 'up to 1000') && count($sent) === 1, 'an overlong letter never reaches the game');
 check(str_contains(text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' => 'Hi', 'from' => 9])))), 'Name a member') && count($sent) === 1, 'a bad slot never reaches the game');
+$sends = fn () => count(array_filter($connector->requests, fn (array $r) => $r['action'] === 'mail_send'));
+$before = $sends();
+$silentLand = text(settle($send->run($slash(['to' => 'Eve Finch', 'letter' => 'Hi']))));
+check(str_contains($silentLand, 'No answer from Asia') && str_contains($silentLand, 'choose one in `from`') && $sends() === $before, 'a writer is never guessed while a land is silent');
+
+// Failed sends never claim success.
+$gaiaAnswer = $connector->ports[42001];
+foreach (['forbidden' => "can't take letters from Discord yet", 'unknown_action' => "can't take letters from Discord yet"] as $code => $expected) {
+    $connector->ports[42001] = fn (array $q) => $q['action'] === 'mail_send' ? json_encode(['ok' => false, 'error' => $code, 'detail' => 'x']) : $gaiaAnswer($q);
+    $reply = text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' => 'Hi', 'from' => 1]))));
+    check(str_contains($reply, $expected) && ! str_contains($reply, 'sent a letter'), "a $code send says the land can't take letters");
+}
+$connector->ports[42001] = fn (array $q) => $q['action'] === 'mail_send' ? null : $gaiaAnswer($q); // the send is lost in transit
+$lost = text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' => 'Hi', 'from' => 1]))));
+check(str_contains($lost, 'may or may not have gone') && ! str_contains($lost, 'sent a letter'), 'a lost send says it may or may not have gone');
+$connector->ports[42001] = $gaiaAnswer;
+check(count($sent) === 1, 'no failed send was recorded as sent');
+
+// A land without Discord letters yet is not a silent land.
+$connector->ports[42003] = fn (array $q) => json_encode(['ok' => false, 'error' => 'unknown_action', 'detail' => 'Use the discover action for the catalog.']);
+$found = settle($mail->load($me));
+check($found['unreachable'] === [] && $found['unsupported'] === ['Asia'], 'an older land is told apart from a silent one');
+$card = text(settle($view->run($slash())));
+check(str_contains($card, "Letters from Discord aren't available in Asia yet") && ! str_contains($card, 'No answer from Asia'), 'the card says letters are not available there yet');
+$long = implode("\n", array_map(fn ($i) => "Line $i", range(1, 25)));
+$gaiaRow['letters'] = [['id' => 5, 'from' => 'Bo Tanner', 'text' => $long]];
+check(str_contains(text(settle($view->run($slash()))), '> Line 25'), 'a letter with many short lines is shown whole');
 $connector->ports[42002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => [['slot' => 2, 'name' => 'Dee', 'faction' => 'Wolves', 'board' => true, 'members' => ['Bo Tanner']]]]]);
 check(str_contains(text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' => 'Hi'])))), 'Choose which one') && count($sent) === 1, 'an ambiguous writer is asked for');
 

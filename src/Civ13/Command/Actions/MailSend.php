@@ -117,6 +117,10 @@ final class MailSend extends BaseAction implements Completes
             if (! $found['writers']) {
                 return Reply::error("None of your characters in a land that's awake belongs to a faction with a work board.");
             }
+            if ($slot === null && $found['unreachable']) {
+                // A writer in a silent land might also know the addressee: never guess.
+                return Reply::error(Reply::clip('No answer from '.implode(', ', array_map([WorkOrders::class, 'escape'], $found['unreachable'])).', so the bot can\'t tell which of your characters should write. Try again in a moment, or choose one in `from`.', 1000));
+            }
             [$writer, $why] = Mail::pick($found['writers'], $slot, $to);
             if ($writer === null) {
                 return Reply::error($why);
@@ -127,7 +131,7 @@ final class MailSend extends BaseAction implements Completes
                     .(is_int($result['minutes'] ?? null) ? '. It arrives in about '.max(1, $result['minutes']).' minute'.(max(1, $result['minutes']) === 1 ? '' : 's').'.' : '.'))),
                 fn (\Throwable $e) => match (true) {
                     $e instanceof AgentBridgeError && in_array($e->code_name, WorkOrders::REFUSALS, true) => Reply::error('The board refused: '.$e->getMessage()),
-                    $e instanceof AgentBridgeError && in_array($e->code_name, ['unauthorized', 'forbidden', 'unknown_action'], true) => Reply::error("That land can't take letters from Discord yet. Nothing was sent."),
+                    $e instanceof AgentBridgeError && in_array($e->code_name, Mail::UNSUPPORTED, true) => Reply::error("That land can't take letters from Discord yet. Nothing was sent."),
                     default => Reply::error('No answer came back from the land, so the letter may or may not have gone. Check `/civ mail view` before writing again.'),
                 }
             );

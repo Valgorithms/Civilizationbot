@@ -87,12 +87,12 @@ final class MailView extends BaseAction
     /** Letter text with its line breaks kept and nothing else formatted. */
     public static function letterText(string $text): string
     {
-        $lines = array_slice(preg_split('/\R/u', $text) ?: [], 0, 20);
+        $lines = preg_split('/\R/u', $text) ?: [];
 
         return implode("\n", array_map(fn (string $line) => '> '.WorkOrders::escape($line), $lines));
     }
 
-    /** @param array{writers: list<array>, unreachable: list<string>, delay: ?int} $found */
+    /** @param array{writers: list<array>, unreachable: list<string>, unsupported?: list<string>, delay: ?int} $found */
     public static function card(array $found, ?string $notice = null): Reply
     {
         $container = Container::new()->setAccentColor(self::ACCENT)->addComponent(TextDisplay::new('## Letters'));
@@ -103,7 +103,8 @@ final class MailView extends BaseAction
             $container->addComponent(TextDisplay::new(self::NONE));
         }
         $silent = $found['unreachable'] ? Reply::clip('-# No answer from '.implode(', ', array_map([WorkOrders::class, 'escape'], $found['unreachable'])).'.', 300) : null;
-        $budget = WorkOrders::TEXT_BUDGET - 400 - ($notice !== null ? 500 : 0) - ($silent !== null ? mb_strlen($silent) : 0);
+        $unsupported = ($found['unsupported'] ?? []) ? Reply::clip("-# Letters from Discord aren't available in ".implode(', ', array_map([WorkOrders::class, 'escape'], $found['unsupported'])).' yet.', 300) : null;
+        $budget = WorkOrders::TEXT_BUDGET - 400 - ($notice !== null ? 500 : 0) - ($silent !== null ? mb_strlen($silent) : 0) - ($unsupported !== null ? mb_strlen($unsupported) : 0);
         $omitted = 0;
         foreach ($found['writers'] as $writer) {
             if ($budget < 200) {
@@ -133,6 +134,9 @@ final class MailView extends BaseAction
         }
         if ($silent !== null) {
             $container->addComponent(TextDisplay::new($silent));
+        }
+        if ($unsupported !== null) {
+            $container->addComponent(TextDisplay::new($unsupported));
         }
         if (is_int($found['delay'])) {
             $container->addComponent(TextDisplay::new('-# A letter takes about '.($found['delay'] < 1 ? 'a minute' : "{$found['delay']} minute".($found['delay'] === 1 ? '' : 's')).' to arrive.'));

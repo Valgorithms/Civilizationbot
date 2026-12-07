@@ -28,6 +28,8 @@ final class Mail
     public const TEXT = 1000;
     public const MAX_LETTERS = 10;
     public const MAX_MEMBERS = 25;
+    /** Bridge errors from a land that answered but can't take letters from Discord. */
+    public const UNSUPPORTED = ['unknown_action', 'unauthorized', 'forbidden'];
 
     public function __construct(private AgentBridge $bridge)
     {
@@ -39,7 +41,7 @@ final class Mail
     }
 
     /**
-     * @return PromiseInterface<array{writers: list<array>, unreachable: list<string>, delay: ?int}>
+     * @return PromiseInterface<array{writers: list<array>, unreachable: list<string>, unsupported: list<string>, delay: ?int}>
      */
     public function load(string $discordId): PromiseInterface
     {
@@ -64,9 +66,14 @@ final class Mail
     {
         $writers = [];
         $unreachable = [];
+        $unsupported = [];
         $delay = null;
         foreach ($replies as $id => $reply) {
             if (! isset($regions[$id])) {
+                continue;
+            }
+            if (! $reply['ok'] && ($reply['error'] ?? null) instanceof AgentBridgeError && in_array($reply['error']->code_name, self::UNSUPPORTED, true)) {
+                $unsupported[] = $regions[$id]['name']; // the land answered but has no Discord letters yet
                 continue;
             }
             if (! $reply['ok'] || ! is_array($reply['result'] ?? null)) {
@@ -105,7 +112,7 @@ final class Mail
             }
         }
 
-        return ['writers' => $writers, 'unreachable' => $unreachable, 'delay' => $delay];
+        return ['writers' => $writers, 'unreachable' => $unreachable, 'unsupported' => $unsupported, 'delay' => $delay];
     }
 
     /**
