@@ -90,7 +90,9 @@ check(Notices::validate(['ckey' => 'abc', 'kind' => 'died', 'text' => " \n\t"]) 
 $clean = Notices::validate(['ckey' => 'abc', 'kind' => 'died', 'text' => "line\nbreak ".str_repeat('x', 400), 'region_name' => 'Gaia']);
 check(!str_contains($clean['text'], "\n") && mb_strlen($clean['text']) === 300 && $clean['land'] === 'Gaia', 'text is one line, capped, region name used as the land');
 $md = json_encode(Notices::message(['kind' => 'died', 'text' => '**@everyone** <@&1>', 'land' => null]));
-check(str_contains($md, '\\\\*\\\\*\\\\@everyone') && str_contains($md, '"allowed_mentions":{"parse":[]}'), 'Markdown and mentions are escaped and never ping');
+check(str_contains($md, '\\\\*\\\\*\\\\@everyone') && str_contains($md, '"allowed_mentions":{"parse":[],"users":[]}'), 'Markdown and mentions are escaped and never ping');
+$pinged = json_encode(Notices::message(['kind' => 'died', 'text' => '<@222222222222222222> hi', 'land' => null], '111111111111111111'));
+check(str_contains($pinged, '<@111111111111111111>') && str_contains($pinged, '"allowed_mentions":{"parse":[],"users":["111111111111111111"]}'), 'a notice pings only its owner');
 
 // /civ notify settings: private card, toggles in place.
 $card = json_encode(NotifySettings::card($notices->settings($me))->toMessage());
