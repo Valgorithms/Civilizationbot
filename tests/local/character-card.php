@@ -14,6 +14,7 @@ use Civ13\Command\CommandService;
 use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
 use Civ13\Command\Registry;
+use Civ13\Command\Reply;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\User\Member;
 use React\Promise\PromiseInterface;
@@ -46,6 +47,11 @@ $records = ['version' => 1, 'ckey' => 'examplekey', 'records' => [
         'facings' => ['south' => $facing, 'north' => $facing, 'east' => $facing, 'west' => ['#zzzzzz', '0~1024.']]]],
     ['id' => 'd', 'kind' => 'character_summary', 'at' => '1795800000', 'body' => ['slot' => 2, 'name' => 'Second', 'portrait' => [32, 32, '#30271e,#0000ff', '1~1024.']]],
     ['id' => 'e', 'kind' => 'character_summary', 'at' => '1795999999', 'revoked' => ['id' => 'f'], 'body' => ['slot' => 3, 'name' => 'Revoked']],
+    ['id' => 'h', 'kind' => 'character_equipment', 'at' => '1795953600', 'body' => ['slot' => 1, 'hash' => 'y', 'items' => [
+        ['slot' => 'head', 'name' => 'felt hat', 'text' => "That's a felt hat.\nA soft felt hat with a narrow brim."],
+        ['slot' => 'nowhere', 'name' => 'bad slot', 'text' => ''],
+        ['slot' => 'right hand', 'name' => '@everyone sword', 'text' => 'A *sharp* sword.'],
+    ]]],
     ['id' => 'g', 'kind' => 'admin_note', 'at' => '1795999999', 'body' => ['slot' => 4, 'text' => 'staff only']],
 ]];
 file_put_contents("$root/shared-records/players/e/examplekey.json", json_encode($records));
@@ -107,6 +113,34 @@ check(substr_count($payload, 'Born under the Ox') === 1 && str_contains($payload
 check(! str_contains($payload, '@everyone') && str_contains($payload, '\\\\*Aldric\\\\*'), 'player-chosen names cannot ping or format');
 check(str_contains($payload, '### Flavour text') && str_contains($payload, 'He has short brown hair, blue eyes and fair skin.') && ! str_contains($payload, '@here') && str_contains($payload, '\\\\*cheek\\\\*'), 'flavour text shows, escaped so it cannot ping or format');
 check(CharacterRecords::summary(['flavor' => str_repeat('x', 1201)], '1')['flavor'] === null && CharacterRecords::summary(['flavor' => '  '], '1')['flavor'] === null, 'overlong or blank flavour text is dropped');
+check($slots[1]['equipment'] === [['slot' => 'head', 'name' => 'felt hat', 'text' => "That's a felt hat.\nA soft felt hat with a narrow brim."], ['slot' => 'right hand', 'name' => '@everyone sword', 'text' => 'A *sharp* sword.']] && ($slots[2]['equipment'] ?? null) === null, 'equipment keeps only checked items');
+check(str_contains($payload, '### Equipment') && str_contains($payload, '**Head** felt hat') && ! str_contains($payload, 'narrow brim') && str_contains($payload, CustomId::pick('character.view', 'item')) && str_contains($payload, '"1-i0"') && str_contains($payload, '"1-i1"'), 'equipment is listed with a select to examine each item');
+$examined = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_HUB, '7', null, ['value' => '1-i0'], null, null)))->toMessage()), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+check(str_contains($examined, '▸ **Head** felt hat') && str_contains($examined, 'A soft felt hat with a narrow brim.') && str_contains($examined, CustomId::share('character.view', '1-i0')), 'picking an item shows its examine text and shares with it open');
+$sword = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_HUB, '7', null, ['value' => '1-i1'], null, null)))->toMessage()), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+check(! str_contains($sword, '@everyone') && str_contains($sword, '\\\\*sharp\\\\*'), 'item names and text cannot ping or format');
+$missing = json_encode(json(settle($view->run(new Invocation(Invocation::SOURCE_HUB, '7', null, ['value' => '1-i9'], null, null)))->toMessage()));
+check(str_contains($missing, 'Aldric') && ! str_contains($missing, 'narrow brim'), 'an unknown item shows the card without one open');
+$long = [1 => ['summary' => ['at' => '1795953600', 'name' => str_repeat('n', 100), 'land' => str_repeat('l', 100), 'faction' => str_repeat('f', 100), 'sign' => 'the Ox', 'sign_text' => str_repeat('s', 400), 'flavor' => str_repeat('v', 1200), 'skills' => array_fill_keys(range('a', 'l'), 99.9), 'portrait' => null],
+    'portraits' => null, 'equipment' => array_fill(0, 16, ['slot' => 'worn', 'name' => str_repeat('i', 100), 'text' => str_repeat('t', 600)])]];
+$full = settle(CharacterView::card(1, $long, true, 3))->toMessage();
+$texts = 0;
+$data = json($full);
+array_walk_recursive($data, function ($value, $key) use (&$texts) { if ($key === 'content' && is_string($value)) { $texts += mb_strlen($value); } });
+check($texts > 3000 && $texts <= Reply::TEXT_LIMIT - 300 && str_contains(json_encode(json($full)), str_repeat('t', 600)), 'the fullest card keeps the opened item and fits the text limit');
+$escaped = [1 => ['summary' => ['at' => '1795953600', 'name' => str_repeat('*', 400), 'land' => str_repeat('_', 400), 'faction' => str_repeat('#', 400), 'sign' => str_repeat('~', 400), 'sign_text' => str_repeat('-', 400), 'skills' => [], 'portrait' => null],
+    'portraits' => null, 'equipment' => [['slot' => 'head', 'name' => 'felt hat', 'text' => 'A soft felt hat with a narrow brim.']]]];
+$data = json(settle(CharacterView::card(1, $escaped, true, 0))->toMessage());
+$texts = 0;
+array_walk_recursive($data, function ($value, $key) use (&$texts) { if ($key === 'content' && is_string($value)) { $texts += mb_strlen($value); } });
+check($texts <= Reply::TEXT_LIMIT - 300 && str_contains(json_encode($data), 'A soft felt hat with a narrow brim.'), 'the opened item shows even when escaped long fields crowd out the list');
+$starred = $escaped;
+$starred[1]['equipment'] = [['slot' => 'head', 'name' => str_repeat('*', 100), 'text' => str_repeat('*', 600)]];
+$data = json(settle(CharacterView::card(1, $starred, true, 0))->toMessage());
+$texts = 0;
+array_walk_recursive($data, function ($value, $key) use (&$texts) { if ($key === 'content' && is_string($value)) { $texts += mb_strlen($value); } });
+check($texts <= Reply::TEXT_LIMIT - 300 && str_contains(json_encode($data, JSON_UNESCAPED_SLASHES), str_repeat('\\\\*', 600)), 'an opened item keeps its whole text ahead of a long escaped header');
+check(CustomId::decode(CustomId::pick('character.view', 'item')) === ['kind' => 'pick', 'key' => 'character.view'] && CustomId::decode('civ:v:character.view:x y') === null, 'a tagged select decodes to its command');
 check(str_contains($payload, '**Farming** 40') && str_contains($payload, '**Strength** 12.3'), 'skills are listed');
 if (true) { // portraits are drawn in plain PHP, with no image extension
     check(str_contains($payload, 'attachment://front.png') && array_keys($reply->files()) === ['front.png', 'south.png', 'north.png', 'east.png'], 'the avatar shows each side that was drawn');
