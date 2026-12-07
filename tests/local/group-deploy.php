@@ -78,6 +78,26 @@ try {
     try { $control->argv('restart'); deployCheck(false, 'other action accepted'); } catch (InvalidArgumentException) {}
     try { new GroupDeployControl($launcher, $script, $config, 'x; reboot', $executor); deployCheck(false, 'bad unit accepted'); } catch (InvalidArgumentException) {}
 
+    // Command boundary: an unavailable adapter or a bot/webhook author never reaches the script; only the
+    // script's own refusal reads as "not started", a lost or garbled answer as an unknown outcome.
+    deployCheck(GroupDeployControl::unavailableText(null, 'shard_group needs existing paths', false) === 'Deploy is not available for this server: shard_group needs existing paths', 'unavailable adapter');
+    deployCheck(GroupDeployControl::unavailableText(null, null, false) === 'Deploy is not available for this server.', 'not configured');
+    deployCheck(GroupDeployControl::unavailableText($control, null, true) === "Deploy only takes a person's command.", 'automated author refused');
+    deployCheck(GroupDeployControl::unavailableText($control, null, false) === null, 'person may deploy');
+    deployCheck(str_starts_with(GroupDeployControl::startFailureText(new RuntimeException('Refused: a deploy is already running (abc123)'), 'tdmdeploy status'), 'Deploy not started: Refused'), 'refusal is not started');
+    foreach ([new RuntimeException('Worker deadline/output exceeded; outcome unknown; inspect receipt before retry'), new UnexpectedValueException('group_deploy exit 1 with an accepted start'),
+        new RuntimeException('Worker busy or invalid bounds')] as $lost) {
+        deployCheck(str_starts_with(GroupDeployControl::startFailureText($lost, 'tdmdeploy status'), 'Deploy outcome unknown; it may already be running. Check `tdmdeploy status`'), 'unknown outcome: '.$lost->getMessage());
+    }
+    // An accepted answer with a nonzero exit is not acceptance.
+    file_put_contents($config, json_encode(['start' => json_encode(['ok' => true, 'accepted' => true, 'id' => 'x', 'regions' => []])]));
+    file_put_contents($script, str_replace('exit(str_contains($answer, "\\"ok\\":false") ? 1 : 0);', 'exit(3);', file_get_contents($script)));
+    [, $error] = $run('start');
+    deployCheck($error instanceof UnexpectedValueException && str_contains($error->getMessage(), 'exit 3'), 'nonzero exit with ok start: '.($error?->getMessage() ?? 'none'));
+    // Status text is cut on a character boundary.
+    $cut = GroupDeployControl::describe(['id' => 'x', 'phase' => 'failed', 'error' => str_repeat('a', 299).'é']);
+    deployCheck(mb_check_encoding($cut, 'UTF-8') && str_ends_with($cut, 'Error: '.str_repeat('a', 299)), 'utf-8 cut');
+
     // DeployGate: explain, then one-use confirmation from the same person within 60 seconds.
     $now = 1000;
     $gate = new DeployGate('tdmdeploy', static function () use (&$now): int { return $now; });

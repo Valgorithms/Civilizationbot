@@ -25,12 +25,8 @@ final class Civ13GameServerDeploy extends Civ13GameServerMessageCommand
     public function __invoke(Message $message, string $command, array $message_filtered): PromiseInterface
     {
         $control = $this->gameserver->deploy;
-        if ($control === null) {
-            return $this->civ13->reply($message, 'Deploy is not available for this server'.($this->gameserver->deployUnavailable ? ': '.$this->gameserver->deployUnavailable : '.'));
-        }
-        if (($message->author->bot ?? false) || !empty($message->webhook_id)) {
-            return $this->civ13->reply($message, 'Deploy only takes a person\'s command.');
-        }
+        $blocked = GroupDeployControl::unavailableText($control, $this->gameserver->deployUnavailable, ($message->author->bot ?? false) || !empty($message->webhook_id));
+        if ($blocked !== null || $control === null) { return $this->civ13->reply($message, (string) $blocked); }
         $this->gate ??= new DeployGate("{$this->gameserver->key}deploy");
         $plan = "This deploys **{$this->gameserver->name}**: pull the host checkout (fast-forward only), restart the host service if its scripts changed, "
             .'then restart every region except the gateway on the new build. Players get the usual restart countdown, and the deploy keeps running if the bot restarts.';
@@ -53,7 +49,7 @@ final class Civ13GameServerDeploy extends Civ13GameServerMessageCommand
                 $regions = implode(', ', array_map('strval', is_array($answer['regions'] ?? null) ? $answer['regions'] : []));
                 return $this->civ13->reply($message, "Deploy {$answer['id']} started for {$regions}. I'll post each step here; `{$this->gameserver->key}deploy status` shows it any time.");
             },
-            fn (\Throwable $error) => $this->civ13->reply($message, 'Deploy not started: '.substr($error->getMessage(), 0, 300))
+            fn (\Throwable $error) => $this->civ13->reply($message, GroupDeployControl::startFailureText($error, "{$this->gameserver->key}deploy status"))
         );
     }
 
@@ -62,27 +58,36 @@ final class Civ13GameServerDeploy extends Civ13GameServerMessageCommand
     {
         if ($this->watch !== null) { $this->loop->cancelTimer($this->watch); }
         $last = '';
+        $sending = false;
         $until = time() + self::WATCH_SECONDS;
-        $this->watch = $this->loop->addPeriodicTimer(self::POLL_SECONDS, function (TimerInterface $timer) use ($message, $control, $id, &$last, $until): void {
+        $this->watch = $this->loop->addPeriodicTimer(self::POLL_SECONDS, function (TimerInterface $timer) use ($message, $control, $id, &$last, &$sending, $until): void {
             if (time() > $until) {
                 $this->loop->cancelTimer($timer);
                 $this->watch = null;
                 $this->civ13->reply($message, "Stopped following deploy {$id}; it may still be running. Use `{$this->gameserver->key}deploy status`.");
                 return;
             }
-            $control->request('status')->then(function (array $status) use ($message, $id, &$last, $timer): void {
-                if (($status['id'] ?? null) !== $id) { return; }
+            if ($sending) { return; } // one poll and one post at a time
+            $sending = true;
+            $control->request('status')->then(function (array $status) use ($message, $id, &$last, &$sending, $timer): ?PromiseInterface {
+                if (($status['id'] ?? null) !== $id) { $sending = false; return null; }
                 $line = GroupDeployControl::describe($status);
                 $finished = GroupDeployControl::finished($status);
-                if ($line !== $last) {
+                if ($line === $last) {
+                    $sending = false;
+                    if ($finished) { $this->loop->cancelTimer($timer); $this->watch = null; }
+                    return null;
+                }
+                // Only a delivered post counts: a failed one is posted again on the next tick.
+                return $this->civ13->reply($message, $line)->then(function () use ($line, $finished, &$last, &$sending, $timer): void {
                     $last = $line;
-                    $this->civ13->reply($message, $line);
-                }
-                if ($finished) {
-                    $this->loop->cancelTimer($timer);
-                    $this->watch = null;
-                }
-            }, static fn () => null); // a busy or failed poll is tried again on the next tick
+                    $sending = false;
+                    if ($finished) {
+                        $this->loop->cancelTimer($timer);
+                        $this->watch = null;
+                    }
+                }, function () use (&$sending): void { $sending = false; });
+            }, function () use (&$sending): void { $sending = false; }); // a busy or failed poll is tried again on the next tick
         });
     }
 }

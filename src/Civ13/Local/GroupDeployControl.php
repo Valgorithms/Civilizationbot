@@ -58,6 +58,7 @@ final class GroupDeployControl
                 if (!is_array($data['deploy'] ?? null)) { throw new \UnexpectedValueException('group_deploy status has no deploy record'); }
                 return $data['deploy'];
             }
+            if ($result['exit_code'] !== 0) { throw new \UnexpectedValueException('group_deploy exit '.$result['exit_code'].' with an accepted start'); }
             if (($data['accepted'] ?? null) !== true || !is_string($data['id'] ?? null)) { throw new \UnexpectedValueException('group_deploy did not accept the deploy'); }
             return $data;
         });
@@ -65,7 +66,28 @@ final class GroupDeployControl
 
     private static function clean(mixed $text, int $length): string
     {
-        return is_string($text) ? substr(preg_replace('/[^\p{L}\p{M}\p{N} \-\'().,:;\/_=+#]/u', '', $text) ?? '', 0, $length) : '';
+        return is_string($text) ? mb_strcut(preg_replace('/[^\p{L}\p{M}\p{N} \-\'().,:;\/_=+#]/u', '', $text) ?? '', 0, $length, 'UTF-8') : '';
+    }
+
+    /**
+     * The reply for a start that did not resolve. Only the script's own refusal means nothing started; a
+     * timeout, oversized output or unreadable answer leaves the outcome unknown, so point at status.
+     */
+    public static function startFailureText(\Throwable $error, string $statusCommand): string
+    {
+        $detail = substr($error->getMessage(), 0, 300);
+        if ($error instanceof \RuntimeException && !$error instanceof \UnexpectedValueException && str_starts_with($error->getMessage(), 'Refused: ')) {
+            return 'Deploy not started: '.$detail;
+        }
+        return "Deploy outcome unknown; it may already be running. Check `{$statusCommand}` before trying again: {$detail}";
+    }
+
+    /** Why a deploy command cannot run at all, or null when it can. */
+    public static function unavailableText(?self $control, ?string $reason, bool $automated): ?string
+    {
+        if ($control === null) { return 'Deploy is not available for this server'.($reason ? ': '.substr($reason, 0, 300) : '.'); }
+        if ($automated) { return 'Deploy only takes a person\'s command.'; }
+        return null;
     }
 
     /** True once the deploy has finished, well or badly. */
