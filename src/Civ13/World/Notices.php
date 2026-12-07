@@ -38,6 +38,7 @@ final class Notices
         'restart' => ['My land is restarting', 'Planned restart'],
         'order_filled' => ['My work order was filled', 'Work order filled'],
         'ai_job' => ['My AI job ended', 'AI job ended'],
+        'letter' => ['A letter arrived for me', 'A letter arrived'],
     ];
     public const FILE = 'notify_prefs.json';
     public const PER_HOUR = 6;
