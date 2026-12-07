@@ -313,6 +313,7 @@ class MessageServiceManager
                 ->offsetSet("{$gameserver->key}kill", new Commands\Civ13GameServerKill($this->civ13, $gameserver), ['Ambassador'])
                 ->offsetSet("{$gameserver->key}restart", new Commands\Civ13GameServerRestart($this->civ13, $gameserver), ['Ambassador'])
                 ->offsetSet("{$gameserver->key}update", new Commands\Civ13GameServerUpdate($this->civ13, $gameserver), ['Ambassador'])
+                ->offsetSet("{$gameserver->key}deploy", new Commands\Civ13GameServerDeploy($this->civ13, $gameserver), ['Ambassador'])
                 ->offsetSet("{$gameserver->key}manage", new Commands\Civ13GameServerManage($this->civ13, $gameserver), ['Ambassador'])
                 ->offsetSet("{$gameserver->key}hoststatus", new Commands\Civ13GameServerHostStatus($this->civ13, $gameserver), ['Ambassador'])
                 ->offsetSet("{$gameserver->key}activity", new Commands\Civ13GameServerActivity($this->civ13, $gameserver), ['Ambassador', 'Admin'])
