@@ -105,7 +105,7 @@ check(str_contains($silentLand, "Couldn't read letters from Asia") && str_contai
 
 // Failed sends never claim success.
 $gaiaAnswer = $connector->ports[42001];
-foreach (['forbidden' => "can't take letters from Discord yet", 'unknown_action' => "can't take letters from Discord yet"] as $code => $expected) {
+foreach (['forbidden' => "can't take letters from Discord yet", 'unknown_action' => "can't take letters from Discord yet", 'unauthorized' => "can't take letters from Discord yet"] as $code => $expected) {
     $connector->ports[42001] = fn (array $q) => $q['action'] === 'mail_send' ? json_encode(['ok' => false, 'error' => $code, 'detail' => 'x']) : $gaiaAnswer($q);
     $reply = text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' => 'Hi', 'from' => 1]))));
     check(str_contains($reply, $expected) && ! str_contains($reply, 'sent a letter'), "a $code send says the land can't take letters");
