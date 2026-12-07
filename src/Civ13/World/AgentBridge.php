@@ -36,7 +36,7 @@ final class AgentBridge
 {
     public const AGENT = 'discordbot';
     public const TOKEN_FILE = 'discordbot-token.txt';
-    public const ACTIONS = ['orders_list', 'orders_post', 'orders_cancel', 'ai_slots', 'ai_request', 'ai_result'];
+    public const ACTIONS = ['orders_list', 'orders_post', 'orders_cancel', 'mail_list', 'mail_send', 'ai_slots', 'ai_request', 'ai_result'];
     public const TIMEOUT_SECONDS = 5.0;
     public const MAX_REPLY_BYTES = 65540;
 
