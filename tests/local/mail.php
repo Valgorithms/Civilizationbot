@@ -80,7 +80,7 @@ $card = text(settle($view->run($slash())));
 check(str_contains($card, 'Ada \\\\<b\\\\>Reeve\\\\</b\\\\> · Eagles · Gaia') && ! str_contains($card, '<b>'), 'each writer is named, escaped');
 check(str_contains($card, '**From Bo Tanner**') && str_contains($card, '> Meet at the mill.\\n> Bring \\\\*\\\\*axes') && ! str_contains($card, '@everyone'), 'letters keep their lines and lose formatting and mentions');
 check(str_contains($card, '2 of your letters are on the way') && str_contains($card, 'Can write to: Bo Tanner, Cy \\\\*Smith\\\\*'), 'letters on the way and members are listed');
-check(str_contains($card, 'about 30 minutes') && str_contains($card, 'No answer from Asia') && str_contains($card, CustomId::run(MailSend::KEY)), 'travel time, silent lands and the Write button are shown');
+check(str_contains($card, 'about 30 minutes') && str_contains($card, "Couldn't read letters from Asia") && str_contains($card, CustomId::run(MailSend::KEY)), 'travel time, silent lands and the Write button are shown');
 $nobody = text(settle($view->run(new Invocation(Invocation::SOURCE_SLASH, '222222222222222222', null))));
 check(str_contains($nobody, 'belongs to a faction with a work board') && ! str_contains($nobody, CustomId::run(MailSend::KEY)), 'someone with no board gets an explanation and no Write button');
 foreach ([Invocation::SOURCE_PREFIX, Invocation::SOURCE_SHARE] as $source) {
@@ -101,7 +101,7 @@ check(str_contains(text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' 
 $sends = fn () => count(array_filter($connector->requests, fn (array $r) => $r['action'] === 'mail_send'));
 $before = $sends();
 $silentLand = text(settle($send->run($slash(['to' => 'Eve Finch', 'letter' => 'Hi']))));
-check(str_contains($silentLand, 'No answer from Asia') && str_contains($silentLand, 'choose one in `from`') && $sends() === $before, 'a writer is never guessed while a land is silent');
+check(str_contains($silentLand, "Couldn't read letters from Asia") && str_contains($silentLand, 'choose one in `from`') && $sends() === $before, 'a writer is never guessed while a land is silent');
 
 // Failed sends never claim success.
 $gaiaAnswer = $connector->ports[42001];
@@ -121,7 +121,13 @@ $connector->ports[42003] = fn (array $q) => json_encode(['ok' => false, 'error' 
 $found = settle($mail->load($me));
 check($found['unreachable'] === [] && $found['unsupported'] === ['Asia'], 'an older land is told apart from a silent one');
 $card = text(settle($view->run($slash())));
-check(str_contains($card, "Letters from Discord aren't available in Asia yet") && ! str_contains($card, 'No answer from Asia'), 'the card says letters are not available there yet');
+check(str_contains($card, "Letters from Discord aren't available in Asia yet") && ! str_contains($card, "Couldn't read letters from Asia"), 'the card says letters are not available there yet');
+$connector->ports[42003] = fn (array $q) => json_encode(['ok' => false, 'error' => 'failed', 'detail' => 'runtime error']);
+$failed = settle($mail->load($me));
+check($failed['unreachable'] === ['Asia'] && $failed['unsupported'] === [] && str_contains(text(settle($view->run($slash()))), "Couldn't read letters from Asia"), 'a land that answers with an error is named as unreadable, not as silent');
+$unconfigured = Mail::collect(['asia' => ['name' => 'Asia', 'port' => 1]], ['asia' => ['ok' => false, 'error' => new Civ13\World\AgentBridgeError('unconfigured', 'x')]]);
+check($unconfigured['unsupported'] === ['Asia'], 'a bot without the bridge set up lists the land as not having Discord letters');
+$connector->ports[42003] = fn (array $q) => json_encode(['ok' => false, 'error' => 'unknown_action', 'detail' => 'x']);
 $long = implode("\n", array_map(fn ($i) => "Line $i", range(1, 25)));
 $gaiaRow['letters'] = [['id' => 5, 'from' => 'Bo Tanner', 'text' => $long]];
 check(str_contains(text(settle($view->run($slash()))), '> Line 25'), 'a letter with many short lines is shown whole');

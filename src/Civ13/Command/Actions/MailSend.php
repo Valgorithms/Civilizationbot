@@ -119,7 +119,7 @@ final class MailSend extends BaseAction implements Completes
             }
             if ($slot === null && $found['unreachable']) {
                 // A writer in a silent land might also know the addressee: never guess.
-                return Reply::error(Reply::clip('No answer from '.implode(', ', array_map([WorkOrders::class, 'escape'], $found['unreachable'])).', so the bot can\'t tell which of your characters should write. Try again in a moment, or choose one in `from`.', 1000));
+                return Reply::error(Reply::clip('Couldn\'t read letters from '.implode(', ', array_map([WorkOrders::class, 'escape'], $found['unreachable'])).', so the bot can\'t tell which of your characters should write. Try again in a moment, or choose one in `from`.', 1000));
             }
             [$writer, $why] = Mail::pick($found['writers'], $slot, $to);
             if ($writer === null) {

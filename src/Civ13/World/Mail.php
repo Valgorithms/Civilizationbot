@@ -29,7 +29,7 @@ final class Mail
     public const MAX_LETTERS = 10;
     public const MAX_MEMBERS = 25;
     /** Bridge errors from a land that answered but can't take letters from Discord. */
-    public const UNSUPPORTED = ['unknown_action', 'unauthorized', 'forbidden'];
+    public const UNSUPPORTED = ['unknown_action', 'unauthorized', 'forbidden', 'unconfigured'];
 
     public function __construct(private AgentBridge $bridge)
     {

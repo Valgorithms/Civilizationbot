@@ -102,7 +102,7 @@ final class MailView extends BaseAction
         if (! $found['writers']) {
             $container->addComponent(TextDisplay::new(self::NONE));
         }
-        $silent = $found['unreachable'] ? Reply::clip('-# No answer from '.implode(', ', array_map([WorkOrders::class, 'escape'], $found['unreachable'])).'.', 300) : null;
+        $silent = $found['unreachable'] ? Reply::clip('-# Couldn\'t read letters from '.implode(', ', array_map([WorkOrders::class, 'escape'], $found['unreachable'])).'.', 300) : null;
         $unsupported = ($found['unsupported'] ?? []) ? Reply::clip("-# Letters from Discord aren't available in ".implode(', ', array_map([WorkOrders::class, 'escape'], $found['unsupported'])).' yet.', 300) : null;
         $budget = WorkOrders::TEXT_BUDGET - 400 - ($notice !== null ? 500 : 0) - ($silent !== null ? mb_strlen($silent) : 0) - ($unsupported !== null ? mb_strlen($unsupported) : 0);
         $omitted = 0;
