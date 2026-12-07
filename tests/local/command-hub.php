@@ -380,4 +380,43 @@ check(str_contains(json_encode($fail->calls), 'reported a problem'), 'a failure 
 $helpText = json_encode(json(settle($service->registry->get('help')->run(new Invocation('hub', '1', $admin, [], null, null)))->toMessage()));
 check(str_contains($helpText, 'older') && !str_contains($helpText, 'ckeyof'), 'help lists slash commands and counts the older ones');
 
+
+// Older commands carry plain names, descriptions and input hints.
+use Civ13\Command\Legacy\Catalog;
+use Civ13\Command\Legacy\MessageCommandAction;
+$servers = ['test1714' => 'Persistent Earth', 'tdm' => 'TDM'];
+$noop = fn () => resolve(null);
+$named = fn (string $endpoint, array $ranks = ['Verified']) => new MessageCommandAction($endpoint, $noop, $ranks, '', '@Civilizationbot', [CommandService::class, 'hubMessage'], $servers);
+check($named('bancheck_centcom')->label() === "Check other communities' bans" && str_contains($named('bancheck_centcom')->description(), 'CentCom'), 'a known older command shows its plain name and what it does');
+check($named('bancheck')->usage() === '@Civilizationbot bancheck' && Catalog::typed('!', 'bancheck') === '!bancheck', 'a word prefix is followed by a space when shown');
+check($named('test1714ranking')->label() === 'Persistent Earth: top players' && $named('test1714rank')->label() === 'Persistent Earth: my rank', 'per-server commands are named after their server');
+check($named('tdmban', ['Admin'])->label() === 'TDM: ban' && $named('ban', ['Admin'])->label() === 'Ban on all servers' && $named('tdmunban', ['Admin'])->label() === 'TDM: unban', 'server suffixes win over plain names and longer suffixes first');
+check($named('checkip')->params() === [] && $named('getround')->params()[0]->required && ! $named('bancheck')->params()[0]->required, 'commands with nothing to type get Run; required input is required');
+check($named('mysterycmd')->label() === 'Mysterycmd' && count($named('mysterycmd')->params()) === 1, 'an unknown older command still gets a readable name and a free text box');
+$longest = str_repeat('W', 30);
+foreach (array_keys(Catalog::COMMANDS) as $endpoint) {
+    $a = $named($endpoint);
+    check(mb_strlen($a->label()) <= 45 && mb_strlen($a->description()) <= Registry::MAX_DESCRIPTION && ! str_ends_with($a->description(), '…'), "catalog entry `$endpoint` fits Discord limits");
+}
+foreach (Catalog::PER_SERVER as $suffix => [$label, $about]) {
+    $a = new MessageCommandAction("tdm$suffix", $noop, [], '', '!', [CommandService::class, 'hubMessage'], ['tdm' => 'TDM']);
+    check(mb_strlen($a->description()) <= Registry::MAX_DESCRIPTION, "per-server `$suffix` fits Discord limits");
+}
+$hidden = (new FixtureLegacyHandler())->add(['ping'], $pong)->add(['help', 'commands'], fn () => resolve(null))->add(['checkip'], fn () => resolve(null), ['Verified']);
+$fresh = new CommandService(fn ($member, array $ranks): bool => true, ['prefix' => '!']);
+check($fresh->attachLegacy($hidden) === 1, 'older help and ping stay typeable but leave the menu, which has its own');
+// Every older command the bot registers is in the catalog.
+preg_match_all("/offsetSets?\\(\\s*(?:\\[([^\\]]*)\\]|'([a-z0-9_]+)')/", file_get_contents(__DIR__.'/../../src/Civ13/MessageServiceManager.php'), $m, PREG_SET_ORDER);
+$missing = [];
+foreach ($m as $hit) {
+    foreach (($hit[2] ?? '') !== '' ? [$hit[2]] : (preg_match_all("/'([a-z0-9_]+)'/", $hit[1], $n) ? $n[1] : []) as $endpoint) {
+        if (! isset(Catalog::COMMANDS[$endpoint]) && ! in_array($endpoint, Catalog::HIDDEN, true) && ! in_array($endpoint, ['approvme', 'aproveme', 'restart'], true)) {
+            $missing[] = $endpoint;
+        }
+    }
+}
+check($missing === [], 'every registered older command has a menu entry; missing: '.implode(', ', $missing));
+preg_match_all('/"\{\$gameserver->key\}([a-z]+)"/', file_get_contents(__DIR__.'/../../src/Civ13/MessageServiceManager.php'), $m);
+check(array_diff($m[1], array_keys(Catalog::PER_SERVER), ['notes', 'sportsteam']) === [], 'every per-server command has a menu entry');
+
 echo "PASS command hub: registry limits, slash schema, custom ids, prefix parsing, V2 hub views, permission re-checks, forms, legacy replies and schema reconciliation\n";

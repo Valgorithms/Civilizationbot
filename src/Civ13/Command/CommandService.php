@@ -32,6 +32,8 @@ final class CommandService
     public readonly PrefixParser $parser;
     private readonly ?LoggerInterface $logger;
     private readonly string $prefix;
+    /** @var array<string, string> Game server key => name, for naming per-server older commands. */
+    private readonly array $servers;
     private readonly \Closure $messages;
     /** Message-handler names the hub adds itself; never offered as older commands. */
     private const OWN_ROUTES = [Registry::ROOT, 'menu', Registry::ROOT.' ', Registry::STAFF_ROOT.' '];
@@ -39,12 +41,13 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, messages?: callable, characters?: callable, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
         $this->logger = $logger;
         $this->prefix = (string) ($services['prefix'] ?? '!');
+        $this->servers = array_map('strval', (array) ($services['servers'] ?? []));
         $this->messages = \Closure::fromCallable($services['messages'] ?? [self::class, 'hubMessage']);
         $this->registry = new Registry();
         $this->gate = new Gate($hasRank);
@@ -150,6 +153,19 @@ final class CommandService
      *
      * @return PromiseInterface<?string>
      */
+    /** @return array<string, string> Game server key => name, Civ13 and SS14. */
+    public static function serverNames(\Civ13\Civ13 $civ13): array
+    {
+        $names = [];
+        foreach ([...array_values($civ13->enabled_gameservers ?? []), ...array_values($civ13->civ14_enabled_gameservers ?? [])] as $server) {
+            if (isset($server->key)) {
+                $names[(string) $server->key] = (string) ($server->name ?? $server->key);
+            }
+        }
+
+        return $names;
+    }
+
     public static function groupRoot(\Civ13\Civ13 $civ13): PromiseInterface
     {
         $files = [];
@@ -186,6 +202,7 @@ final class CommandService
                     }
                 },
                 'prefix' => $civ13->command_symbol,
+                'servers' => self::serverNames($civ13),
                 'characters' => fn (string $discordId): PromiseInterface => self::charactersFor($civ13, $discordId),
                 'world' => fn (): PromiseInterface => self::groupRoot($civ13)->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null),
                 'boards' => new \Civ13\World\WorkBoards($bridge, fn (string $id): PromiseInterface => self::charactersFor($civ13, $id)),
@@ -306,7 +323,7 @@ final class CommandService
         $added = 0;
         foreach ($table['handlers'] ?? [] as $endpoint => $callback) {
             $endpoint = (string) $endpoint;
-            if (in_array($endpoint, self::OWN_ROUTES, true) || ! is_callable($callback) || isset($seen[$id = spl_object_id((object) $callback)])) {
+            if (in_array($endpoint, self::OWN_ROUTES, true) || in_array($endpoint, Legacy\Catalog::HIDDEN, true) || ! is_callable($callback) || isset($seen[$id = spl_object_id((object) $callback)])) {
                 continue;
             }
             $seen[$id] = true;
@@ -317,6 +334,7 @@ final class CommandService
                 (string) ($table['descriptions'][$endpoint] ?? ''),
                 $this->prefix,
                 $this->messages,
+                $this->servers,
             );
             if ($this->registry->get(Registry::key($action))) {
                 continue; // two names that slug the same; the first one wins

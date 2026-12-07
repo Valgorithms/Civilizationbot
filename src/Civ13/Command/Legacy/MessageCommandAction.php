@@ -36,11 +36,14 @@ final class MessageCommandAction extends BaseAction implements HubOnly
 
     private \Closure $callback;
     private \Closure $messages;
+    /** @var ?array{0: string, 1: string, 2: ?array{0: string, 1: bool}} What {@see Catalog} says about it. */
+    private ?array $entry;
 
     /**
      * @param callable(\Discord\Parts\Channel\Message, string, array): mixed $callback The registered message command.
      * @param list<string>                                                $ranks    Its rank list, as the message handler checks it.
      * @param callable(Invocation, string): HubMessage                     $messages Builds the stand-in message for a click.
+     * @param array<string, string>                                        $servers  Game server key => name, to name per-server commands.
      */
     public function __construct(
         private readonly string $endpoint,
@@ -49,9 +52,11 @@ final class MessageCommandAction extends BaseAction implements HubOnly
         private readonly string $about,
         private readonly string $prefix,
         callable $messages,
+        array $servers = [],
     ) {
         $this->callback = \Closure::fromCallable($callback);
         $this->messages = \Closure::fromCallable($messages);
+        $this->entry = Catalog::describe($endpoint, $servers);
     }
 
     /** The path segment for an endpoint: Discord-safe, at most 32 characters. */
@@ -78,24 +83,32 @@ final class MessageCommandAction extends BaseAction implements HubOnly
 
     public function label(): string
     {
-        return Reply::clip($this->prefix.$this->endpoint, 45);
+        return Reply::clip($this->entry[0] ?? Catalog::humanize($this->endpoint), 45);
     }
 
     public function description(): string
     {
-        $about = trim(preg_replace('/\s+/', ' ', strip_tags($this->about)));
+        $about = $this->entry[1] ?? trim(preg_replace('/\s+/', ' ', strip_tags($this->about)));
 
-        return Reply::clip($about !== '' ? $about : 'Runs `'.$this->prefix.$this->endpoint.'`', Registry::MAX_DESCRIPTION);
+        return Reply::clip($about !== '' ? $about : 'Older command; type it as `'.$this->usage().'`.', Registry::MAX_DESCRIPTION);
     }
 
     public function params(): array
     {
-        return [Param::string('text', 'Anything you would type after the command; leave empty if none', false, 1000)];
+        if ($this->entry === null) {
+            return [Param::string('text', 'Anything you would type after the command; leave empty if none', false, 1000)];
+        }
+        if ($this->entry[2] === null) {
+            return [];
+        }
+        [$hint, $required] = $this->entry[2];
+
+        return [Param::string('text', $hint, $required, 1000)];
     }
 
     public function usage(): string
     {
-        return $this->prefix.$this->endpoint;
+        return Catalog::typed($this->prefix, $this->endpoint);
     }
 
     public function ranks(): array
