@@ -39,6 +39,7 @@ DreamDaemon itself.
 | `<key>kill`, panel Kill | `stop --region=<id>` (or `kill`, see above), announced in OOC first |
 | `<key>restart`, panel Restart, `/restart_server` | `restart --region=<id>`, announced in OOC first |
 | `<key>update` | `update --region=<id>` |
+| `<key>deploy` (TDM: `tdmdeploy`) | `group_deploy.py start` after a one-use confirmation; see below |
 | `<key>hoststatus` | `status --region=<id>`: region name, port, world ready, players, last action, map |
 | `<key>activity` (Ambassador, Admin) | none: reads `<group root>/player-activity-weekly.json` from the server's `region_group` |
 | `<key>karma <ckey>` (Ambassador, Admin) | none: reads `<group root>/shared-records/karma/<ckey>.json` from the server's `region_group` |
@@ -58,6 +59,54 @@ start, stop, restart and update are accepted within seconds and finish in the
 script's detached worker; `hoststatus` shows progress. The bot runs as the same
 user as the group (`civ13`), so no sudo is involved. Roles are the same as for
 [gaia_host](gaia-host.md).
+
+## Bot restarts never take a world down (`systemd_scope`)
+
+`nohup`, `disown` and new sessions do not leave a systemd cgroup. When the bot
+runs as `civilizationbot.service` (`KillMode=control-group`), anything it starts
+stays in its cgroup, so a crash or `systemctl restart civilizationbot` would end
+a `shard_group.py` action worker halfway (a restart that stopped the world but
+never started it) and any world that worker had started. With
+
+```php
+'systemd_scope' => 'auto', // or 'system' (bot runs as root), 'user', '' (off)
+```
+
+in a `shard_group` or `deploy` block, the bot runs the script through
+`systemd-run --scope`, so the script, its workers and the worlds they start live
+in a scope of their own. `auto` uses the system manager as root, else the bot
+user's own manager when it runs (`/run/user/<uid>/systemd`), else no scope with
+a warning in the log. civ13.com's TDM sets `auto`; the bot runs there as `civ13`,
+so the user manager must keep running without a login: `sudo loginctl
+enable-linger civ13` once. Set the group's own
+`systemd_scope` in `tdm.json` too, so every world gets a scope of its own.
+
+## One-step deploy (`tdmdeploy`)
+
+`tdmdeploy` (Ambassador, verified BYOND account) does the manual TDM update in
+one go through Civ13's `scripts/shard-group/group_deploy.py`:
+
+1. refuse when the checkout (`repository` in `tdm.json`) has local changes;
+2. `git pull --ff-only` (refused when it has diverged);
+3. restart `civ13-tdm-host.service` only when `scripts/` changed;
+4. `restart` every region except `GATEWAY` ones with the freshly pulled script;
+5. wait for each restart to report `done` or `failed`.
+
+The first `tdmdeploy` explains this and gives a code; `tdmdeploy confirm <code>`
+from the same person within 60 seconds starts it. The bot posts each step in the
+channel. The deploy runs in its own scope, so a bot restart only stops the
+posts: `tdmdeploy status` reads `<root>/.deploy/status.json` any time. One
+deploy runs at a time; `tdmdeploy cancel` drops a pending confirmation.
+
+When the bot does not run as root, the host service restart needs exactly this
+sudoers rule for the bot's user (`visudo -f /etc/sudoers.d/civ13-tdm-deploy`):
+
+```sudoers
+civ13 ALL=(root) NOPASSWD: /usr/bin/systemctl restart civ13-tdm-host.service
+```
+
+`tdmdeploy` refuses until the TDM checkout has `group_deploy.py` (Civ13 PR
+that adds it, pulled once by hand).
 
 ## Following the front door (`follow_front_door`)
 

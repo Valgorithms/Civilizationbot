@@ -462,6 +462,10 @@ if (is_file($tdm_group)) {
         'config' => $tdm_group,
         'region' => $region,
         'kill' => 'stop', // save if the world saves, then stop; 'kill' forces it down without saving
+        // Run shard_group.py in a systemd scope of its own: its action workers (and any world they start) then
+        // live outside the bot's cgroup, so a bot crash or `systemctl restart civilizationbot` cannot end a
+        // restart halfway or take a world down. "auto": system scope as root, else the bot user's manager.
+        'systemd_scope' => 'auto',
     ];
     unset($civ13_server_settings['tdm']['systemd']);
     // "tdm" is the group's front door, the world on port 1714 that posts to /webhook/tdm: the Barracks, or the
@@ -475,6 +479,16 @@ if (is_file($tdm_group)) {
     }
     $civ13_server_settings['tdm']['shard_group'] = $tdm_shard_group(basename($tdm_front['basedir']));
     $civ13_server_settings['tdm']['region_group'] = $tdm_group; // the player-count channel counts every region
+    // tdmdeploy (docs/shard-group.md): pull the checkout, restart civ13-tdm-host when its scripts changed, then
+    // restart every region but the gateway, all through Civ13's group_deploy.py in a scope outside the bot.
+    $civ13_server_settings['tdm']['deploy'] = [
+        'enabled' => true,
+        'python' => '/usr/bin/python3',
+        'script' => $tdm_script === '' ? '' : dirname($tdm_script).'/group_deploy.py', // missing until Civ13 ships it: tdmdeploy refuses
+        'config' => $tdm_group,
+        'host_unit' => 'civ13-tdm-host.service',
+        'systemd_scope' => 'auto',
+    ];
     // Battle posts to /webhook/tdmbattle and shares the TDM channels. It never renames the player-count channel
     // (the front door counts it) but keeps its own round embed there; Discord OOC goes to the front door only,
     // which shares it with the other worlds in game (Civ13 region OOC).
@@ -489,6 +503,7 @@ if (is_file($tdm_group)) {
     // Battle keeps the inherited TDM Play link, so its round embed in the TDM channel enters through the front door
     // too; the aggregate status skips shards (shard_of), so it still shows one TDM button.
     unset($civ13_server_settings['tdmbattle']['region_group']);
+    unset($civ13_server_settings['tdmbattle']['deploy']); // one group deploy: tdmdeploy
 }
 foreach ($civ13_server_settings as $key => $value) {
     $civ13_server_settings[$key]['key'] = $key;

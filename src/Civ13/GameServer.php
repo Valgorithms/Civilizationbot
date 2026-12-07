@@ -103,6 +103,10 @@ class GameServer
     private bool $launcherManagementRequired = false;
     /** Host script control: gaia_host.py for a scheduled-task host, or shard_group.py for one region of a shard group. */
     private \Civ13\Local\GaiaHostControl|\Civ13\Local\ShardRegionControl|null $gaiaHost = null;
+    /** One-step group deploy (`<key>deploy`), when configured and usable. */
+    public ?\Civ13\Local\GroupDeployControl $deploy = null;
+    /** Why a configured deploy is unusable; `<key>deploy` then refuses with it. */
+    public ?string $deployUnavailable = null;
     /** Set when shard_group is configured but unusable: host controls then refuse instead of launching DreamDaemon. */
     private ?string $hostUnavailable = null;
     /** shard_group "kill" action for Kill: "stop" (save if the world saves, then stop) or "kill" (forced, no save). */
@@ -255,7 +259,7 @@ class GameServer
                 if (!in_array($shard['kill'] ?? 'stop', ['stop', 'kill'], true)) { throw new \InvalidArgumentException('shard_group kill must be stop or kill'); }
                 $this->shardKillAction = $shard['kill'] ?? 'stop';
                 $this->gaiaHost = new \Civ13\Local\ShardRegionControl($shard['python'] ?? '', $shard['script'] ?? '', $shard['config'] ?? '', (string) ($shard['region'] ?? ''),
-                    new \Civ13\Local\AsyncProcess($this->loop, $shard['temporary_directory'] ?? sys_get_temp_dir()));
+                    $this->hostExecutor($shard));
             } catch (\InvalidArgumentException $error) {
                 // Never fall back to launching DreamDaemon beside the group's host: refuse host controls instead.
                 $this->logger->error("GameServer {$options['key']} shard_group control unavailable: {$error->getMessage()}");
@@ -268,9 +272,20 @@ class GameServer
             try {
                 $this->launcherManagement = new \Civ13\Local\LauncherManagement((array) $shard['management'], (string) ($shard['python'] ?? ''), (string) ($shard['script'] ?? ''),
                     (string) ($shard['config'] ?? ''), (string) ($shard['region'] ?? ''),
-                    new \Civ13\Local\AsyncProcess($this->loop, $shard['temporary_directory'] ?? sys_get_temp_dir()), null, "{$this->key}manage");
+                    $this->hostExecutor($shard), null, "{$this->key}manage");
             } catch (\InvalidArgumentException|\TypeError $error) {
                 $this->logger->error("GameServer {$this->key}: launcher management configuration invalid; new controls remain disabled.");
+            }
+        }
+        if (($options['deploy']['enabled'] ?? false) === true) {
+            // One-step group deploy through Civ13's scripts/shard-group/group_deploy.py (docs/shard-group.md, tdmdeploy).
+            $deploy = $options['deploy'];
+            try {
+                $this->deploy = new \Civ13\Local\GroupDeployControl((string) ($deploy['python'] ?? ''), (string) ($deploy['script'] ?? ''), (string) ($deploy['config'] ?? ''),
+                    isset($deploy['host_unit']) ? (string) $deploy['host_unit'] : null, $this->hostExecutor($deploy));
+            } catch (\InvalidArgumentException $error) {
+                $this->logger->error("GameServer {$this->key} deploy unavailable: {$error->getMessage()}");
+                $this->deployUnavailable = $error->getMessage();
             }
         }
         if (is_string($options['shard_of'] ?? null) && $options['shard_of'] !== '' && $options['shard_of'] !== $options['key']) {
@@ -1218,6 +1233,20 @@ class GameServer
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost === null) { return reject(new \RuntimeException('Updating is only available for a gaia_host or shard_group server')); }
         return $this->gaiaHostRequest('update', $message);
+    }
+    /**
+     * The executor for a host script (shard_group.py, group_deploy.py). With `systemd_scope` set it runs the
+     * script in a systemd scope of its own, so the workers and worlds it leaves running are outside the bot's
+     * cgroup: a bot crash or restart then cannot end an action halfway or take a world down.
+     */
+    private function hostExecutor(array $settings): callable
+    {
+        $scope = \Civ13\Local\SystemdScope::create((string) ($settings['systemd_scope'] ?? ''), $settings['runtime_dir'] ?? null);
+        if ($scope === null && in_array($settings['systemd_scope'] ?? '', ['auto', 'system', 'user'], true)) {
+            $this->logger->warning("GameServer {$this->key}: no systemd scope is available, so host script workers stay in the bot's cgroup and a bot restart can end them.");
+        }
+        return \Civ13\Local\SystemdScope::executor(
+            new \Civ13\Local\AsyncProcess($this->loop, $settings['temporary_directory'] ?? sys_get_temp_dir(), null, $scope === null ? 8 : 16), $scope);
     }
     /** Read-only host status line (scheduled-task hosts only). */
     public function HostStatus(): PromiseInterface
