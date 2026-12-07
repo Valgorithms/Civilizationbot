@@ -86,7 +86,25 @@ final class WorkOrders extends BaseAction
             return resolve($refusal);
         }
 
+        $value = $invocation->arg('value');
+        if (is_string($value) && str_starts_with($value, 'w-')) {
+            return $this->wake($invocation->userId, substr($value, 2));
+        }
+
         return $this->boards->load($invocation->userId)->then(fn (array $found) => self::card($found));
+    }
+
+    /** The Wake button: wakes a suspended land where the caller has a character, then shows the boards. */
+    private function wake(string $userId, string $regionId): PromiseInterface
+    {
+        return $this->boards->wake($userId, $regionId)->then(
+            fn (array $woke) => $this->boards->load($userId, $woke['region'])->then(fn (array $found) => self::card($found, $woke['awake']
+                ? self::escape($woke['land']).' is awake.'
+                : self::escape($woke['land'])." is still waking. Press Refresh in a minute.")),
+            fn (\Throwable $e) => $e instanceof \InvalidArgumentException || ($e instanceof AgentBridgeError && $e->code_name === 'refused')
+                ? Reply::error($e->getMessage())
+                : Reply::error("The host didn't answer, so the land may still be asleep. Try again in a moment.")
+        );
     }
 
     /** A game refusal names its reason; a lost reply may still have been applied. */
@@ -125,11 +143,15 @@ final class WorkOrders extends BaseAction
         if (! $found['boards']) {
             $container->addComponent(TextDisplay::new(self::NO_BOARDS));
         }
+        [$sleepText, $wakeRow] = self::sleepingLands($found['sleeping'] ?? []);
+        if ($sleepText !== null) {
+            $container->addComponent(TextDisplay::new($sleepText));
+        }
         $silent = $found['unreachable'] ? Reply::clip('-# No answer from '.implode(', ', array_map([self::class, 'escape'], $found['unreachable'])).'.', 300) : null;
         // Every fixed line is counted first; boards share what is left.
         $budget = self::TEXT_BUDGET - mb_strlen('## Work orders') - mb_strlen(self::FOOTER) - 80
             - ($notice !== null ? mb_strlen(Reply::clip($notice, 500)) : 0) - ($silent !== null ? mb_strlen($silent) : 0)
-            - (! $found['boards'] ? mb_strlen(self::NO_BOARDS) : 0);
+            - (! $found['boards'] ? mb_strlen(self::NO_BOARDS) : 0) - ($sleepText !== null ? mb_strlen($sleepText) : 0);
         $omitted = 0;
         $cancel = StringSelect::new(CustomId::pick(WorkOrderCancel::KEY))->setPlaceholder('Cancel an order and refund its coins');
         $cancellable = 0;
@@ -169,11 +191,43 @@ final class WorkOrders extends BaseAction
             $buttons->addComponent(Button::new(Button::STYLE_PRIMARY, CustomId::run(WorkOrderPost::KEY))->setLabel('Post an order'));
         }
         $components[] = $buttons;
+        if ($wakeRow !== null) {
+            $components[] = $wakeRow;
+        }
         if ($cancellable) {
             $components[] = ActionRow::new()->addComponent($cancel);
         }
 
         return Reply::v2($components);
+    }
+
+    /**
+     * Lines and Wake buttons for sleeping lands where the caller has a character.
+     * Only a land suspended in memory can be woken; one shut down to disk cannot.
+     *
+     * @param  list<array{region: string, land: string, cold: bool}> $sleeping
+     * @return array{0: ?string, 1: ?ActionRow}
+     */
+    public static function sleepingLands(array $sleeping): array
+    {
+        if (! $sleeping) {
+            return [null, null];
+        }
+        $lines = [];
+        $row = ActionRow::new();
+        foreach (array_slice($sleeping, 0, 5) as $land) {
+            $name = self::escape($land['land']);
+            if ($land['cold']) {
+                $lines[] = "$name is shut down. It starts again when someone travels there in game.";
+                continue;
+            }
+            $lines[] = "$name is asleep. Wake it to see your boards there.";
+            if (CustomId::validValue('w-'.$land['region'])) {
+                $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(self::KEY, 'w-'.$land['region']))->setLabel(Reply::clip('Wake '.$land['land'], 80)));
+            }
+        }
+
+        return [Reply::clip("-# ".implode("\n-# ", $lines), 600), $row->getComponents() ? $row : null];
     }
 
     public static function orderLine(array $order): string

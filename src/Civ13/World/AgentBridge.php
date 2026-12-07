@@ -66,13 +66,119 @@ final class AgentBridge
      */
     public function regions(): PromiseInterface
     {
-        return ($this->root)()->then(function (?string $root) {
-            if (! $root) {
-                return [];
+        return $this->snapshot()->then(fn ($snapshot) => $snapshot === null ? [] : self::awake($snapshot, time()));
+    }
+
+    /**
+     * The host status snapshot as written by the host service, or null.
+     *
+     * @return PromiseInterface<mixed>
+     */
+    public function snapshot(): PromiseInterface
+    {
+        return ($this->root)()->then(fn (?string $root) => $root ? FileReader::json(rtrim($root, '/\\').'/'.WorldStatus::FILE, 8388608) : null);
+    }
+
+    /**
+     * Lands that sleep now, by id: `cold` ones were shut down to disk and are
+     * never started from Discord; the rest are suspended in memory.
+     *
+     * @return array<string, array{name: string, port: int, cold: bool}>
+     */
+    public static function sleeping(mixed $snapshot, int $now): array
+    {
+        $world = WorldStatus::parse($snapshot, $now);
+        if (! $world || ! $world['fresh']) {
+            return [];
+        }
+        $found = [];
+        foreach ($world['regions'] as $id => $region) {
+            $entry = $snapshot['status']['regions'][$id] ?? [];
+            $state = $entry['state'] ?? null;
+            $port = $entry['port'] ?? null;
+            if (in_array($state, ['asleep', 'cold'], true) && empty($entry['keep_down']) && is_int($port) && $port > 0 && $port < 65536) {
+                $found[$id] = ['name' => $region['name'], 'port' => $port, 'cold' => $state === 'cold'];
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Asks the host's doorman how the world on $port is now.
+     *
+     * @return PromiseInterface<array{state: string, cold: bool}>
+     */
+    public function hostState(string $regionId, int $port): PromiseInterface
+    {
+        return $this->doorman($regionId, 'host_status=1')->then(function (array $reply) use ($port) {
+            foreach (is_array($reply['instances'] ?? null) ? $reply['instances'] : [] as $instance) {
+                if (is_array($instance) && ($instance['port'] ?? null) === $port && is_string($instance['state'] ?? null)) {
+                    return ['state' => $instance['state'], 'cold' => ($instance['cold'] ?? false) === true];
+                }
             }
 
-            return FileReader::json(rtrim($root, '/\\').'/'.WorldStatus::FILE, 8388608)->then(fn ($snapshot) => self::awake($snapshot, time()));
+            throw new AgentBridgeError('not_found', "The host doesn't know that land.");
         });
+    }
+
+    /**
+     * Asks the doorman to wake the world on $port. Callers check first that it
+     * is suspended, not cold: the doorman would also start a cold one.
+     *
+     * @return PromiseInterface<array> The doorman's reply.
+     */
+    public function wake(string $regionId, int $port): PromiseInterface
+    {
+        return $this->doorman($regionId, 'wake=1&port='.$port)->then(function (array $reply) {
+            if (($reply['ok'] ?? false) !== true) {
+                throw new AgentBridgeError('refused', match ($reply['error'] ?? null) {
+                    'low memory' => "The host doesn't have the memory to wake that land right now.",
+                    'byond signed out' => "The host can't wake lands right now.",
+                    default => "The host wouldn't wake that land.",
+                });
+            }
+
+            return $reply;
+        });
+    }
+
+    /** One doorman request; its address comes from the region's own settings and must be loopback. */
+    private function doorman(string $regionId, string $query): PromiseInterface
+    {
+        if (! WorldStatus::validId($regionId)) {
+            return reject(new \InvalidArgumentException('Unknown land'));
+        }
+
+        return ($this->root)()
+            ->then(fn (?string $root) => $root ? FileReader::json(rtrim($root, '/\\').'/'.$regionId.'/config/shard_region.json', 1048576) : null)
+            ->then(function ($settings) use ($query) {
+                $port = self::doormanPort($settings);
+                if ($port === null) {
+                    throw new AgentBridgeError('unconfigured', "The bot can't reach the host's doorman.");
+                }
+
+                return $this->topic($port, $query);
+            })
+            ->then(function (?string $reply) {
+                $decoded = is_string($reply) ? json_decode($reply, true) : null;
+                if (! is_array($decoded)) {
+                    throw new AgentBridgeError('no_reply', "The host didn't answer.");
+                }
+
+                return $decoded;
+            });
+    }
+
+    /** The doorman's loopback port from a region's shard_region.json, or null. */
+    public static function doormanPort(mixed $settings): ?int
+    {
+        $address = is_array($settings) ? ($settings['doorman'] ?? null) : null;
+        if (! is_string($address) || ! preg_match('/^127\.0\.0\.1:(\d{1,5})$/D', $address, $m) || (int) $m[1] < 1 || (int) $m[1] > 65535) {
+            return null;
+        }
+
+        return (int) $m[1];
     }
 
     /**
