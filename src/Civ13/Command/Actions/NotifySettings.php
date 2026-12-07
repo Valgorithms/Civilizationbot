@@ -28,7 +28,7 @@ use React\Promise\PromiseInterface;
 use function React\Promise\resolve;
 
 /**
- * `/civ notify settings`: turn each kind of DM about your own characters on
+ * `/civ notify settings`: turn each kind of notice about your own characters on
  * or off. Everything starts off. Private: the buttons toggle and re-draw.
  */
 final class NotifySettings extends BaseAction
@@ -57,7 +57,7 @@ final class NotifySettings extends BaseAction
 
     public function description(): string
     {
-        return 'Choose which DMs you get about your characters while you are away';
+        return 'Choose which notices you get about your characters while you are away';
     }
 
     public function tier(): Tier
@@ -96,7 +96,7 @@ final class NotifySettings extends BaseAction
         if ($notice !== null) {
             $container->addComponent(TextDisplay::new(Reply::clip($notice, 200)));
         }
-        $container->addComponent(TextDisplay::new('-# DMs about your own characters only, at most '.Notices::PER_HOUR.' an hour. Your Discord must be verified to your game account, and your DMs open to this server. Only you see this.'));
+        $container->addComponent(TextDisplay::new('-# Notices about your own characters only, at most '.Notices::PER_HOUR.' an hour, in your own private thread in #pers-mail that only you can see. Your Discord must be verified to your game account. Only you see this.'));
         $rows = [];
         $row = ActionRow::new();
         foreach (Notices::KINDS as $kind => [$label]) {

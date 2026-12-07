@@ -157,6 +157,7 @@ jobs:
       - run: php tests/local/command-registration-log.php vendor/autoload.php
       - run: php tests/local/character-autocomplete.php vendor/autoload.php
       - run: php tests/local/player-notices.php vendor/autoload.php
+      - run: php tests/local/notice-threads.php vendor/autoload.php
       - run: php tests/local/character-card.php vendor/autoload.php
       - run: php tests/local/god-role.php vendor/autoload.php
       - run: php tests/local/work-orders.php vendor/autoload.php

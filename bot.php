@@ -287,6 +287,7 @@ $options = [
         'parole_notif' => '977715818731294790', // #parole-notif (for login/logout notifications)
         'email' => '1225600172336353430', // #email
         'ban_appeals' => '1019718839749062687', #ban-appeals
+        'pers_mail' => '1579361638614573066', // #pers-mail: each player's private notice thread (/civ notify)
     ],
     'role_ids' => [ // The keys in this array must directly correspond to the expected role names and as defined in GameServer.php. Do not alter these keys unless you know what you are doing.
         /* Discord Staff Roles */

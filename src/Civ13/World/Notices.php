@@ -21,17 +21,19 @@ use Psr\Log\LoggerInterface;
 use React\Promise\PromiseInterface;
 
 use function React\Promise\all;
+use function React\Promise\reject;
 use function React\Promise\resolve;
 
 /**
- * Opt-in DMs about a player's own characters (Civ13 discord_notices.dm sends
- * a `player_notice` webhook). Everything is off until the player turns it on
- * with `/civ notify settings`. Only the verified owner of the character's
- * game account is ever told, and each player gets at most a few DMs an hour.
+ * Opt-in notices about a player's own characters (Civ13 discord_notices.dm
+ * sends a `player_notice` webhook). Everything is off until the player turns it
+ * on with `/civ notify settings`. Only the verified owner of the character's
+ * game account is ever told, in their own private thread (never a DM), and each
+ * player gets at most a few notices an hour.
  */
 final class Notices
 {
-    /** Kind => [toggle label, DM heading]. */
+    /** Kind => [toggle label, notice heading]. */
     public const KINDS = [
         'died' => ['Died while I was away', 'Your character died'],
         'hurt' => ['Hurt while I was away', 'Your character was hurt'],
@@ -63,7 +65,7 @@ final class Notices
      * @param array|null                          $prefs    Saved preferences, as written by `$save`.
      * @param callable(array): mixed              $save     Persists the preferences.
      * @param callable(string): list<string>      $accounts The Discord IDs verified to a game account (ckey or `d:<id>`).
-     * @param callable(string, MessageBuilder): mixed $send Sends a DM; may return a promise.
+     * @param callable(string, MessageBuilder): mixed $send Delivers to one person (their private notice thread); may return a promise.
      */
     public function __construct(?array $prefs, callable $save, callable $accounts, callable $send, ?callable $clock = null, private ?LoggerInterface $logger = null)
     {
@@ -88,6 +90,8 @@ final class Notices
             $saved = null; // never blocks booting: settings start empty
         }
 
+        $threads = NoticeThreads::forBot($civ13);
+
         return self::$bots[$civ13] = new self(
             $saved,
             fn (array $prefs) => $civ13->VarSave(self::FILE, $prefs),
@@ -103,7 +107,10 @@ final class Notices
 
                 return is_string($id) || is_int($id) ? [(string) $id] : [];
             },
-            fn (string $id, MessageBuilder $message): PromiseInterface => $civ13->discord->users->fetch($id)->then(fn ($user) => $user->sendMessage($message)),
+            // Never a DM: each player's notices go to their own private thread in #pers-mail.
+            function (string $id, MessageBuilder $message) use ($threads): PromiseInterface {
+                return $threads ? $threads->send($id, $message) : reject(new \RuntimeException('No notice channel (channel_ids.'.NoticeThreads::CHANNEL_KEY.') is configured.'));
+            },
             null,
             $civ13->logger
         );
@@ -152,7 +159,7 @@ final class Notices
     /**
      * Sends one game notice to each verified owner who wants it.
      *
-     * @return PromiseInterface<int> How many DMs were sent.
+     * @return PromiseInterface<int> How many notices were delivered.
      */
     public function deliver(array $notice): PromiseInterface
     {
@@ -167,7 +174,7 @@ final class Notices
                 continue;
             }
             try {
-                $sends[] = resolve(($this->send)($id, self::message($notice)))->then(fn () => 1, function (\Throwable $e) use ($notice) {
+                $sends[] = resolve(($this->send)($id, self::message($notice, $id)))->then(fn () => 1, function (\Throwable $e) use ($notice) {
                     $this->logger?->info("Notice `{$notice['kind']}` not delivered: {$e->getMessage()}");
 
                     return 0;
@@ -180,7 +187,7 @@ final class Notices
         return all($sends)->then(fn (array $sent) => array_sum($sent));
     }
 
-    /** At most PER_HOUR DMs an hour per person, and never the same text twice in REPEAT seconds. */
+    /** At most PER_HOUR notices an hour per person, and never the same text twice in REPEAT seconds. */
     private function allow(string $id, string $text, int $now): bool
     {
         $this->recent[$id] = array_values(array_filter($this->recent[$id] ?? [], fn (int $at) => $now - $at < 3600 && $at <= $now));
@@ -219,17 +226,20 @@ final class Notices
         return ['ckey' => $ckey, 'kind' => $kind, 'text' => mb_substr($text, 0, self::TEXT), 'land' => ($land !== '' ? $land : ($region !== '' ? $region : null)), 'character' => null];
     }
 
-    /** The DM: a small private card. */
-    public static function message(array $notice): MessageBuilder
+    /** The notice card, posted in the person's own private thread; it pings only them. */
+    public static function message(array $notice, ?string $mention = null): MessageBuilder
     {
         $heading = self::KINDS[$notice['kind']][1];
         $where = $notice['land'] ? " · {$notice['land']}" : '';
+        $container = Container::new()->setAccentColor(0x6b8e23);
+        if ($mention !== null && self::validId($mention)) {
+            $container->addComponent(TextDisplay::new("<@$mention>"));
+        }
+        $container->addComponent(TextDisplay::new("### $heading$where\n".self::escape($notice['text'])))
+            ->addComponent(TextDisplay::new('-# You get this because you turned it on. Change it with `/civ notify settings`.'));
 
-        return Reply::v2([
-            Container::new()->setAccentColor(0x6b8e23)
-                ->addComponent(TextDisplay::new("### $heading$where\n".self::escape($notice['text'])))
-                ->addComponent(TextDisplay::new('-# You get this because you turned it on. Change it with `/civ notify settings`.')),
-        ])->toMessage();
+        return Reply::v2([$container])->toMessage()
+            ->setAllowedMentions(['parse' => [], 'users' => $mention !== null && self::validId($mention) ? [$mention] : []]);
     }
 
     /** Game text as one plain line: no control characters or Markdown tricks. */
