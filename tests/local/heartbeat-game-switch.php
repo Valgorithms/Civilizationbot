@@ -150,6 +150,7 @@ namespace {
         check(($following['Map'] ?? null) === 'Fortress lobby', 'Fortress Mode status did not describe the lobby');
         check(($following['Online Players (3)'] ?? null) === "**Fortress lobby** (1): val\n**Fort 1** (2): urist, zon", 'Fortress Mode players were not listed by world: '.json_encode($following));
         check(Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '3', 'The player-count channel did not count Fortress Mode');
+        check($front->players === [], 'Fortress Mode players were fed to TDM moderation and staff presence');
         check(! array_key_exists($tdmRoot.'/battle', (new ReflectionProperty($front, 'shardHeartbeats'))->getValue($front)), 'Kept-down Battle was still watched');
 
         // The round embed shows Fortress Mode's live status, not the stored TDM round.
@@ -169,7 +170,7 @@ namespace {
         $front->generateServerstatusEmbed();
         file_put_contents($fortRoot.'/lobby/serverdata.txt', $ps13('503', 'val', 'Fortress lobby'));
         $slotDown = fields($front->generateServerstatusEmbed());
-        check($front->players === ['val'] && Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '1', 'A kept-down fort slot still counted its players: '.json_encode($slotDown));
+        check($front->players === [] && Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '1', 'A kept-down fort slot still counted its players: '.json_encode($slotDown));
         // A group file caught mid-write keeps the whole selection: still Fortress Mode, not the Barracks.
         $write($fortFile, $fort(false));
         file_put_contents($tdmFile, '{"root": ');

@@ -538,6 +538,10 @@ class GameServer
         // Moderation, staff presence and the player list cover every region, not only the front door,
         // which is an empty gateway once one holds the public port.
         $this->players = $this->shardHeartbeats ? self::rosterPlayers($this->worlds) : $worlds[0]['players'];
+        if ($this->following !== '') {
+            // The other game's players are shown, never fed to this server's moderation, bans or staff presence.
+            $this->players = [];
+        }
 
         return $status;
     }

@@ -174,6 +174,8 @@ The bot reads `keep_down` from the group file that names a server's region
   `GATEWAY`, else the mainland) is watched as the server's own world and its
   other regions as shards, under the field name `<name>: <alternate name>`.
   The round embed then shows that live status, never the server's stored round.
+  The other game's players are display only: they never enter this server's
+  player list, so TDM moderation, bans and staff presence ignore them.
   Pocket Stronghold worlds write a Civ13-format `serverdata.txt` for this
   (Pocket-Stronghold-13 `dwarfs/code/modules/hosting/serverdata.dm`).
 
