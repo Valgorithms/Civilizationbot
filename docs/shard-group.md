@@ -148,6 +148,35 @@ A region that belongs to another entry's group sets `'shard_of' => '<parent key>
 Game OOC from each world reaches Discord once: a world with its own webhook
 posts its own lines, and the parent only reposts lines from regions without one.
 
+## One game at a time (`alternate_group`)
+
+civ13.com runs TDM or Fortress Mode (Pocket Stronghold 13), never both: Civ13's
+`shard_group.py --config fortress.json switch-game --from tdm.json` sets
+`keep_down: true` on every region of the game it stops and starts the other.
+A stopped world leaves its last `serverdata.txt` behind, frozen.
+
+The bot reads `keep_down` from the group file that names a server's region
+(`region_group`, else `shard_group.config` with `shard_group.region`):
+
+- A kept-down world reads **Off** ("Kept down on purpose"), not "Stale
+  heartbeat", lists nobody online, and its player-count channel reads offline.
+- `alternate_group` names the other game's group file and display name:
+
+  ```php
+  'alternate_group' => ['config' => '/home/civ13/fortress.json', 'name' => 'Fortress Mode'],
+  ```
+
+  While every region of a `region_group` server's own group is kept down and the
+  alternate group has a world awake, that server's status and round embed show
+  the alternate group instead: its front door (the `PS13_LOBBY` region, else a
+  `GATEWAY`, else the mainland) is watched as the server's own world and its
+  other regions as shards, under the field name `<name>: <alternate name>`.
+  Pocket Stronghold worlds write a Civ13-format `serverdata.txt` for this
+  (Pocket-Stronghold-13 `dwarfs/code/modules/hosting/serverdata.dm`).
+
+`bot.php` sets it on `tdm`, and `tdmbattle` inherits it. Both group files are
+re-read when they change, so a switch needs no bot restart.
+
 ## Game side (each region's overlay `config.local.txt`)
 
 Use the same webhook key for both worlds and a different path for each:

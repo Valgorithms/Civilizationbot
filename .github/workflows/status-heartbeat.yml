@@ -11,6 +11,7 @@ on:
       - 'src/Civ13/RoundStartTimestamp.php'
       - 'src/Civ13/ServerHeartbeat.php'
       - 'src/Civ13/PlayercountChannel.php'
+      - 'src/Civ13/GameGroupSwitch.php'
       - 'src/Civ13/PortableProfile.php'
       - 'src/Civ13/RegionRoster.php'
       - 'src/Civ13/TownListing.php'
@@ -51,6 +52,8 @@ jobs:
       - run: php -l src/Civ13/PlayercountChannel.php
       - run: php tests/local/heartbeat.php
       - run: php tests/local/heartbeat-integration.php
+      - run: php -l src/Civ13/GameGroupSwitch.php
+      - run: php tests/local/heartbeat-game-switch.php
       - run: php tests/local/heartbeat-playercount.php
       - run: php -l src/Civ13/RegionRoster.php
       - run: php tests/local/heartbeat-roster.php

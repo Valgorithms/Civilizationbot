@@ -31,7 +31,8 @@ final class PlayercountChannel
                 foreach ($world['players'] as $ckey) {
                     $players[$ckey] = true;
                 }
-            } elseif ($world['state'] === 'unknown' && $world['reason'] !== ServerHeartbeat::MISSING) {
+            } elseif ($world['state'] === 'unknown' && $world['reason'] !== ServerHeartbeat::MISSING
+                && ! str_starts_with($world['reason'], GameGroupSwitch::KEPT_DOWN)) { // kept down on purpose: offline, not warming up
                 $waiting = true; // First reads after a bot or world start are only a baseline.
             }
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 // No Composer, Discord, game or bot bootstrap: group-wide player roster only.
 require __DIR__.'/../../src/Civ13/ServerHeartbeat.php';
+require __DIR__.'/../../src/Civ13/GameGroupSwitch.php';
 require __DIR__.'/../../src/Civ13/PlayercountChannel.php';
 require __DIR__.'/../../src/Civ13/RegionRoster.php';
 
