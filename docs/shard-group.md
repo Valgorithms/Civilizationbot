@@ -159,7 +159,9 @@ The bot reads `keep_down` from the group file that names a server's region
 (`region_group`, else `shard_group.config` with `shard_group.region`):
 
 - A kept-down world reads **Off** ("Kept down on purpose"), not "Stale
-  heartbeat", lists nobody online, and its player-count channel reads offline.
+  heartbeat", and counts nobody. Kept-down shard regions count nobody either;
+  awake ones beside it still count. A group with nothing awake reads offline.
+- A group file caught mid-write keeps the last good selection.
 - `alternate_group` names the other game's group file and display name:
 
   ```php
@@ -171,6 +173,7 @@ The bot reads `keep_down` from the group file that names a server's region
   the alternate group instead: its front door (the `PS13_LOBBY` region, else a
   `GATEWAY`, else the mainland) is watched as the server's own world and its
   other regions as shards, under the field name `<name>: <alternate name>`.
+  The round embed then shows that live status, never the server's stored round.
   Pocket Stronghold worlds write a Civ13-format `serverdata.txt` for this
   (Pocket-Stronghold-13 `dwarfs/code/modules/hosting/serverdata.dm`).
 
