@@ -212,6 +212,10 @@ class GameServer
     private string $alternateName = '';
     /** switch-game has kept this server's own world down on purpose (GameGroupSwitch). */
     private bool $keptDown = false;
+    /** While following the alternate group: its front door is kept down too. */
+    private bool $frontKeptDown = false;
+    /** @var array<string, true> Shard directories whose region is kept down: polled as Off, never counted. */
+    private array $keptDownShards = [];
     /** The alternate group has a world awake. */
     private bool $alternateAwake = false;
     /** While this server's whole group is kept down and the alternate runs: the alternate's name; else ''. */
@@ -505,26 +509,29 @@ class GameServer
             return ['state' => 'unknown', 'reason' => 'No enabled local heartbeat observation', 'age' => null, 'data' => null];
         }
         $this->loadRegionGroup();
-        if ($this->keptDown && $this->following === '') {
-            // switch-game stopped this world on purpose: its last record is frozen, not a hang.
-            $reason = GameGroupSwitch::KEPT_DOWN.($this->alternateAwake ? "; {$this->alternateName} is running instead" : '');
+        // switch-game (or a launcher keep_down) stopped this world on purpose: its last record is frozen, not a hang.
+        $off = $this->following !== '' ? $this->frontKeptDown : $this->keptDown;
+        if ($off) {
             $this->heartbeat = null; // a fresh baseline when it comes back
-            $this->shardStatus = $this->towns = [];
-            $this->roster = null; // nobody is online in a world that is off
-            $this->worlds = [['name' => $this->regionName !== '' ? $this->regionName : $this->name, 'state' => 'unknown', 'reason' => $reason, 'players' => []]];
-            $this->players = [];
-
-            return ['state' => 'unknown', 'reason' => $reason, 'age' => null, 'data' => null, 'kept_down' => true];
+            $status = self::keptDownStatus($this->following === '' && $this->alternateAwake ? "; {$this->alternateName} is running instead" : '');
+        } else {
+            $status = ($this->heartbeat ??= new ServerHeartbeat($this->heartbeatPath !== '' ? $this->heartbeatPath : $this->serverdata))->poll();
         }
-        $status = ($this->heartbeat ??= new ServerHeartbeat($this->heartbeatPath !== '' ? $this->heartbeatPath : $this->serverdata))->poll();
         $worlds = [['name' => $this->regionName !== '' ? $this->regionName : $this->name, 'state' => $status['state'], 'reason' => $status['reason'], 'players' => self::heartbeatPlayers($status)]];
         $this->towns = [$worlds[0]['name'] => TownListing::fromServerdata($status['data'])];
         // Shards share the 15-second poll so each heartbeat keeps its own progress evidence.
         $this->shardStatus = [];
         foreach ($this->shardHeartbeats as $directory => $heartbeat) {
-            $shard = $this->shardStatus[$directory] = $heartbeat->poll();
+            $shard = $this->shardStatus[$directory] = isset($this->keptDownShards[$directory]) ? self::keptDownStatus() : $heartbeat->poll();
             $worlds[] = ['name' => $this->shardNames[$directory] ?? self::regionLabel((string) $directory), 'state' => $shard['state'], 'reason' => $shard['reason'], 'players' => self::heartbeatPlayers($shard)];
             $this->towns[end($worlds)['name']] = TownListing::fromServerdata($shard['data']);
+        }
+        if ($off && ! $this->shardHeartbeats) {
+            $this->roster = null; // nobody is online in a lone world that is off
+            $this->worlds = $worlds;
+            $this->players = [];
+
+            return $status;
         }
         // One roster across the group: each ckey once, and a traveller between regions is not dropped.
         $this->worlds = ($this->roster ??= new RegionRoster())->observe($worlds, hrtime(true) / 1e9);
@@ -533,6 +540,12 @@ class GameServer
         $this->players = $this->shardHeartbeats ? self::rosterPlayers($this->worlds) : $worlds[0]['players'];
 
         return $status;
+    }
+
+    /** @return array{state:string, reason:string, age:null, data:null, kept_down:true} A world kept down on purpose. */
+    private static function keptDownStatus(string $detail = ''): array
+    {
+        return ['state' => 'unknown', 'reason' => GameGroupSwitch::KEPT_DOWN.$detail, 'age' => null, 'data' => null, 'kept_down' => true];
     }
 
     /** @return list<string> Distinct ckeys of the advancing worlds (and those between regions), in world order. */
@@ -594,26 +607,10 @@ class GameServer
         }
         $own = GameGroupSwitch::read($ownFile);
         $alternate = GameGroupSwitch::read($this->alternateGroupFile);
-        $this->alternateAwake = $alternate !== null && ! GameGroupSwitch::dormant($alternate);
-        $mine = $own === null ? null : ($this->ownRegionId !== '' ? GameGroupSwitch::region($own, $this->ownRegionId) : $this->ownRegion($own));
-        $this->keptDown = $mine !== null && GameGroupSwitch::keptDown($mine);
-        // A front door whose whole game is kept down shows the game that runs instead (its front door and worlds).
-        $follow = $this->keptDown && $this->regionGroupFile !== '' && $this->alternateAwake && GameGroupSwitch::dormant($own) ? $alternate : null;
-        $front = $follow === null ? null : GameGroupSwitch::frontDoor($follow);
-        $this->following = $front !== null ? $this->alternateName : '';
-        $path = $front !== null ? rtrim($follow['root'], '/\\').'/'.$front['id'].Civ13::serverdata : '';
-        if ($path !== $this->heartbeatPath) {
-            $this->heartbeatPath = $path;
-            $this->heartbeat = null; // a fresh baseline for the other file
-        }
-        if ($this->regionGroupFile === '') {
-            $this->regionGroupStamp = $stamp;
-
-            return;
-        }
-        $group = $front !== null ? $follow : $own;
-        if ($group === null) {
-            if ($this->regionGroupStamp === null) {
+        // A file that exists but does not read (mid-write, malformed) keeps the last good selection whole.
+        // A missing alternate file means this host has no other game.
+        if ($own === null || ($alternate === null && $this->alternateGroupFile !== '' && @is_file($this->alternateGroupFile))) {
+            if ($this->regionGroupStamp === null && $this->regionGroupFile !== '') {
                 $this->logger->warning("GameServer {$this->key}: region_group {$this->regionGroupFile} is unreadable; counting this world only.");
             }
             $this->regionGroupStamp = $stamp;
@@ -621,6 +618,24 @@ class GameServer
             return;
         }
         $this->regionGroupStamp = $stamp;
+        $this->alternateAwake = $alternate !== null && ! GameGroupSwitch::dormant($alternate);
+        $mine = $this->ownRegionId !== '' ? GameGroupSwitch::region($own, $this->ownRegionId) : $this->ownRegion($own);
+        $this->keptDown = $mine !== null && GameGroupSwitch::keptDown($mine);
+        // A front door whose whole game is kept down shows the game that runs instead (its front door and worlds).
+        $follow = $this->keptDown && $this->regionGroupFile !== '' && $this->alternateAwake && GameGroupSwitch::dormant($own) ? $alternate : null;
+        $front = $follow === null ? null : GameGroupSwitch::frontDoor($follow);
+        $this->following = $front !== null ? $this->alternateName : '';
+        $this->frontKeptDown = $front !== null && GameGroupSwitch::keptDown($front);
+        $path = $front !== null ? rtrim($follow['root'], '/\\').'/'.$front['id'].Civ13::serverdata : '';
+        if ($path !== $this->heartbeatPath) {
+            $this->heartbeatPath = $path;
+            $this->heartbeat = null; // a fresh baseline for the other file
+        }
+        if ($this->regionGroupFile === '') {
+            return;
+        }
+        $group = $front !== null ? $follow : $own;
+        $this->keptDownShards = [];
         $root = rtrim($group['root'], '/\\');
         $listed = [];
         $gateway = false;
@@ -647,11 +662,17 @@ class GameServer
             foreach (array_keys($this->shardHeartbeats) as $known) {
                 if (! isset($this->groupShards[$known]) && self::samePath((string) $known, $directory)) {
                     $this->shardNames[$known] = $name; // Also listed in `shards`: keep that heartbeat, name it.
+                    if (GameGroupSwitch::keptDown($region)) {
+                        $this->keptDownShards[$known] = true;
+                    }
 
                     continue 2;
                 }
             }
             $listed[$directory] = true;
+            if (GameGroupSwitch::keptDown($region)) {
+                $this->keptDownShards[$directory] = true;
+            }
             $this->shardNames[$directory] = $name;
             $this->shardHeartbeats[$directory] ??= new ServerHeartbeat($directory.Civ13::serverdata);
         }
@@ -1004,6 +1025,9 @@ class GameServer
     public function createCurrentRoundEmbedMessageBuilder(): ?MessageBuilder
     {
         $status = $this->refreshLocalServerStatus();
+        if ($this->following !== '') { // the other game's live status: this server's stored round is not its
+            return ($embed = $this->generateServerstatusEmbed()) ? $this->addPlayButton(Civ13::createBuilder()->addEmbed($embed)) : null;
+        }
         if (($display = $this->displayData($status)) === null) {
             return $this->addPlayButton(Civ13::createBuilder()->addEmbed($this->addRosterField($this->heartbeatEmbed($status))));
         }
@@ -2574,7 +2598,7 @@ class GameServer
     public function __toArray(): array
     {
         $array = get_object_vars($this);
-        unset($array['civ13'], $array['heartbeat'], $array['heartbeatPath'], $array['keptDown'], $array['alternateAwake'], $array['following'], $array['shardHeartbeats'], $array['worlds'], $array['shardNames'], $array['groupShards'], $array['regionGroupStamp'], $array['roster'], $array['shardStatus'], $array['mainlandDirectory']);
+        unset($array['civ13'], $array['heartbeat'], $array['heartbeatPath'], $array['keptDown'], $array['frontKeptDown'], $array['keptDownShards'], $array['alternateAwake'], $array['following'], $array['shardHeartbeats'], $array['worlds'], $array['shardNames'], $array['groupShards'], $array['regionGroupStamp'], $array['roster'], $array['shardStatus'], $array['mainlandDirectory']);
 
         return $array;
     }

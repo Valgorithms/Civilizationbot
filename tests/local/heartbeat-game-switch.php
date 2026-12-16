@@ -152,6 +152,45 @@ namespace {
         check(Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '3', 'The player-count channel did not count Fortress Mode');
         check(! array_key_exists($tdmRoot.'/battle', (new ReflectionProperty($front, 'shardHeartbeats'))->getValue($front)), 'Kept-down Battle was still watched');
 
+        // The round embed shows Fortress Mode's live status, not the stored TDM round.
+        (new ReflectionProperty($front, 'current_round'))->setValue($front, 'tdm-round-1');
+        (new ReflectionProperty($front, 'rounds'))->setValue($front, ['tdm-round-1' => ['start' => 1700000000, 'players' => ['old' => []]]]);
+        $roundWire = json_decode(json_encode($front->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
+        $roundFields = array_column($roundWire['embeds'][0]['fields'], 'value', 'name');
+        check(! isset($roundFields['Start']) && ! isset($roundFields['Participating Players (1)']) && ($roundFields['Map'] ?? null) === 'Fortress lobby', 'The round embed mixed a TDM round into Fortress Mode: '.json_encode($roundFields));
+        // A fort slot kept down in an awake group is Off and its frozen players are not counted.
+        $fortDown = $fort(false);
+        $fortDown['regions'][0]['keep_down'] = true;
+        $write($fortFile, $fortDown);
+        // (A player who was just in a stopping slot shows "between regions" for the roster's grace period; start fresh.)
+        (new ReflectionProperty($front, 'roster'))->setValue($front, null);
+        file_put_contents($fortRoot.'/lobby/serverdata.txt', $ps13('502', 'val', 'Fortress lobby'));
+        file_put_contents($fortRoot.'/fort1/serverdata.txt', $ps13('502', 'urist&zon', 'Boatmurdered'));
+        $front->generateServerstatusEmbed();
+        file_put_contents($fortRoot.'/lobby/serverdata.txt', $ps13('503', 'val', 'Fortress lobby'));
+        $slotDown = fields($front->generateServerstatusEmbed());
+        check($front->players === ['val'] && Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '1', 'A kept-down fort slot still counted its players: '.json_encode($slotDown));
+        // A group file caught mid-write keeps the whole selection: still Fortress Mode, not the Barracks.
+        $write($fortFile, $fort(false));
+        file_put_contents($tdmFile, '{"root": ');
+        touch($tdmFile, time() + 2000001);
+        file_put_contents($fortRoot.'/lobby/serverdata.txt', $ps13('504', 'val', 'Fortress lobby'));
+        $torn = fields($front->generateServerstatusEmbed());
+        check(isset($torn['Nomads: Fortress Mode']), 'A torn group file dropped the Fortress Mode selection: '.json_encode($torn));
+
+        // Only the Barracks kept down (a launcher keep_down): it reads Off, Battle's players still count.
+        $partial = $tdm(false);
+        $partial['regions'][0]['keep_down'] = true;
+        $write($tdmFile, $partial);
+        $write($fortFile, $fort(true));
+        (new ReflectionProperty($front, 'roster'))->setValue($front, null);
+        foreach (['200' => 700, '201' => 715] as $realtime => $now) {
+            file_put_contents($tdmRoot.'/battle/serverdata.txt', record((string) $realtime, 'fighter'));
+            $part = fields($front->generateServerstatusEmbed());
+        }
+        check(($part['Nomads'] ?? null) === 'Off' && $front->players === ['fighter'], 'A kept-down Barracks hid the awake Battle: '.json_encode($part));
+        check(Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '1', 'Battle players were not counted beside an Off Barracks');
+
         // Switch back: TDM runs, Fortress Mode is kept down. Battle and the Barracks are watched again.
         $write($tdmFile, $tdm(false));
         $write($fortFile, $fort(true));
