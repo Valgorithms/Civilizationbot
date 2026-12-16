@@ -490,6 +490,9 @@ if (is_file($tdm_group)) {
         'host_unit' => 'civ13-tdm-host.service',
         'systemd_scope' => 'auto',
     ];
+    // civ13.com runs one game at a time (Civ13 shard_group.py switch-game): while TDM is kept down, the TDM status
+    // shows Fortress Mode (its lobby and fortresses, Pocket Stronghold 13) and Battle reads Off, not a stale heartbeat.
+    $civ13_server_settings['tdm']['alternate_group'] = ['config' => '/home/civ13/fortress.json', 'name' => 'Fortress Mode'];
     // Battle posts to /webhook/tdmbattle and shares the TDM channels. It never renames the player-count channel
     // (the front door counts it) but keeps its own round embed there; Discord OOC goes to the front door only,
     // which shares it with the other worlds in game (Civ13 region OOC).

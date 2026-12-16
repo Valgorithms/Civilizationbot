@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 // No Composer, Discord, game or bot bootstrap: player-count channel naming only.
 require __DIR__.'/../../src/Civ13/ServerHeartbeat.php';
+require __DIR__.'/../../src/Civ13/GameGroupSwitch.php';
 require __DIR__.'/../../src/Civ13/PlayercountChannel.php';
 
 use Civ13\PlayercountChannel;
@@ -58,6 +59,8 @@ check(PlayercountChannel::label([$up('a'), $up('a', 'b')]) === '2', 'A ckey seen
 check(PlayercountChannel::label([$stale, $up('b')]) === '1', 'A down main world must not hide players in a running region');
 check(PlayercountChannel::label([$stale, $missing]) === 'offline', 'Every world down must read offline');
 check(PlayercountChannel::label([$stale, $waiting]) === null, 'A region still being baselined must not flip the name to offline');
+$keptDown = ['state' => 'unknown', 'reason' => Civ13\GameGroupSwitch::KEPT_DOWN.'; Fortress Mode is running instead', 'players' => []];
+check(PlayercountChannel::label([$keptDown]) === 'offline', 'A world switch-game kept down must read offline, not warming up');
 
 check(PlayercountChannel::rename('pers-unknown', 'offline') === 'pers-offline', 'Old unknown names must be replaced');
 check(PlayercountChannel::rename('pers-offline', 'offline') === null, 'An unchanged name must not be saved again');
