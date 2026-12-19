@@ -103,6 +103,30 @@ final class GameGroupSwitch
         return $regions[0] ?? null;
     }
 
+    /**
+     * The folders of a group's regions (<root>/<id>): every region, or only those not kept down.
+     *
+     * @return list<string>
+     */
+    public static function directories(array $group, bool $awakeOnly = false): array
+    {
+        $root = rtrim($group['root'], '/\\');
+        $directories = [];
+        foreach (self::regions($group) as $region) {
+            if (! $awakeOnly || ! self::keptDown($region)) {
+                $directories[] = $root.'/'.$region['id'];
+            }
+        }
+
+        return $directories;
+    }
+
+    /** The game a group runs: its `game` ("ps13" for Pocket Stronghold 13), else "civ13". */
+    public static function game(array $group): string
+    {
+        return is_string($group['game'] ?? null) && $group['game'] !== '' ? $group['game'] : 'civ13';
+    }
+
     /** Display name of a region: its `name`, else its id with a capital. */
     public static function name(array $region): string
     {

@@ -34,8 +34,8 @@ final class CoreRole extends Role {
 final class CoreServer extends GameServer {
     public bool $accepts = true;
     public array $said = [];
-    public function OOCMessage(string $message, string $sender): bool { $this->said[] = ['ooc', $message, $sender]; return $this->accepts; }
-    public function AdminMessage(string $message, string $sender): bool { $this->said[] = ['asay', $message, $sender]; return $this->accepts; }
+    public function OOCMessage(string $message, string $sender, ?array &$seen = null): bool { $this->said[] = ['ooc', $message, $sender]; return $this->accepts; }
+    public function AdminMessage(string $message, string $sender, ?array &$seen = null): bool { $this->said[] = ['asay', $message, $sender]; return $this->accepts; }
     public function DirectMessage(string $message, string $sender, string $recipient): bool { $this->said[] = ['dm', $message, $sender, $recipient]; return $this->accepts; }
 }
 final class CoreDiscord extends \Discord\Discord {

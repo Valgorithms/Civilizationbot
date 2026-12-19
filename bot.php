@@ -508,6 +508,27 @@ if (is_file($tdm_group)) {
     // too; the aggregate status skips shards (shard_of), so it still shows one TDM button.
     unset($civ13_server_settings['tdmbattle']['region_group']);
     unset($civ13_server_settings['tdmbattle']['deploy']); // one group deploy: tdmdeploy
+    // Fortress Mode (Pocket Stronghold 13, docs/shard-group.md): the lobby and every fortress slot post to
+    // /webhook/fortress and share the TDM channels, since civ13.com runs one game at a time. Discord chat in
+    // those channels reaches the fortress worlds through tdm while it shows Fortress Mode (alternate_group);
+    // this server's own chat and bans go to every fortress world (ipc_group). `fortresses` lists them.
+    $fortress_group = '/home/civ13/fortress.json';
+    if (is_file($fortress_group)) {
+        $fortress_front = \Civ13\PortableProfile::followFrontDoor(['region_group' => $fortress_group, 'basedir' => '/home/civ13/fortress/lobby']);
+        $civ13_server_settings['fortress'] = array_merge($civ13_server_settings['tdm'], [
+            'supported' => false, // hidden from the hub: TDM's status shows Fortress Mode while it runs
+            'name' => 'Fortress Mode',
+            'game' => 'ps13',
+            'port' => '1714',
+            'basedir' => $fortress_front['basedir'],
+            'ipc_group' => $fortress_group,
+            'shard_group' => array_merge($tdm_shard_group(basename($fortress_front['basedir'])), ['config' => $fortress_group]),
+            'shard_of' => 'tdm',
+            // Fortress chronicles and fortresses founded, woken and put to sleep; '' posts them in discussion.
+            'fortress_chronicle' => '1583978109504458883',
+        ]);
+        unset($civ13_server_settings['fortress']['region_group'], $civ13_server_settings['fortress']['deploy'], $civ13_server_settings['fortress']['alternate_group'], $civ13_server_settings['fortress']['admin_file']);
+    }
 }
 foreach ($civ13_server_settings as $key => $value) {
     $civ13_server_settings[$key]['key'] = $key;

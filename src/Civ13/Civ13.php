@@ -1451,7 +1451,13 @@ class Civ13
     public function OOCMessage(string $message, string $sender, string|int|null $server_key = null): bool
     {
         if (is_null($server_key)) {
-            return array_reduce($this->enabled_gameservers, fn ($carry, $server) => $server->OOCMessage($message, $sender) || $carry, false); // True when any server accepted it
+            $seen = []; // each world once, though two servers may write to it (docs/shard-group.md, Fortress Mode)
+            $sent = false;
+            foreach ($this->enabled_gameservers as $server) {
+                $sent = $server->OOCMessage($message, $sender, $seen) || $sent;
+            }
+
+            return $sent; // True when any server accepted it
         }
 
         return isset($this->enabled_gameservers[$server_key])
@@ -1469,7 +1475,13 @@ class Civ13
     public function AdminMessage(string $message, string $sender, string|int|null $server_key = null): bool
     {
         if (is_null($server_key)) {
-            return array_reduce($this->enabled_gameservers, fn ($carry, $server) => $server->AdminMessage($message, $sender) || $carry, false); // True when any server accepted it
+            $seen = [];
+            $sent = false;
+            foreach ($this->enabled_gameservers as $server) {
+                $sent = $server->AdminMessage($message, $sender, $seen) || $sent;
+            }
+
+            return $sent; // True when any server accepted it
         }
 
         return isset($this->enabled_gameservers[$server_key])

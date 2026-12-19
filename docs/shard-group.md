@@ -182,6 +182,49 @@ The bot reads `keep_down` from the group file that names a server's region
 `bot.php` sets it on `tdm`, and `tdmbattle` inherits it. Both group files are
 re-read when they change, so a switch needs no bot restart.
 
+## Fortress Mode server (`fortress`)
+
+When `/home/civ13/fortress.json` exists, `bot.php` adds a `fortress` server for
+Pocket Stronghold 13's Fortress Mode: `game => 'ps13'`, `shard_of => 'tdm'`
+(hidden from the hub, shares the TDM channels), its `basedir` the group's
+lobby (front door), host controls on the lobby (`fortresshost`,
+`fortressrestart`, `fortresshoststatus`), and:
+
+- **Webhooks.** The lobby and every fortress slot post to `/webhook/fortress`
+  (Pocket-Stronghold-13 `code/modules/webhooks/webhook.dm`): OOC, emotes,
+  asay, tickets and PMs, logins and logouts, altar notices and
+  `fortress_event`. A `fortress_event` is a fortress founded, woken or put
+  to sleep (posted at once) or a line of a running fortress's chronicle
+  (gathered for 60 seconds, then posted as one message of up to 15 lines).
+  They go to the server's `fortress_chronicle` channel, else its
+  `discussion` channel, without pings. Altar notices (`respawn_notice`) are
+  posted for Pocket Stronghold servers only, once per 5 minutes.
+- **Discord into the game.** Pocket Stronghold reads the same
+  `SQL/discord2*.txt` files as Civ13 (`dwarfs/code/modules/hosting/bot_bridge.dm`).
+  `ipc_group => fortress.json` sends this server's chat to every awake world
+  of the group and its bans and unbans to every world, awake or not.
+  While TDM shows Fortress Mode (`alternate_group`), TDM's Discord chat goes
+  to the awake fortress worlds instead of the kept-down Barracks; TDM's own
+  shutdown, restart and map notices stay with TDM. TDM's bans and unbans
+  always reach every fortress world too, so a player banned on one game is
+  banned on both. A message sent to every server reaches each world once.
+- **`fortresses`** (anyone) lists the lobby's fortresses from
+  `data/fortresses/<id>/fortress.json`: running, starting, waiting in line
+  (first come first served) and asleep, with leader, member count and
+  private. Whitelists, join requests and bans are never shown.
+
+The host gives every Pocket Stronghold world the bot link (Civ13
+`shard_group.py` writes the front door's `config.local.txt` bot lines into
+each PS13 region's `cfg/config.txt`):
+
+```
+WEBHOOK_ADDRESS http://127.0.0.1:<bot http port>/webhook/fortress
+WEBHOOK_KEY <the bot's WEBAPI_TOKEN>
+```
+
+`php tests/local/fortress-mode.php vendor/autoload.php` covers the routing,
+the events, the altar limit and the list.
+
 ## Game side (each region's overlay `config.local.txt`)
 
 Use the same webhook key for both worlds and a different path for each:
