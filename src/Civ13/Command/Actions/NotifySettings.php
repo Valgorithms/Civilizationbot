@@ -96,7 +96,7 @@ final class NotifySettings extends BaseAction
         if ($notice !== null) {
             $container->addComponent(TextDisplay::new(Reply::clip($notice, 200)));
         }
-        $container->addComponent(TextDisplay::new('-# Notices about your own characters only, at most '.Notices::PER_HOUR.' an hour, in your own private thread in #pers-mail that only you can see. Your Discord must be verified to your game account. Only you see this.'));
+        $container->addComponent(TextDisplay::new('-# Notices about your own characters only, at most '.Notices::PER_HOUR.' an hour, in your own private thread in #mail-pers that only you can see. Your Discord must be verified to your game account. Only you see this.'));
         $rows = [];
         $row = ActionRow::new();
         foreach (Notices::KINDS as $kind => [$label]) {
