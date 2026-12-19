@@ -881,7 +881,8 @@ class HttpServiceManager
     /** Ed25519 check of a Discord-signed request: signature over timestamp.body. */
     public static function validDiscordSignature(string $publicKeyHex, string $signatureHex, string $timestamp, string $body): bool
     {
-        if (strlen($body) > 262144 || !ctype_xdigit($publicKeyHex) || strlen($publicKeyHex) !== 64 || !ctype_xdigit($signatureHex) || strlen($signatureHex) !== 128 || $timestamp === '') {
+        // Fail closed where PHP lacks ext-sodium (some Windows builds): the route then answers 401.
+        if (!function_exists('sodium_crypto_sign_verify_detached') || strlen($body) > 262144 || !ctype_xdigit($publicKeyHex) || strlen($publicKeyHex) !== 64 || !ctype_xdigit($signatureHex) || strlen($signatureHex) !== 128 || $timestamp === '') {
             return false;
         }
         try {

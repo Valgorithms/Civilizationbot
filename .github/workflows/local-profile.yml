@@ -184,6 +184,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           tools: composer
+          extensions: sodium
           coverage: none
       - run: composer install --no-interaction --no-plugins --no-scripts --no-dev --prefer-dist --no-progress
       - run: php -d allow_url_fopen=0 -d disable_functions=fsockopen,pfsockopen,stream_socket_client,curl_exec,curl_multi_exec,socket_create,exec,shell_exec,system,passthru,proc_open,popen tests/local/admin-cache-sync.php vendor/autoload.php
