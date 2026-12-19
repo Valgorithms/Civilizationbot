@@ -957,18 +957,26 @@ class Civ13
      */
     public function resolveRoleIds(): void
     {
-        if (! $guild = $this->discord->guilds->get('id', $this->civ13_guild_id)) {
-            return;
-        }
-        $names = [];
-        foreach ($guild->roles as $role) {
-            $names[(string) $role->id] = (string) $role->name;
-        }
-        foreach (self::fallbackRoleIds($this->role_ids, $names) as $key => $id) {
-            if (($this->role_ids[$key] ?? null) !== $id) {
-                $this->logger->info("Role id for `$key` not found in the guild; using the role named `$key` ($id)");
-                $this->role_ids[$key] = $id;
+        try { // never blocks booting: on any problem the configured ids stay as they are
+            if (! $guild = $this->discord->guilds->get('id', $this->civ13_guild_id)) {
+                return;
             }
+            $roles = $guild->roles ?? null;
+            if (! is_iterable($roles)) {
+                return;
+            }
+            $names = [];
+            foreach ($roles as $role) {
+                $names[(string) $role->id] = (string) $role->name;
+            }
+            foreach (self::fallbackRoleIds($this->role_ids, $names) as $key => $id) {
+                if (($this->role_ids[$key] ?? null) !== $id) {
+                    $this->logger->info("Role id for `$key` not found in the guild; using the role named `$key` ($id)");
+                    $this->role_ids[$key] = $id;
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->logger->warning('Role name fallback skipped: ' . $e->getMessage());
         }
     }
 
