@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Notices go to each player's private thread in #pers-mail, never a DM:
+// Notices go to each player's private thread in #mail-pers, never a DM:
 // one thread per player (made once even when notices arrive together), the
 // player added to it, reused after a restart, and replaced once when Discord
 // refuses it. Doubles only: no bot bootstrap, Discord or network.
@@ -90,7 +90,7 @@ check((new NoticeThreads(['x' => 'y', $me => '12', $other => '900000000000000005
 // Without the channel configured there is no sender, so no DM fallback.
 $civ = (new ReflectionClass(\Civ13\Civ13::class))->newInstanceWithoutConstructor();
 $civ->channel_ids = [];
-check(NoticeThreads::forBot($civ) === null, 'no #pers-mail channel means no sender');
+check(NoticeThreads::forBot($civ) === null, 'no #mail-pers channel means no sender');
 $source = file_get_contents(__DIR__.'/../../src/Civ13/World/Notices.php');
 check(! str_contains($source, 'sendMessage') && ! str_contains($source, 'users->fetch'), 'notices never open a DM');
 

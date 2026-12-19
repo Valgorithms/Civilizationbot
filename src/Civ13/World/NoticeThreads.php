@@ -25,7 +25,7 @@ use function React\Promise\resolve;
 /**
  * Delivers game notices without DMs (Val, 2026-12-07: a bot that sends many
  * DMs can be flagged). Each player gets one private thread in the notice
- * channel (#pers-mail); the bot adds them to it and posts their notices there
+ * channel (#mail-pers); the bot adds them to it and posts their notices there
  * with a ping that reaches only them. Nobody else in the channel sees it.
  */
 final class NoticeThreads

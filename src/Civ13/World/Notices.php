@@ -107,7 +107,7 @@ final class Notices
 
                 return is_string($id) || is_int($id) ? [(string) $id] : [];
             },
-            // Never a DM: each player's notices go to their own private thread in #pers-mail.
+            // Never a DM: each player's notices go to their own private thread in #mail-pers.
             function (string $id, MessageBuilder $message) use ($threads): PromiseInterface {
                 return $threads ? $threads->send($id, $message) : reject(new \RuntimeException('No notice channel (channel_ids.'.NoticeThreads::CHANNEL_KEY.') is configured.'));
             },
