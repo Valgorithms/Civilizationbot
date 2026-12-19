@@ -499,6 +499,7 @@ if (is_file($tdm_group)) {
     $civ13_server_settings['tdmbattle'] = array_merge($civ13_server_settings['tdm'], [
         'supported' => false, // hidden from the hub
         'name' => 'TDM Battle',
+        'role_name' => 'TDM', // reuses the TDM role
         'port' => '1715',
         'basedir' => '/home/civ13/tdm/battle',
         'shard_group' => $tdm_shard_group('battle'),
@@ -518,6 +519,7 @@ if (is_file($tdm_group)) {
         $civ13_server_settings['fortress'] = array_merge($civ13_server_settings['tdm'], [
             'supported' => false, // hidden from the hub: TDM's status shows Fortress Mode while it runs
             'name' => 'Fortress Mode',
+            'role_id' => '1583982461757554769', // Fortress role (a copy of the TDM role)
             'game' => 'ps13',
             'port' => '1714',
             'basedir' => $fortress_front['basedir'],
