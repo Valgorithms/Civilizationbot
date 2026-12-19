@@ -1,0 +1,10 @@
+# CivilizationBot - Claude Code entry point
+
+Claude Code reads this file, not AGENTS.md, so it imports the shared guide.
+
+@AGENTS.md
+
+Repository skills live in `.agents/skills/<name>/SKILL.md` (listed in
+`.agents/skills/CATALOG.md`). Each matching `.claude/skills/<name>/SKILL.md` is
+a pointer so Claude Code can discover it; edit the `.agents` copy. A new skill
+needs both files.
