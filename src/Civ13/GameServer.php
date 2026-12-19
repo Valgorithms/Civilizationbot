@@ -460,12 +460,12 @@ class GameServer
         $this->logger->info('Added '.($this->enabled ? 'enabled' : 'disabled')." game server: {$this->name} ({$this->key})");
         $this->ready = true;
     }
-    /** Caches the guild role with id role_id, else the one named role_name (default: this server's name). */
+    /** Caches the guild role with id role_id, falling back to the one named role_name (default: this server's name). */
     private function __updateDiscordVariables()
     {
         if ($guild = $this->civ13->discord->guilds->get('id', $this->civ13->civ13_guild_id)) {
-            if (! $this->role = ($this->roleId !== '' ? $guild->roles->get('id', $this->roleId) : $guild->roles->get('name', $this->roleName))) {
-                $this->logger->error("Role not found for GameServer {$this->key} (".($this->roleId !== '' ? "role id {$this->roleId}" : "role name {$this->roleName}").").");
+            if (! $this->role = (($this->roleId !== '' ? $guild->roles->get('id', $this->roleId) : null) ?? $guild->roles->get('name', $this->roleName))) {
+                $this->logger->error("Role not found for GameServer {$this->key} (".($this->roleId !== '' ? "role id {$this->roleId} or " : '')."role name {$this->roleName}).");
             }
         }
     }

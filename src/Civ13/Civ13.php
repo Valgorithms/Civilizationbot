@@ -463,6 +463,7 @@ class Civ13
         $accessSync = $options['access_file_sync'];
         $this->discord->on('init', function (Discord $discord) use ($adminSync, $accessSync) {
             $this->ready = true;
+            $this->resolveRoleIds(); // before anything copies role_ids (admin and access sync)
             // Verifier's earlier init listener has assigned the read-only verifier by now.
             // Uses the existing configured read-only verification feed; activation remains explicit.
             if (($adminSync['enabled'] ?? false) !== false) {
@@ -947,6 +948,54 @@ class Civ13
         }
 
         return true;
+    }
+
+    /**
+     * Fills in role_ids from role names: a configured id the guild doesn't have (or an empty one) is replaced
+     * by the id of the guild role named like its key, compared without case. Downstream forks can then keep
+     * our keys and simply name their roles to match.
+     */
+    public function resolveRoleIds(): void
+    {
+        if (! $guild = $this->discord->guilds->get('id', $this->civ13_guild_id)) {
+            return;
+        }
+        $names = [];
+        foreach ($guild->roles as $role) {
+            $names[(string) $role->id] = (string) $role->name;
+        }
+        foreach (self::fallbackRoleIds($this->role_ids, $names) as $key => $id) {
+            if (($this->role_ids[$key] ?? null) !== $id) {
+                $this->logger->info("Role id for `$key` not found in the guild; using the role named `$key` ($id)");
+                $this->role_ids[$key] = $id;
+            }
+        }
+    }
+
+    /**
+     * Pure part of resolveRoleIds(): $roles maps guild role id => name. Ids the guild has are kept; any other
+     * key takes the id of a role whose name matches the key, ignoring case. Unmatched keys are left as they are.
+     *
+     * @param  array<string,string> $roleIds
+     * @param  array<string,string> $roles
+     * @return array<string,string>
+     */
+    public static function fallbackRoleIds(array $roleIds, array $roles): array
+    {
+        $byName = [];
+        foreach ($roles as $id => $name) {
+            $byName[mb_strtolower($name)] ??= (string) $id;
+        }
+        foreach ($roleIds as $key => $id) {
+            if (isset($roles[(string) $id])) {
+                continue;
+            }
+            if (isset($byName[mb_strtolower((string) $key)])) {
+                $roleIds[$key] = $byName[mb_strtolower((string) $key)];
+            }
+        }
+
+        return $roleIds;
     }
 
     /**

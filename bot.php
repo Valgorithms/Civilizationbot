@@ -520,6 +520,7 @@ if (is_file($tdm_group)) {
             'supported' => false, // hidden from the hub: TDM's status shows Fortress Mode while it runs
             'name' => 'Fortress Mode',
             'role_id' => '1583982461757554769', // Fortress role (a copy of the TDM role)
+            'role_name' => 'Fortress', // used when role_id isn't in the guild (downstream forks)
             'game' => 'ps13',
             'port' => '1714',
             'basedir' => $fortress_front['basedir'],
