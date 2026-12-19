@@ -212,6 +212,14 @@ $resolved = Civ13\Civ13::fallbackRoleIds(
     ['1' => 'Admin', '2' => 'verified', '3' => 'Round_Start', '4' => 'Other'],
 );
 check($resolved === ['Admin' => '1', 'Verified' => '2', 'round_start' => '3', 'Missing' => '5'], 'role ids must fall back to role names: ' . json_encode($resolved));
+// Through the bot: an empty placeholder is filled by name, and faction_ids follow a faction role that fell back.
+$civ = (new ReflectionClass(Civ13\Civ13::class))->newInstanceWithoutConstructor();
+$civ->logger = new Psr\Log\NullLogger();
+$civ->role_ids = ['Red Faction' => '10', 'Blue Faction' => '20', 'Admin' => '1'];
+$civ->unsetRoleKeys = ['Verified'];
+$civ->applyRoleNames(['1' => 'Admin', '21' => 'Blue Faction', '2' => 'Verified', '10' => 'Red Faction']);
+check($civ->role_ids === ['Red Faction' => '10', 'Blue Faction' => '21', 'Admin' => '1', 'Verified' => '2'], 'placeholders and missing ids must resolve by name: ' . json_encode($civ->role_ids));
+check($civ->faction_ids === ['10', '21'], 'faction_ids must follow resolved faction roles: ' . json_encode($civ->faction_ids));
 check(str_contains($source, "?? \$guild->roles->get('name', \$this->roleName)"), 'a server role id the guild lacks must fall back to role_name');
 
 echo "Fortress Mode checks passed\n";
