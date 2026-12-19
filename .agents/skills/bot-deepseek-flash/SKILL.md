@@ -46,10 +46,13 @@ you touch (commands, architecture, server compatibility or release).
 
 - `php tests/local/run.php` for dependency-free contracts, plus the
   `tests/local/*.php <vendor/autoload.php>` file the matching skill names.
-- `composer unit` (PHPUnit) when Composer dependencies are installed in your
-  worktree.
-- Never run `bot.php` or `local-bot.php`, load `.env`, register commands or
-  send a Discord message to test something.
+  These use temporary storage and injected effects.
+- Do not run `composer unit`: PHPUnit is not in the locked dependencies, and
+  its bootstrap (`tests/bootstrap.php`) loads `.env` when one is present.
+- Never start `bot.php` or `local-bot.php` yourself, load `.env`, register
+  commands or send a Discord message to test something. The only allowed
+  `local-bot.php` runs are the ones `tests/local/run.php` makes against its
+  own temporary, disabled profile.
 
 Never claim a check passed that you did not run; paste the last lines of its
 output into the PR.
