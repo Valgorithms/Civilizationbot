@@ -163,7 +163,8 @@ class Civ13
     /** Portable profile state directory; empty outside portable mode. */
     public string $portable_state_dir = '';
     /** @var array<string|null> */
-    public readonly array $faction_ids;
+    /** Faction role ids; rebuilt by resolveRoleIds() when a faction role falls back to its name. */
+    public array $faction_ids = [];
 
     public bool $ready = false;
     public ?\Civ13\Calendar\PublicCalendar $calendarSync = null;
@@ -265,6 +266,8 @@ class Civ13
     public array $ports = [];
     public array $channel_ids = [];
     public array $role_ids = [];
+    /** role_ids keys configured with an empty id: resolveRoleIds() fills them from role names when it can. */
+    public array $unsetRoleKeys = [];
     
     public array $tests = []; // Staff application test templates
     public bool $panic_bunker = false; // If true, the bot will server ban anyone who is not verified when they join the server
@@ -753,6 +756,11 @@ class Civ13
         }
 
         foreach ($options['role_ids'] as $key => $value) {
+            if ($value === '') { // a placeholder: resolveRoleIds() looks the role up by name
+                $this->unsetRoleKeys[] = (string) $key;
+                unset($options['role_ids'][$key]);
+                continue;
+            }
             if (! is_numeric($value)) {
                 $this->logger->warning("`$value` is not a valid role id!");
                 unset($options['role_ids'][$key]);
@@ -970,15 +978,27 @@ class Civ13
             foreach ($roles as $role) {
                 $names[(string) $role->id] = (string) $role->name;
             }
-            foreach (self::fallbackRoleIds($this->role_ids, $names) as $key => $id) {
-                if (($this->role_ids[$key] ?? null) !== $id) {
-                    $this->logger->info("Role id for `$key` not found in the guild; using the role named `$key` ($id)");
-                    $this->role_ids[$key] = $id;
-                }
-            }
+            $this->applyRoleNames($names);
         } catch (\Throwable $e) {
             $this->logger->warning('Role name fallback skipped: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Applies the guild's roles (id => name) to role_ids and the empty placeholders, then rebuilds faction_ids.
+     *
+     * @param array<string,string> $names
+     */
+    public function applyRoleNames(array $names): void
+    {
+        $wanted = $this->role_ids + array_fill_keys($this->unsetRoleKeys, '');
+        foreach (self::fallbackRoleIds($wanted, $names) as $key => $id) {
+            if ($id !== '' && ($this->role_ids[$key] ?? null) !== $id) {
+                $this->logger->info("Role id for `$key` not found in the guild; using the role named `$key` ($id)");
+                $this->role_ids[$key] = $id;
+            }
+        }
+        $this->faction_ids = array_values(array_filter(array_map(fn ($key) => $this->role_ids[$key] ?? null, Civ13::faction_teams)));
     }
 
     /**
