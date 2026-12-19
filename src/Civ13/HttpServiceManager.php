@@ -49,6 +49,9 @@ class HttpServiceManager
     private ?Directory $launcherDirectory = null;
     private ?GameReady $gameReady = null;
     private ?VoiceLobbies $voiceLobbies = null;
+    private ?Tickets $tickets = null;
+    private ?SocialLobbies $socialLobbies = null;
+    private bool $socialLobbiesTried = false;
     private ?TimerInterface $launcherDirectoryTimer = null;
     /** @var array<string, array{name: string, channel: string, lines: list<string>}> Chronicle lines waiting to be posted, by server and fortress. */
     private array $chronicleBuffer = [];
@@ -103,6 +106,7 @@ class HttpServiceManager
 
         $this->__generateEndpoints();
         $fn = function () {
+            $this->listenForTickets();
             //$this->logger->info('Populating HttpServer API whitelist...');
             //$this->__populateWhitelist(); // This is disabled for now because it takes >20 seconds.
             $this->webapi->listen($this->socket);
@@ -199,8 +203,13 @@ class HttpServiceManager
         $message = strip_tags(htmlspecialchars_decode(html_entity_decode($data['message'])));
         if ($message === '') { return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST); }
         if ($kind === 'me') { $message = '**__['.date('H:i:s').'] EMOTE__ '.$ckey.':** '.$message; }
-        $gameserver->gameChatWebhookRelay($message, $channel, $ckey, $kind === 'ooc')
+        $relay = fn () => $gameserver->gameChatWebhookRelay($message, $channel, $ckey, $kind === 'ooc')
             ->then(null, fn (\Throwable $error) => $this->logger->error('Structured chat relay failed: '.$error->getMessage()));
+        if ($kind === 'ooc' && ($lobbies = $this->socialLobbies()) && $lobbies->enabled($gameserver->key.':ooc')) {
+            $lobbies->send($gameserver->key.':ooc', strtolower(preg_replace('/[^A-Za-z0-9]/', '', $ckey)), $message, $relay);
+        } else {
+            $relay();
+        }
         return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
     }
 
@@ -239,7 +248,15 @@ class HttpServiceManager
         if ($kind === 'chat') {
             $message = strip_tags(htmlspecialchars_decode(html_entity_decode($data['message'])));
             if ($message === '') { return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST); }
-            $relay = $gameserver->gameChatWebhookRelay("**__{$time} LOBBY__ $ckey:** $message", $channel, $ckey, true);
+            $send = fn () => $gameserver->gameChatWebhookRelay("**__{$time} LOBBY__ $ckey:** $message", $channel, $ckey, true)
+                ->then(null, fn (\Throwable $error) => $this->logger->error('Lobby relay failed: '.$error->getMessage()));
+            if (($lobbies = $this->socialLobbies()) && $lobbies->enabled($gameserver->key.':lobby')) {
+                $lobbies->send($gameserver->key.':lobby', strtolower(preg_replace('/[^A-Za-z0-9]/', '', $ckey)), $message, $send);
+            } else {
+                $send();
+            }
+
+            return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
         } else {
             $name = self::lobbyMarkdownName($data['ckey']);
             $line = $kind === 'join_screen' ? "`{$time}` **{$name}** is on the join screen." : "`{$time}` **{$name}** entered the world.";
@@ -643,6 +660,238 @@ class HttpServiceManager
             : HttpResponse::plaintext($sealed)->withHeader('Content-Type', 'application/json');
     }
 
+    /**
+     * Admin help ticket events (Civ13 ahelp_tickets.dm): one private thread per ticket in the
+     * `tickets` channel. Without that channel the route accepts and ignores events, so the
+     * existing ahelp relay to the staff channel is the whole Discord side, as before.
+     */
+    public function handleTicketWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
+    {
+        $secret = $this->civ13->options['http_key'] ?? '';
+        $supplied = $request->getQueryParams()['key'] ?? null;
+        if (!is_string($secret) || $secret === '' || !is_string($supplied) || !hash_equals($secret, $supplied) || $gameserver->legacy_relay) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        if (!$event = Tickets::parse(self::decodeParamData($request))) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        if ($tickets = $this->tickets()) {
+            $tickets->event($gameserver->key, $event);
+        }
+
+        return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+    }
+
+    /** The ticket service, or null while no `tickets` channel is configured. */
+    private function tickets(): ?Tickets
+    {
+        if ($this->tickets !== null) {
+            return $this->tickets;
+        }
+        $channels = $this->civ13->channel_ids ?? [];
+        if (empty($channels['tickets'])) {
+            return null;
+        }
+        $http = $this->discord->getHttpClient();
+        $server = fn (string $key): ?GameServer => $this->civ13->enabled_gameservers[$key] ?? null;
+        $none = ['parse' => []];
+
+        return $this->tickets = new Tickets(
+            openThread: static fn (string $kind, string $name): PromiseInterface => $http->post(
+                \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_THREADS, ($kind === 'mhelp' && !empty($channels['mentor_tickets'])) ? $channels['mentor_tickets'] : $channels['tickets']),
+                ['name' => $name, 'type' => 12, 'invitable' => false, 'auto_archive_duration' => 1440]
+            )->then(static fn ($thread): string => (string) $thread->id),
+            post: static fn (string $thread, string $text): PromiseInterface => $http->post(
+                \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, $thread),
+                ['content' => mb_substr($text, 0, 2000), 'allowed_mentions' => $none]
+            ),
+            postCard: static fn (string $thread, string $handle, string $kind): PromiseInterface => $http->post(
+                \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, $thread),
+                self::ticketCard($handle, $kind)
+            ),
+            addMember: static fn (string $thread, string $user): PromiseInterface => $http->put(
+                \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::THREAD_MEMBER, $thread, $user)
+            ),
+            setClosed: static fn (string $thread, bool $closed): PromiseInterface => $http->patch(
+                \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::THREAD, $thread),
+                ['archived' => $closed, 'locked' => $closed]
+            ),
+            discordOf: function (string $ckey): ?string {
+                try {
+                    $item = isset($this->civ13->verifier) ? $this->civ13->verifier->get('ss13', $ckey) : null;
+                } catch (\Throwable) {
+                    return null;
+                }
+
+                return is_array($item) && isset($item['discord']) ? (string) $item['discord'] : null;
+            },
+            toPlayer: static fn (string $key, string $ckey, string $sender, string $text): bool => (bool) $server($key)?->DirectMessage($text, $sender, $ckey),
+            toStaff: static fn (string $key, string $sender, string $text): bool => (bool) $server($key)?->AdminMessage($text, $sender),
+            closeInGame: static fn (string $key, string $closer, string $ckey, string $how): bool => (bool) $server($key)?->TicketClose($closer, $ckey, $how),
+        );
+    }
+
+    /** The ticket's first message: a Components V2 card with claim and close buttons (custom IDs ticket:<action>:<handle>). */
+    public static function ticketCard(string $handle, string $kind): array
+    {
+        $button = static fn (string $action, string $label, int $style): array => ['type' => 2, 'style' => $style, 'label' => $label, 'custom_id' => "ticket:{$action}:{$handle}"];
+
+        return [
+            'flags' => 1 << 15, // IS_COMPONENTS_V2
+            'allowed_mentions' => ['parse' => []],
+            'components' => [[
+                'type' => 17, // Container
+                'components' => [
+                    ['type' => 10, 'content' => ($kind === 'mhelp' ? '### Mentor help' : '### Admin help')."\nReplies posted here reach the player in game. Close the ticket with a button when it is done."],
+                    ['type' => 1, 'components' => [
+                        $button('claim', 'Claim', 2),
+                        $button('resolved', 'Resolved', 3),
+                        $button('closed', 'Close', 2),
+                        $button('rejected', 'Reject', 4),
+                    ]],
+                ],
+            ]],
+        ];
+    }
+
+    /** Staff for tickets: the Admin role, or Moderate Members, Manage Threads or Administrator. */
+    private function ticketStaff(?Member $member): bool
+    {
+        if ($member === null) {
+            return false;
+        }
+        if (isset($this->civ13->role_ids['Admin']) && $member->roles->has($this->civ13->role_ids['Admin'])) {
+            return true;
+        }
+        $perms = $member->getPermissions();
+
+        return $perms !== null && ($perms->administrator || $perms->moderate_members || $perms->manage_threads);
+    }
+
+    /** Thread replies and card buttons for tickets; listeners do nothing until a ticket exists. */
+    private function listenForTickets(): void
+    {
+        $this->discord->on('message', function (Message $message): void {
+            if ($this->tickets === null || $message->author?->bot || $message->webhook_id) {
+                return;
+            }
+            $this->tickets->fromDiscord((string) $message->channel_id, (string) $message->author->id, (string) ($message->member->nick ?? $message->author->global_name ?? $message->author->username), $this->ticketStaff($message->member), (string) $message->content);
+        });
+        $this->discord->on(\Discord\WebSockets\Event::INTERACTION_CREATE, function (\Discord\Parts\Interactions\Interaction $interaction): void {
+            $id = $interaction->data->custom_id ?? null;
+            if ($this->tickets === null || !is_string($id) || !str_starts_with($id, 'ticket:')) {
+                return;
+            }
+            [, $action, $handle] = array_pad(explode(':', $id, 3), 3, '');
+            $reply = fn (string $text) => $interaction->respondWithMessage(\Discord\Builders\MessageBuilder::new()->setContent($text), true)->then(null, fn (\Throwable $e) => $this->logger->warning('Ticket button reply failed: '.$e->getMessage()));
+            if (!$this->ticketStaff($interaction->member)) {
+                $reply('Only staff can use these buttons.');
+
+                return;
+            }
+            $name = (string) ($interaction->member->nick ?? $interaction->user->global_name ?? $interaction->user->username);
+            $reply($this->tickets->button($handle, $action, $name) ?? 'This ticket is no longer tracked (the bot restarted). Close it in game.');
+        });
+    }
+
+    /**
+     * Lobby chat (SocialLobbies): options['social_lobbies'] maps "<server>:ooc" or
+     * "<server>:lobby" to {linked: bool}. Unset means off: every line uses the channel relay.
+     */
+    private function socialLobbies(): ?SocialLobbies
+    {
+        if ($this->socialLobbies !== null || $this->socialLobbiesTried) {
+            return $this->socialLobbies;
+        }
+        $channels = $this->civ13->options['social_lobbies'] ?? null;
+        if (!is_array($channels) || $channels === [] || !is_string($this->discord->application->id ?? null)) {
+            return null;
+        }
+        $this->socialLobbiesTried = true;
+        $clean = [];
+        foreach ($channels as $channel => $settings) {
+            if (is_string($channel) && preg_match('/^[a-z0-9_-]+:(ooc|lobby)$/D', $channel)) {
+                $clean[$channel] = ['linked' => is_array($settings) && !empty($settings['linked'])];
+            }
+        }
+        if ($clean === []) {
+            return null;
+        }
+        $discord = $this->discord;
+        $loop = $this->civ13->loop;
+        /** @var array<string,\Discord\OAuth2\Session> $sessions */
+        $sessions = [];
+
+        return $this->socialLobbies = new SocialLobbies(
+            channels: $clean,
+            mint: static fn (string $ckey): PromiseInterface => $discord->getHttpClient()->post(\Discord\Http\Endpoint::PARTNER_SDK_TOKEN_BOT, [
+                'external_user_id' => 'byond:'.$ckey,
+                'preferred_global_name' => $ckey,
+            ]),
+            createLobby: static fn (array $metadata): PromiseInterface => $discord->lobbies->createLobby([
+                'metadata' => $metadata,
+                'idle_timeout_seconds' => SocialLobbies::IDLE_TIMEOUT,
+            ])->then(static fn ($lobby) => (string) $lobby->id),
+            addMembers: static fn (string $lobby, array $ids): PromiseInterface => $discord->lobbies->bulkUpdateMembers($lobby, array_map(static fn (string $id): array => ['id' => $id], $ids)),
+            sendAs: static function (string $token, string $lobby, string $text, array $metadata) use ($discord, &$sessions): PromiseInterface {
+                if (count($sessions) > 200) {
+                    $sessions = [];
+                }
+                $session = $sessions[$token] ??= new \Discord\OAuth2\Session($discord, \Discord\OAuth2\AccessToken::fromResponse(['access_token' => $token, 'token_type' => 'Bearer']));
+
+                return $session->getHttpClient()->post(\Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::LOBBY_MESSAGES, $lobby), ['content' => $text, 'metadata' => $metadata])
+                    ->then(static fn ($message) => (string) ($message->id ?? ''));
+            },
+            toGame: function (string $channel, string $author, string $text) use ($clean): bool {
+                [$key, $kind] = explode(':', $channel, 2);
+                if (!$gameserver = $this->civ13->enabled_gameservers[$key] ?? null) {
+                    return false;
+                }
+                $sender = "{$author} (Discord)";
+                if (!$clean[$channel]['linked'] && $discordChannel = ($kind === 'ooc' ? ($gameserver->ooc ?? null) : ($gameserver->lobby ?? null))) {
+                    $gameserver->gameChatWebhookRelay("**{$sender}:** {$text}", $discordChannel, null, true)
+                        ->then(null, fn (\Throwable $e) => $this->logger->warning('Lobby line relay failed: '.$e->getMessage()));
+                }
+
+                return $kind === 'ooc' ? $gameserver->OOCMessage($text, $sender) : $gameserver->LobbyMessage($text, $sender);
+            },
+            later: static fn (float $seconds, \Closure $fn) => $loop->addTimer($seconds, $fn),
+        );
+    }
+
+    /**
+     * Discord webhook events (Developer Portal > Webhooks > Endpoint URL). Signed with the
+     * application's key; answers PING, hands LOBBY_MESSAGE_CREATE to SocialLobbies.
+     */
+    public function handleDiscordEventsWebhook(ServerRequestInterface $request): HttpResponse
+    {
+        $key = $this->discord->application->verify_key ?? null;
+        $body = (string) $request->getBody();
+        if ($request->getMethod() !== 'POST' || !is_string($key) || !self::validDiscordSignature($key, $request->getHeaderLine('X-Signature-Ed25519'), $request->getHeaderLine('X-Signature-Timestamp'), $body)) {
+            return new HttpResponse(HttpResponse::STATUS_UNAUTHORIZED);
+        }
+        $data = json_decode($body, true, 32);
+        if (is_array($data) && ($data['type'] ?? null) === 1 && ($lobbies = $this->socialLobbies())) {
+            $lobbies->inbound($data['event'] ?? null);
+        }
+
+        return new HttpResponse(HttpResponse::STATUS_NO_CONTENT);
+    }
+
+    /** Ed25519 check of a Discord-signed request: signature over timestamp.body. */
+    public static function validDiscordSignature(string $publicKeyHex, string $signatureHex, string $timestamp, string $body): bool
+    {
+        // Fail closed where PHP lacks ext-sodium (some Windows builds): the route then answers 401.
+        if (!function_exists('sodium_crypto_sign_verify_detached') || strlen($body) > 262144 || !ctype_xdigit($publicKeyHex) || strlen($publicKeyHex) !== 64 || !ctype_xdigit($signatureHex) || strlen($signatureHex) !== 128 || $timestamp === '') {
+            return false;
+        }
+        try {
+            return sodium_crypto_sign_verify_detached(hex2bin($signatureHex), $timestamp.$body, hex2bin($publicKeyHex));
+        } catch (\SodiumException) {
+            return false;
+        }
+    }
+
     /** The voice service, made on first use once the bot knows its application. */
     private function voiceLobbies(): ?VoiceLobbies
     {
@@ -1011,6 +1260,9 @@ class HttpServiceManager
                 false, 'exact', 'Read-only sanitized community event snapshot')
                 ->setRateLimit(\Civ13\Calendar\Endpoint::PATH, 120, 60);
         }
+        $this->httpHandler->offsetSet('/discord/events',
+            fn (ServerRequestInterface $request, string $path, bool $whitelisted): HttpResponse => $this->handleDiscordEventsWebhook($request),
+            false, 'exact', 'Discord webhook events (signed): lobby messages for game chat');
         $this->httpHandler
             ->offsetSet(
                 '/get-channels',
@@ -2057,6 +2309,11 @@ class HttpServiceManager
                 ->offsetSet(
                     $server_endpoint.'/discord_verify',
                     fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleDiscordVerifyWebhook($request, $gameserver),
+                    true
+                )
+                ->offsetSet(
+                    $server_endpoint.'/ticket',
+                    fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleTicketWebhook($request, $gameserver),
                     true
                 )
                 ->offsetSet(

@@ -1268,6 +1268,15 @@ class GameServer
     {
         return $this->enabled && $this->appendToWorlds($this->chatDirectories(), Civ13::discord2dm, [$sender, $recipient, $message]);
     }
+    /**
+     * Closes a player's admin help ticket in game (Civ13 ahelp_tickets.dm), as Discord staff decided.
+     *
+     * @param string $how resolved, closed or rejected
+     */
+    public function TicketClose(string $closer, string $ckey, string $how): bool
+    {
+        return $this->enabled && $this->appendToWorlds($this->chatDirectories(), Civ13::discord2ticket, [$closer, $ckey, $how]);
+    }
 
     /** The game this server runs: "civ13", or "ps13" for Pocket Stronghold 13. */
     public function game(): string
