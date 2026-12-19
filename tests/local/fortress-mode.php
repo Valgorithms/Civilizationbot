@@ -199,4 +199,19 @@ try {
     $remove($base);
 }
 
+// TDM Battle reuses TDM's Discord role (role_name); Fortress Mode has its own (role_id).
+$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Civ13/GameServer.php');
+check(str_contains($source, "\$guild->roles->get('id', \$this->roleId)") && str_contains($source, "\$guild->roles->get('name', \$this->roleName)"), 'the server role must be looked up by role_id, else role_name');
+$botConfig = (string) file_get_contents(dirname(__DIR__, 2) . '/bot.php');
+check(substr_count($botConfig, "'role_name' => 'TDM'") === 1, 'TDM Battle must reuse the TDM role');
+check(str_contains($botConfig, "'role_id' => '1583982461757554769'"), 'Fortress Mode must use the Fortress role');
+
+// Role ids the guild lacks fall back to a role named like the key, ignoring case; known ids are kept.
+$resolved = Civ13\Civ13::fallbackRoleIds(
+    ['Admin' => '1', 'Verified' => '999', 'round_start' => '', 'Missing' => '5'],
+    ['1' => 'Admin', '2' => 'verified', '3' => 'Round_Start', '4' => 'Other'],
+);
+check($resolved === ['Admin' => '1', 'Verified' => '2', 'round_start' => '3', 'Missing' => '5'], 'role ids must fall back to role names: ' . json_encode($resolved));
+check(str_contains($source, "?? \$guild->roles->get('name', \$this->roleName)"), 'a server role id the guild lacks must fall back to role_name');
+
 echo "Fortress Mode checks passed\n";
