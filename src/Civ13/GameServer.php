@@ -147,6 +147,8 @@ class GameServer
 
     // Discord Channel IDs
     public string $discussion;
+    /** Channel for the fortresses' chronicles and their founding, waking and sleeping (Fortress Mode); '' posts them in discussion. */
+    public string $fortress_chronicle = '';
     public string $playercount;
     public string $ooc;
     public string $lobby;
@@ -222,6 +224,14 @@ class GameServer
     private string $following = '';
     /** Heartbeat file watched for the front door while following the alternate group; '' is $serverdata. */
     private string $heartbeatPath = '';
+    /** @var list<string> While following the alternate group: its awake worlds' folders, where Discord chat goes. */
+    private array $followingDirectories = [];
+    /** @var list<string> Every world of a Pocket Stronghold alternate group, which also gets this server's bans. */
+    private array $alternateBanDirectories = [];
+    /** The game this server runs: "civ13", or "ps13" for Pocket Stronghold 13 (Fortress Mode). */
+    private string $game = 'civ13';
+    /** A group file whose worlds all take this server's Discord chat (awake ones) and bans (all), or ''. */
+    private string $ipcGroupFile = '';
 
     /**
      * @param Civ13                $civ13   The bot instance (held by reference).
@@ -335,6 +345,7 @@ class GameServer
         $this->log_attacks = $options['log_attacks'] ?? true;
         $this->legacy_relay = $options['legacy_relay'] ?? false;
         $this->discussion = $options['discussion'] ?? '';
+        $this->fortress_chronicle = is_string($options['fortress_chronicle'] ?? null) ? $options['fortress_chronicle'] : '';
         $this->playercount = $options['playercount'] ?? '';
         $this->ooc = $options['ooc'] ?? '';
         $this->lobby = $options['lobby'] ?? '';
@@ -381,6 +392,14 @@ class GameServer
         if (is_string($options['alternate_group']['config'] ?? null) && $options['alternate_group']['config'] !== '') {
             $this->alternateGroupFile = $options['alternate_group']['config'];
             $this->alternateName = is_string($options['alternate_group']['name'] ?? null) && $options['alternate_group']['name'] !== '' ? $options['alternate_group']['name'] : 'The other game';
+        }
+        // Pocket Stronghold's Fortress Mode (docs/shard-group.md): one bot server for the lobby and every
+        // fortress slot. Discord chat goes to the awake worlds and bans to all of them.
+        if (is_string($options['game'] ?? null) && $options['game'] !== '') {
+            $this->game = $options['game'];
+        }
+        if (is_string($options['ipc_group'] ?? null) && $options['ipc_group'] !== '') {
+            $this->ipcGroupFile = $options['ipc_group'];
         }
         $this->loadRegionGroup();
         $this->discord2unban = $this->basedir.Civ13::discord2unban;
@@ -623,12 +642,16 @@ class GameServer
         }
         $this->regionGroupStamp = $stamp;
         $this->alternateAwake = $alternate !== null && ! GameGroupSwitch::dormant($alternate);
+        // A banned player is banned from both games on the host. Pocket Stronghold reads the same ban
+        // records (bot_bridge.dm), so its worlds get this server's bans too, awake or not.
+        $this->alternateBanDirectories = $alternate !== null && GameGroupSwitch::game($alternate) === 'ps13' ? GameGroupSwitch::directories($alternate) : [];
         $mine = $this->ownRegionId !== '' ? GameGroupSwitch::region($own, $this->ownRegionId) : $this->ownRegion($own);
         $this->keptDown = $mine !== null && GameGroupSwitch::keptDown($mine);
         // A front door whose whole game is kept down shows the game that runs instead (its front door and worlds).
         $follow = $this->keptDown && $this->regionGroupFile !== '' && $this->alternateAwake && GameGroupSwitch::dormant($own) ? $alternate : null;
         $front = $follow === null ? null : GameGroupSwitch::frontDoor($follow);
         $this->following = $front !== null ? $this->alternateName : '';
+        $this->followingDirectories = $front !== null ? GameGroupSwitch::directories($follow, true) : [];
         $this->frontKeptDown = $front !== null && GameGroupSwitch::keptDown($front);
         $path = $front !== null ? rtrim($follow['root'], '/\\').'/'.$front['id'].Civ13::serverdata : '';
         if ($path !== $this->heartbeatPath) {
@@ -1191,8 +1214,18 @@ class GameServer
      * @param  string $sender  The sender of the message.
      * @return bool   Returns a PromiseInterface if the message is successfully sent, or false if sending the message fails.
      */
-    public function OOCMessage(string $message, string $sender): bool
+    public function OOCMessage(string $message, string $sender, ?array &$seen = null): bool
     {
+        return $this->enabled && $this->appendToWorlds($this->unseen($this->chatDirectories(), $seen), Civ13::discord2ooc, [$sender, $message]);
+    }
+    /** OOC to this server's own world only: its own lifecycle notices (shutdown, restart, map change). */
+    private function ownWorldOOC(string $message, string $sender): bool
+    {
+        $this->loadRegionGroup();
+        if ($this->following === '' && $this->ipcGroupFile === '') {
+            return $this->OOCMessage($message, $sender); // the same thing for a plain server
+        }
+
         return $this->enabled && \Civ13\Server\Ipc::append($this->basedir.Civ13::discord2ooc, [$sender, $message]);
     }
     /**
@@ -1213,9 +1246,9 @@ class GameServer
      * @param  string $sender  The sender of the message.
      * @return bool   Returns true if the message was sent successfully, false otherwise.
      */
-    public function AdminMessage(string $message, string $sender): PromiseInterface|bool
+    public function AdminMessage(string $message, string $sender, ?array &$seen = null): PromiseInterface|bool
     {
-        return $this->enabled && \Civ13\Server\Ipc::append($this->basedir.Civ13::discord2admin, [$sender, $message]);
+        return $this->enabled && $this->appendToWorlds($this->unseen($this->chatDirectories(), $seen), Civ13::discord2admin, [$sender, $message]);
     }
     /**
      * Sends a direct message to a recipient using the specified sender and message.
@@ -1227,7 +1260,95 @@ class GameServer
      */
     public function DirectMessage(string $message, string $sender, string $recipient): bool
     {
-        return $this->enabled && \Civ13\Server\Ipc::append($this->basedir.Civ13::discord2dm, [$sender, $recipient, $message]);
+        return $this->enabled && $this->appendToWorlds($this->chatDirectories(), Civ13::discord2dm, [$sender, $recipient, $message]);
+    }
+
+    /** The game this server runs: "civ13", or "ps13" for Pocket Stronghold 13. */
+    public function game(): string
+    {
+        return $this->game;
+    }
+
+    /**
+     * Folders whose worlds read this server's Discord chat: its own world; while it shows the other game
+     * (alternate_group), that game's awake worlds; for an ipc_group server, every awake world of the group.
+     *
+     * @return list<string>
+     */
+    public function chatDirectories(): array
+    {
+        $this->loadRegionGroup();
+        if ($this->following !== '' && $this->followingDirectories !== []) {
+            return $this->followingDirectories;
+        }
+        $group = GameGroupSwitch::read($this->ipcGroupFile);
+        if ($group !== null && ($awake = GameGroupSwitch::directories($group, true)) !== []) {
+            return $awake;
+        }
+
+        return [$this->basedir];
+    }
+
+    /**
+     * Folders beside this server's own that get its bans and unbans: every world of its ipc_group and of a
+     * Pocket Stronghold alternate group, so a sleeping fortress reads the ban when it starts.
+     *
+     * @return list<string>
+     */
+    public function extraBanDirectories(): array
+    {
+        $this->loadRegionGroup();
+        $group = GameGroupSwitch::read($this->ipcGroupFile);
+        $extra = [];
+        foreach (array_merge($group !== null ? GameGroupSwitch::directories($group) : [], $this->alternateBanDirectories) as $directory) {
+            if (self::samePath($directory, $this->basedir)) {
+                continue;
+            }
+            foreach ($extra as $known) {
+                if (self::samePath($directory, $known)) {
+                    continue 2;
+                }
+            }
+            $extra[] = $directory;
+        }
+
+        return $extra;
+    }
+
+    /**
+     * Folders not in $seen, which then holds them too. A message sent to every server reaches each world once,
+     * though both TDM (showing Fortress Mode) and the Fortress Mode server write to the fortress worlds.
+     */
+    private function unseen(array $directories, ?array &$seen): array
+    {
+        if ($seen === null) {
+            return $directories;
+        }
+        $fresh = [];
+        foreach ($directories as $directory) {
+            $key = strtolower(rtrim(str_replace('\\', '/', $directory), '/'));
+            if (! isset($seen[$key])) {
+                $seen[$key] = true;
+                $fresh[] = $directory;
+            }
+        }
+
+        return $fresh;
+    }
+
+    /** Appends one IPC record to the file in each folder. True when at least one world got it. */
+    private function appendToWorlds(array $directories, string $file, array $fields): bool
+    {
+        $written = false;
+        foreach ($directories as $directory) {
+            if (\Civ13\Server\Ipc::append($directory.$file, $fields)) {
+                $written = true;
+            } elseif (! self::samePath($directory, $this->basedir)) {
+                $this->logger->warning("GameServer {$this->key}: could not write {$file} for {$directory}");
+            }
+        }
+
+        return $written;
     }
     /**
      * Hosts the game server by executing necessary commands and setting up timers for hosting.
@@ -1268,21 +1389,21 @@ class GameServer
         if ($this->engine === 'opendream') { return $this->requestEngineControl('stop'); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost instanceof \Civ13\Local\ShardRegionControl) {
-            if ($notify) { $this->OOCMessage("Server is shutting down. To get notified when we go live again, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
+            if ($notify) { $this->ownWorldOOC("Server is shutting down. To get notified when we go live again, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
             return $this->gaiaHostRequest($this->shardKillAction, $message);
         }
         if ($this->gaiaHost !== null) {
-            if ($notify) { $this->OOCMessage('The server is saving and shutting down. Your character will be here when it comes back.', $this->civ13->discord->username ?? 'Server'); }
+            if ($notify) { $this->ownWorldOOC('The server is saving and shutting down. Your character will be here when it comes back.', $this->civ13->discord->username ?? 'Server'); }
             return $this->gaiaHostRequest('stop', $message);
         }
         if (PHP_OS_FAMILY === 'Windows' || getenv('CIVILIZATIONBOT_PROFILE')) { return $this->nativeRequest('save-stop', $message); }
         if ($this->systemdUnit !== null || $this->systemdUnavailable !== null) {
-            if ($notify) { $this->OOCMessage("Server is shutting down. To get notified when we go live again, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
+            if ($notify) { $this->ownWorldOOC("Server is shutting down. To get notified when we go live again, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
             return $this->systemdRequest('stop', $message);
         }
         if ($notify) {
             $sender = (string) ((($message && $message->user_id) ? ($this->civ13->verifier->getVerifiedItem($message->user_id)['ss13'] ?? null) : null) ?? $this->civ13->discord->username ?? 'Server');
-            $this->OOCMessage("Server is shutting down. To get notified when we go live again, please join us on Discord at {$this->civ13->discord_formatted}", $sender);
+            $this->ownWorldOOC("Server is shutting down. To get notified when we go live again, please join us on Discord at {$this->civ13->discord_formatted}", $sender);
         }
         $this->civ13->loop->addTimer(10, function () use ($message): void {
             OSFunctions::execInBackground("python3 {$this->basedir}".Civ13::killciv13);
@@ -1299,16 +1420,16 @@ class GameServer
         if ($this->engine === 'opendream') { return $this->requestEngineControl('restart'); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost instanceof \Civ13\Local\ShardRegionControl) {
-            if ($notify) { $this->OOCMessage("Server is now restarting. To share your feedback or experiences for this round, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
+            if ($notify) { $this->ownWorldOOC("Server is now restarting. To share your feedback or experiences for this round, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
             return $this->gaiaHostRequest('restart', $message);
         }
         if ($this->gaiaHost !== null) {
-            if ($notify) { $this->OOCMessage('The server is saving and restarting. Your character will be here when it comes back.', $this->civ13->discord->username ?? 'Server'); }
+            if ($notify) { $this->ownWorldOOC('The server is saving and restarting. Your character will be here when it comes back.', $this->civ13->discord->username ?? 'Server'); }
             return $this->gaiaHostRequest('restart', $message);
         }
         if (PHP_OS_FAMILY === 'Windows' || getenv('CIVILIZATIONBOT_PROFILE')) { return $this->nativeRequest('restart', $message); }
         if ($this->systemdUnit !== null || $this->systemdUnavailable !== null) {
-            if ($notify) { $this->OOCMessage("Server is now restarting. To share your feedback or experiences for this round, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
+            if ($notify) { $this->ownWorldOOC("Server is now restarting. To share your feedback or experiences for this round, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
             return $this->systemdRequest('restart', $message);
         }
         $this->Kill(null, false);
@@ -1316,7 +1437,7 @@ class GameServer
             $this->Host($message);
         });
         if ($notify) {
-            $this->OOCMessage("Server is now restarting. To share your feedback or experiences for this round, please join us on Discord at {$this->civ13->discord_formatted}", $message ? ($this->civ13->verifier->getVerifiedItem($message->author)['ss13'] ?? $this->civ13->discord->username) : $this->civ13->discord->username);
+            $this->ownWorldOOC("Server is now restarting. To share your feedback or experiences for this round, please join us on Discord at {$this->civ13->discord_formatted}", $message ? ($this->civ13->verifier->getVerifiedItem($message->author)['ss13'] ?? $this->civ13->discord->username) : $this->civ13->discord->username);
         }
         return resolve(['accepted' => true, 'engine' => 'byond', 'state' => 'legacy operation scheduled']);
     }
@@ -1418,7 +1539,7 @@ class GameServer
             return reject(new UserInputException("`$mapto` was not found in the map definitions."));
         }
 
-        $this->OOCMessage($msg = "Server is now changing map to `$mapto`.", $this->civ13->verifier->getVerifiedItem($admin)['ss13'] ?? $this->civ13->discord->username);
+        $this->ownWorldOOC($msg = "Server is now changing map to `$mapto`.", $this->civ13->verifier->getVerifiedItem($admin)['ss13'] ?? $this->civ13->discord->username);
         if ($channel = $this->civ13->discord->getChannel($this->discussion)) {
             $msg = (isset($this->civ13->role_ids['mapswap']) ? "<@&{$this->civ13->role_ids['mapswap']}>, " : '')."{$this->name} $msg";
             $channel->sendMessage($msg);
@@ -1837,6 +1958,7 @@ class GameServer
 
             return "Unable to open `{$this->discord2ban}`".PHP_EOL;
         }
+        $this->appendToWorlds($this->extraBanDirectories(), Civ13::discord2ban, [$admin, $array['ckey'], $array['duration'], $array['reason']]);
         $timer = "banlog_update_{$array['ckey']}";
         if (! isset($this->timers[$timer])) { // One pending backfill per ckey; cleared when it runs
             $this->timers[$timer] = $this->civ13->discord->getLoop()->addTimer(360, function () use ($array, $timer): void {
@@ -1902,6 +2024,7 @@ class GameServer
 
             return reject(new MissingSystemPermissionException($err));
         }
+        $this->appendToWorlds($this->extraBanDirectories(), Civ13::discord2unban, [$admin, $ckey]);
 
         return resolve(null);
     }

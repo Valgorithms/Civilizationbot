@@ -81,6 +81,7 @@ final class Catalog
         'fixroles' => ['Fix roles', 'Makes the Verified role match who is actually verified: adds or removes it.', null],
         'panic_bunker' => ['Panic bunker', 'Turns the panic bunker on or off: only verified players may join.', null],
         'serverstatus' => ['Server status', 'Posts the status of every game server.', null],
+        'fortresses' => ['Fortress Mode fortresses', 'Lists the Pocket Stronghold fortresses: running, waiting for a slot and asleep.', null],
         'newmembers' => ['Newest members', 'Sends the 10 newest Discord members as a file.', null],
         'fullaltcheck' => ['Alt check everyone', 'Lists ckeys of members who have more than one account.', null],
         'togglerelaymethod' => ['Chat relay method', 'Switches how game chat reaches Discord: file or webhook.', ['file or webhook', false]],

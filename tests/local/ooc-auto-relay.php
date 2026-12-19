@@ -93,7 +93,7 @@ final class RelayVerifier extends \Civ13\Verifier {
 final class RelayServer extends \Civ13\GameServer {
     public array $sent = []; public bool $fail = false;
     public array $lobbySent = [];
-    public function OOCMessage(string $message, string $sender): bool { if ($this->fail) { return false; } $this->sent[] = [$sender, $message]; return true; }
+    public function OOCMessage(string $message, string $sender, ?array &$seen = null): bool { if ($this->fail) { return false; } $this->sent[] = [$sender, $message]; return true; }
     public function LobbyMessage(string $message, string $sender): bool { if ($this->fail) { return false; } $this->lobbySent[] = [$sender, $message]; return true; }
 }
 $civ = (new ReflectionClass(RelayCiv::class))->newInstanceWithoutConstructor();

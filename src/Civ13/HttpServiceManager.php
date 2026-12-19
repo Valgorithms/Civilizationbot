@@ -50,6 +50,18 @@ class HttpServiceManager
     private ?GameReady $gameReady = null;
     private ?VoiceLobbies $voiceLobbies = null;
     private ?TimerInterface $launcherDirectoryTimer = null;
+    /** @var array<string, array{name: string, channel: string, lines: list<string>}> Chronicle lines waiting to be posted, by server and fortress. */
+    private array $chronicleBuffer = [];
+    /** @var array<string, int> When each server last posted an altar notice. */
+    private array $altarNoticeAt = [];
+    /** Runs a callback after some seconds; tests replace it. Defaults to the Discord loop. */
+    public ?\Closure $defer = null;
+    /** Seconds a fortress's chronicle lines are gathered before they are posted together. */
+    public const CHRONICLE_GATHER_SECONDS = 60;
+    /** The most chronicle lines in one post; the rest are counted. */
+    public const CHRONICLE_MAX_LINES = 15;
+    /** One altar notice per server in this many seconds. */
+    public const ALTAR_NOTICE_SECONDS = 300;
 
     /** @param Civ13 $civ13 The bot instance; builds the {@see HttpHandler} and binds `discord`/`logger` by reference. */
     public function __construct(public Civ13 &$civ13)
@@ -275,6 +287,132 @@ class HttpServiceManager
         catch (\Throwable) {} // Optional logging cannot undo a reserved observation.
         return new HttpResponse($result['status'], ['Content-Type'=>'application/json', 'Cache-Control'=>'no-store',
             'X-Civ13-Game-Ready'=>$result['ack']], json_encode($result['body'], JSON_THROW_ON_ERROR));
+    }
+
+    /** Text from a game as plain Discord words: no tags, entities, markdown or mentions. */
+    public static function plainGameText(string $text, int $limit): string
+    {
+        $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5);
+        $text = trim(preg_replace('/\s+/u', ' ', preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $text) ?? '') ?? '');
+        $text = mb_substr($text, 0, $limit);
+
+        return preg_replace('/([\\\\_*~`|>#<@\[\]])/', '\\\\$1', $text) ?? '';
+    }
+
+    /**
+     * Fortress Mode events from Pocket Stronghold (webhook.dm webhook_send_fortress_event): a line of a running
+     * fortress's chronicle, or a fortress founded, woken or put to sleep by the lobby. Posted without pings to
+     * the server's fortress_chronicle channel, else its discussion channel. A fortress's chronicle lines are
+     * gathered for CHRONICLE_GATHER_SECONDS and posted as one message.
+     */
+    public function handleFortressEventWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
+    {
+        $secret = $this->civ13->options['http_key'] ?? '';
+        $key = $request->getQueryParams()['key'] ?? null;
+        if (!is_string($secret) || $secret === '' || !is_string($key) || !hash_equals($secret, $key) || $gameserver->legacy_relay) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        $data = self::decodeParamData($request);
+        $event = $data['event'] ?? null;
+        $name = $data['fortress'] ?? null;
+        $id = $data['fortress_id'] ?? '';
+        $text = $data['text'] ?? null;
+        $date = $data['date'] ?? null;
+        if (!in_array($event, ['chronicle', 'founded', 'woke', 'slept'], true)
+            || !is_string($name) || $name === '' || strlen($name) > 400
+            || !is_string($id) || !preg_match('/^[0-9a-f]{0,8}$/D', $id)
+            || ($text !== null && (!is_string($text) || strlen($text) > 2000))
+            || ($date !== null && (!is_string($date) || strlen($date) > 400))
+            || ($event === 'chronicle' && (!is_string($text) || trim($text) === ''))) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        $channelId = $gameserver->fortress_chronicle !== '' ? $gameserver->fortress_chronicle : ($gameserver->discussion ?? '');
+        if ($channelId === '' || !$this->discord->getChannel($channelId)) {
+            return new HttpResponse(HttpResponse::STATUS_SERVICE_UNAVAILABLE);
+        }
+        $fortress = self::plainGameText($name, 80);
+        if ($fortress === '') {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        if ($event !== 'chronicle') {
+            $message = match ($event) {
+                'founded' => "**{$fortress}** was founded.".(is_string($text) && ($said = self::plainGameText($text, 300)) !== '' ? " {$said}" : ''),
+                'woke' => "**{$fortress}** woke up. Join it from the Fortress lobby.",
+                'slept' => "**{$fortress}** went to sleep.",
+            };
+            $this->postFortressMessage($channelId, '['.date('H:i:s').'] '.$message);
+
+            return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+        }
+        $line = self::plainGameText($text, 300);
+        if (is_string($date) && ($when = self::plainGameText($date, 60)) !== '') {
+            $line = "{$when}: {$line}";
+        }
+        $bucket = $gameserver->key.'|'.($id !== '' ? $id : strtolower($fortress));
+        if (isset($this->chronicleBuffer[$bucket])) {
+            $this->chronicleBuffer[$bucket]['lines'][] = $line;
+
+            return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+        }
+        $this->chronicleBuffer[$bucket] = ['name' => $fortress, 'channel' => $channelId, 'lines' => [$line]];
+        ($this->defer ?? fn (float $seconds, callable $callback) => $this->discord->getLoop()->addTimer($seconds, $callback))(
+            self::CHRONICLE_GATHER_SECONDS,
+            fn () => $this->flushChronicle($bucket)
+        );
+
+        return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+    }
+
+    /** Posts the chronicle lines gathered for one fortress as one message. */
+    public function flushChronicle(string $bucket): void
+    {
+        if (!isset($this->chronicleBuffer[$bucket])) {
+            return;
+        }
+        ['name' => $name, 'channel' => $channel, 'lines' => $lines] = $this->chronicleBuffer[$bucket];
+        unset($this->chronicleBuffer[$bucket]);
+        $shown = array_slice($lines, 0, self::CHRONICLE_MAX_LINES);
+        $message = "📜 **{$name}**\n- ".implode("\n- ", $shown);
+        if (($more = count($lines) - count($shown)) > 0) {
+            $message .= "\n…and {$more} more ".($more === 1 ? 'entry' : 'entries').' in the chronicle.';
+        }
+        $this->postFortressMessage($channel, $message);
+    }
+
+    private function postFortressMessage(string $channelId, string $message): void
+    {
+        $this->civ13->sendMessage($channelId, $message, prevent_mentions: true)->then(null, function (\Throwable $error): void {
+            $this->logger->error('Queued fortress notice failed', ['exception' => $error]);
+        });
+    }
+
+    /**
+     * A dwarf waiting at a Pocket Stronghold altar (altar.dm): invites Discord to come and take it. At most one
+     * notice per server every ALTAR_NOTICE_SECONDS. Other games' respawn notices are accepted and not posted.
+     */
+    public function handleRespawnNoticeWebhook(ServerRequestInterface $request, GameServer $gameserver, ?int $now = null): HttpResponse
+    {
+        $secret = $this->civ13->options['http_key'] ?? '';
+        $key = $request->getQueryParams()['key'] ?? null;
+        if (!is_string($secret) || $secret === '' || !is_string($key) || !hash_equals($secret, $key) || $gameserver->legacy_relay) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        if ($gameserver->game() !== 'ps13') {
+            return new HttpResponse(HttpResponse::STATUS_OK); // Civ13 sends none; nothing to post
+        }
+        $now ??= time();
+        if (($this->altarNoticeAt[$gameserver->key] ?? -PHP_INT_MAX) > $now - self::ALTAR_NOTICE_SECONDS) {
+            return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+        }
+        $channelId = $gameserver->fortress_chronicle !== '' ? $gameserver->fortress_chronicle : ($gameserver->discussion ?? '');
+        if ($channelId === '' || !$this->discord->getChannel($channelId)) {
+            return new HttpResponse(HttpResponse::STATUS_SERVICE_UNAVAILABLE);
+        }
+        $this->altarNoticeAt[$gameserver->key] = $now;
+        $where = self::noticeServerName($gameserver, self::decodeParamData($request));
+        $this->postFortressMessage($channelId, '['.date('H:i:s')."] A new dwarf is ready at an altar in **{$where}**. Join to play it.");
+
+        return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
     }
 
     /** Region ids whose round starts are announced; a notice with no region (single-world servers) always is. */
@@ -1928,9 +2066,12 @@ class HttpServiceManager
                 )
                 ->offsetSet(
                     $server_endpoint.'/respawn_notice',
-                    function (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse { // NYI
-                        return new HttpResponse(HttpResponse::STATUS_OK);
-                    },
+                    fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleRespawnNoticeWebhook($request, $gameserver),
+                    true
+                )
+                ->offsetSet(
+                    $server_endpoint.'/fortress_event',
+                    fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleFortressEventWebhook($request, $gameserver),
                     true
                 )
                 ->offsetSet(

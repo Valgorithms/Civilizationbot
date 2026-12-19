@@ -324,6 +324,10 @@ class MessageServiceManager
                 ->offsetSet("{$gameserver->key}unban", new Commands\Civ13GameServerUnBan($this->civ13, $gameserver), ['Admin'])
                 ->offsetSet("{$gameserver->key}ranking", new Commands\Civ13GameServerRanking($this->civ13, $gameserver), ['Verified'])
                 ->offsetSet("{$gameserver->key}rank", new Commands\Civ13GameServerRank($this->civ13, $gameserver), ['Verified']);
+            // Pocket Stronghold's Fortress Mode (docs/shard-group.md): anyone may list the lobby's fortresses.
+            if ($gameserver->game() === 'ps13') {
+                $this->messageHandler->offsetSet('fortresses', new Commands\FortressList($this->civ13, $gameserver), [], 'exact', 'Lists the Fortress Mode fortresses.');
+            }
         }
         foreach ($this->civ13->civ14_enabled_gameservers as &$gameserver) {
             $this->messageHandler
