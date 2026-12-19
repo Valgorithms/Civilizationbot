@@ -525,7 +525,7 @@ if (is_file($tdm_group)) {
             'shard_group' => array_merge($tdm_shard_group(basename($fortress_front['basedir'])), ['config' => $fortress_group]),
             'shard_of' => 'tdm',
             // Fortress chronicles and fortresses founded, woken and put to sleep; '' posts them in discussion.
-            'fortress_chronicle' => '',
+            'fortress_chronicle' => '1583978109504458883',
         ]);
         unset($civ13_server_settings['fortress']['region_group'], $civ13_server_settings['fortress']['deploy'], $civ13_server_settings['fortress']['alternate_group'], $civ13_server_settings['fortress']['admin_file']);
     }
