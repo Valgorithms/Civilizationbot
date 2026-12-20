@@ -187,9 +187,9 @@ final class InGameVerification
     }
 
     /** @return array{payload: array, nonce: string}|null null for anything forged, stale, mismatched or malformed */
-    public static function open(string $secret, string $direction, string $body, ?string $answers = null, ?int $now = null): ?array
+    public static function open(string $secret, string $direction, string $body, ?string $answers = null, ?int $now = null, int $maxBytes = 4096, int $depth = 6): ?array
     {
-        if ($secret === '' || strlen($body) > 4096) {
+        if ($secret === '' || strlen($body) > $maxBytes) {
             return null;
         }
         $outer = json_decode($body, true, 3);
@@ -202,7 +202,7 @@ final class InGameVerification
             return null;
         }
         $plain = openssl_decrypt(substr($cipher, 0, -self::TAG_BYTES), 'aes-256-gcm', self::sealKey($secret), OPENSSL_RAW_DATA, $nonce, substr($cipher, -self::TAG_BYTES));
-        $inner = is_string($plain) ? json_decode($plain, true, 6) : null;
+        $inner = is_string($plain) ? json_decode($plain, true, $depth) : null;
         if (!is_array($inner) || ($inner['d'] ?? null) !== $direction || !is_int($inner['t'] ?? null)
             || abs(($now ?? time()) - $inner['t']) > self::SEAL_WINDOW || !is_array($inner['p'] ?? null)
             || ($inner['r'] ?? null) !== $answers) {

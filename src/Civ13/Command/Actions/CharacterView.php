@@ -15,6 +15,7 @@ namespace Civ13\Command\Actions;
 
 use Civ13\Async\FileReader;
 use Civ13\Character\Portrait;
+use Civ13\Character\WebProfiles;
 use Civ13\Command\BaseAction;
 use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
@@ -48,14 +49,16 @@ final class CharacterView extends BaseAction
     public const ACCENT = 0x6b8e23;
     private const SKILLS_SHOWN = 12;
     private \Closure $load;
+    private ?WebProfiles $web;
 
     /**
      * @param callable(string): (array{ckey: string, slots: array<int, array{summary: ?array, portraits: ?array, equipment?: ?array}>}|PromiseInterface) $load
      *        Characters for a Discord user ID, or a promise of them; throws or rejects with InvalidArgumentException carrying a message for the user.
      */
-    public function __construct(callable $load)
+    public function __construct(callable $load, ?WebProfiles $web = null)
     {
         $this->load = \Closure::fromCallable($load);
+        $this->web = $web;
     }
 
     public function path(): array
@@ -85,16 +88,30 @@ final class CharacterView extends BaseAction
             if (! $slots) {
                 return Reply::text("No character sheet yet. Your sheet is saved each time your character sleeps in their own bed.", 'My character');
             }
-            // "2" picks a character; "2-i3" also opens their third item's examine text.
+            // "2" picks a character; "2-i3" also opens their third item's examine text;
+            // "w2" shows or hides character 2 on the owner's civ13.com profile page.
             $wanted = $invocation->arg('value');
             $slot = array_key_first($slots);
             $item = null;
+            $notice = null;
+            if ($this->web && is_string($wanted) && preg_match('/^w(\d{1,2})$/D', $wanted, $match) && isset($slots[(int) $match[1]])
+                && $invocation->source !== Invocation::SOURCE_SHARE) {
+                $slot = (int) $match[1];
+                $name = $slots[$slot]['summary']['name'] ?? "Character $slot";
+                $on = $this->web->toggle($found['ckey'], $slot);
+                $this->web->publish($found['ckey'], $slots);
+                $notice = $on
+                    ? "$name now shows on your profile page at civ13.com/profile/{$found['ckey']}. It updates about every half hour."
+                    : "$name no longer shows on your profile page.";
+            }
             if (is_string($wanted) && preg_match('/^(\d{1,2})(?:-i(\d{1,2}))?$/D', $wanted, $match) && isset($slots[(int) $match[1]])) {
                 $slot = (int) $match[1];
                 $item = isset($match[2]) && isset($slots[$slot]['equipment'][(int) $match[2]]) ? (int) $match[2] : null;
             }
 
-            return self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE, $item);
+            $shown = $this->web?->shown($found['ckey']);
+
+            return self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE, $item, $shown, $notice);
         });
     }
 
@@ -119,7 +136,8 @@ final class CharacterView extends BaseAction
      * @param  array<int, array{summary: ?array, portraits: ?array, equipment?: ?array}> $slots
      * @return PromiseInterface<Reply>
      */
-    public static function card(int $slot, array $slots, bool $controls, ?int $item = null): PromiseInterface
+    /** @param ?list<int> $shown Slots shown on the civ13.com profile page, or null when this bot can't show any. */
+    public static function card(int $slot, array $slots, bool $controls, ?int $item = null, ?array $shown = null, ?string $notice = null): PromiseInterface
     {
         $facings = self::facings($slots[$slot] ?? []);
         $jobs = [];
@@ -146,8 +164,8 @@ final class CharacterView extends BaseAction
             });
         }
 
-        return $chain->then(function () use ($slot, $slots, $controls, $item, &$images) {
-            return self::build($slot, $slots, $controls, $images, $item);
+        return $chain->then(function () use ($slot, $slots, $controls, $item, $shown, $notice, &$images) {
+            return self::build($slot, $slots, $controls, $images, $item, $shown, $notice);
         });
     }
 
@@ -167,7 +185,7 @@ final class CharacterView extends BaseAction
      * @param array<string, string>                                  $images Drawn PNGs by file name.
      * @param ?int                                                   $item   The equipment entry being examined, if any.
      */
-    private static function build(int $slot, array $slots, bool $controls, array $images, ?int $item = null): Reply
+    private static function build(int $slot, array $slots, bool $controls, array $images, ?int $item = null, ?array $shown = null, ?string $notice = null): Reply
     {
         $summary = $slots[$slot]['summary'] ?? [];
         $facings = self::facings($slots[$slot] ?? []);
@@ -254,6 +272,10 @@ final class CharacterView extends BaseAction
             }
         }
 
+        if ($controls && $notice !== null) {
+            $container->addComponent(Separator::new())->addComponent(TextDisplay::new('-# '.self::plain($notice)));
+        }
+
         $components = [$container];
         if ($controls) {
             $key = 'character.view';
@@ -281,9 +303,14 @@ final class CharacterView extends BaseAction
                 }
                 $components[] = ActionRow::new()->addComponent($examine);
             }
-            $components[] = ActionRow::new()->addComponent(
+            $row = ActionRow::new()->addComponent(
                 Button::new(Button::STYLE_SECONDARY, CustomId::share($key, $item === null ? (string) $slot : "$slot-i$item"))->setLabel('Share in this channel')
             );
+            if ($shown !== null) {
+                $on = in_array($slot, $shown, true);
+                $row->addComponent(Button::new($on ? Button::STYLE_SUCCESS : Button::STYLE_SECONDARY, CustomId::act($key, "w$slot"))->setLabel($on ? 'Hide from website' : 'Show on website'));
+            }
+            $components[] = $row;
         }
         $reply = Reply::v2($components);
         foreach ($files as $file => $bytes) {

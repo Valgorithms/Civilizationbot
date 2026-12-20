@@ -116,3 +116,18 @@ given in; item examine text.
 The game describes karma as private ("Only staff ever see it"). The page
 can show the total as "Standing", but only if the bot sends `karma`. Leave
 `karma` out until the maintainer decides it should be public.
+
+## What the bot sends today
+
+`src/Civ13/Character/WebProfiles.php` builds the body. Players choose each
+character with the **Show on website** button on their own `/civ character view`
+card; nothing is shown until they do. The bot beside the character records (the
+desktop bot) rebuilds the copies every 30 minutes and sends them, sealed with
+`INGAME_VERIFY_TOKEN`, to the main bot's `/verified/profiles`. Every bot answers
+`GET /profiles/<ckey>` from its own copies, only to programs on the same machine
+(requests carrying `X-Forwarded-For` are refused).
+
+It sends `ckey`, `updated` and `characters` (slot, name, age, faction, land,
+sign, sign_text, flavor, saved_at, skills, equipment names, portraits). It does
+not send `accolades` or `karma` yet: accolade names live in the game, and karma
+is staff-only in game.
