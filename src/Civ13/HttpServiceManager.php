@@ -463,11 +463,13 @@ class HttpServiceManager
         }
         // A round reloaded from a save keeps its identity; announce it without the ping.
         $name = self::noticeServerName($gameserver, $data);
+        $map = self::noticeMapName($data);
+        $onMap = $map === '' ? '' : ' on **'.$map.'**';
         if (in_array($data['resumed'] ?? false, [true, 1, '1'], true)) {
-            $message = 'Round `'.$data['round'].'` in **'.$name.'** has resumed from a save.';
+            $message = 'Round `'.$data['round'].'` in **'.$name.'**'.$onMap.' has resumed from a save.';
         } else {
             $role = $this->civ13->role_ids['round_start'] ?? null;
-            $message = ($role ? "<@&$role>, " : '').'New round `'.$data['round'].'` has started in **'.$name.'**!';
+            $message = ($role ? "<@&$role>, " : '').'New round `'.$data['round'].'` has started in **'.$name.'**'.$onMap.'!';
         }
         $this->civ13->sendMessage($channel, $message)->then(null, function (\Throwable $error): void {
             $this->logger->error('Queued round notification failed', ['exception' => $error]);
@@ -490,6 +492,19 @@ class HttpServiceManager
         $region = mb_substr($region, 0, 80);
         if ($region === '' || strcasecmp($region, $name) === 0) return $name;
         return "{$name} ({$region})";
+    }
+
+    /**
+     * The map name for round notices (Civ13 webhook_add_map sends "map_name"), reduced to plain
+     * words like the region name so it can neither ping nor break the Markdown. Empty when the
+     * game sent none, so older game builds keep their notice unchanged.
+     */
+    public static function noticeMapName(array $data): string
+    {
+        $map = $data['map_name'] ?? null;
+        if (!is_string($map)) return '';
+        $map = trim(preg_replace('/\s+/u', ' ', preg_replace("/[^\\p{L}\\p{N} .,'()!:-]+/u", ' ', $map) ?? '') ?? '');
+        return mb_substr($map, 0, 80);
     }
 
     /**
