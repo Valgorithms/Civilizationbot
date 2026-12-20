@@ -158,8 +158,8 @@ A stopped world leaves its last `serverdata.txt` behind, frozen.
 The bot reads `keep_down` from the group file that names a server's region
 (`region_group`, else `shard_group.config` with `shard_group.region`):
 
-- A kept-down world reads **Off** ("Kept down on purpose"), not "Stale
-  heartbeat", and counts nobody. Kept-down shard regions count nobody either;
+- A kept-down world reads **Off** ("Not running"), not "Stale heartbeat",
+  and counts nobody. Kept-down shard regions count nobody either;
   awake ones beside it still count. A group with nothing awake reads offline.
 - A group file caught mid-write keeps the last good selection.
 - `alternate_group` names the other game's group file and display name:
@@ -178,6 +178,16 @@ The bot reads `keep_down` from the group file that names a server's region
   player list, so TDM moderation, bans and staff presence ignore them.
   Pocket Stronghold worlds write a Civ13-format `serverdata.txt` for this
   (Pocket-Stronghold-13 `dwarfs/code/modules/hosting/serverdata.dm`).
+
+- The `region_group` server's status and round embed list **every server on
+  the host**, one field each: its own group's worlds and the alternate group's,
+  each with its own observation (`Running, 3 players`, `Off`, `Stale heartbeat
+  (5m)`, `No heartbeat file`, `Waiting for a heartbeat`). The `Observation`
+  field sums them up (`2 of 4 servers running; 2 off`). An awake world of the
+  game not shown is observed the same way but never counted. Past 10 servers
+  the list folds into `Servers (N)` fields, one line per server.
+- A `shard_of` server whose world is kept down posts no round embed of its own
+  and takes down its last one, since the parent's status already lists it.
 
 `bot.php` sets it on `tdm`, and `tdmbattle` inherits it. Both group files are
 re-read when they change, so a switch needs no bot restart.

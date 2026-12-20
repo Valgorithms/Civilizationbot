@@ -8,13 +8,11 @@ namespace Civ13;
  * One host that runs one game at a time (Civ13 scripts/shard-group README, "One game at a time
  * (switch-game)"): civ13.com serves TDM or Fortress Mode. switch-game sets `keep_down` on every
  * region of the game it stops, so that game's worlds leave their last serverdata.txt behind,
- * frozen. These helpers read the group files so the bot can say a world is off on purpose and
- * watch the game that runs instead.
+ * frozen. These helpers read the group files so the bot can show such a world as Off and watch
+ * the game that runs instead.
  */
 final class GameGroupSwitch
 {
-    public const KEPT_DOWN = 'Kept down on purpose';
-
     /** The group file decoded, or null when missing, too large or malformed. A byte order mark is allowed. */
     public static function read(string $file): ?array
     {
