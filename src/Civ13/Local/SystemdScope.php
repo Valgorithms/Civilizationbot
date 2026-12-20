@@ -40,6 +40,25 @@ final class SystemdScope
         return new self($kind, $kind === 'user' ? $runtimeDir : null, $systemdRun);
     }
 
+    /**
+     * Why "auto" found no scope, in words for the log with the fix, or null when it finds one (or the kind
+     * is not "auto"). The common case on a host where the bot runs as a user: that user's manager is not
+     * running, because lingering is off or user@<uid>.service is masked (civ13.com, 2026-12-20).
+     */
+    public static function unavailableReason(string $kind, ?string $runtimeDir = null, string $systemdRun = '/usr/bin/systemd-run', ?int $uid = null): ?string
+    {
+        if ($kind !== 'auto') { return null; }
+        if (PHP_OS_FAMILY === 'Windows') { return 'systemd scopes are Linux only'; }
+        if (!is_file($systemdRun)) { return "{$systemdRun} is missing"; }
+        $uid ??= function_exists('posix_geteuid') ? posix_geteuid() : getmyuid();
+        if ($uid === 0) { return null; }
+        $manager = ($runtimeDir ?? "/run/user/{$uid}").'/systemd';
+        if (is_dir($manager)) { return null; }
+        return "the bot user's systemd manager is not running ({$manager} is missing). As root: `loginctl enable-linger <user>`,"
+            ." and if `systemctl status user@{$uid}.service` says masked, `systemctl unmask user@{$uid}.service` and"
+            ." `systemctl start user@{$uid}.service`; then restart the bot";
+    }
+
     public function kind(): string { return $this->kind; }
 
     /** @param string[] $argv @return string[] */

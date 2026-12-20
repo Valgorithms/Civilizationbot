@@ -78,7 +78,20 @@ in a scope of their own. `auto` uses the system manager as root, else the bot
 user's own manager when it runs (`/run/user/<uid>/systemd`), else no scope with
 a warning in the log. civ13.com's TDM sets `auto`; the bot runs there as `civ13`,
 so the user manager must keep running without a login: `sudo loginctl
-enable-linger civ13` once. Set the group's own
+enable-linger civ13` once. Lingering does nothing while `user@<uid>.service` is
+masked: civ13.com had it masked from 2026-11-08 to at least 2026-12-20, so every
+TDM, TDM Battle and Fortress action ran in the bot's cgroup and a bot restart
+could stop a world. The warning in the log says which of these is missing. To
+check and fix, as root:
+
+```sh
+systemctl status user@1000.service     # "masked" or "inactive" means no scope
+systemctl unmask user@1000.service
+systemctl start user@1000.service      # /run/user/1000/systemd appears
+```
+
+then restart the bot (it picks the scope when it starts) and look for the
+warning in `output.log`; with the manager running there is none. Set the group's own
 `systemd_scope` in `tdm.json` too, so every world gets a scope of its own.
 
 ## One-step deploy (`tdmdeploy`)

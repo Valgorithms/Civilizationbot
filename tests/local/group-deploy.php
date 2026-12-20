@@ -22,7 +22,13 @@ try {
     file_put_contents($root.'/systemd-run', '');
     deployCheck(SystemdScope::create('auto', $root.'/no-manager', $root.'/systemd-run', 0)?->kind() === 'system', 'auto as root');
     deployCheck(SystemdScope::create('auto', $root.'/no-manager', $root.'/systemd-run', 1000) === null, 'auto without a user manager');
+    $why = SystemdScope::unavailableReason('auto', $root.'/no-manager', $root.'/systemd-run', 1000);
+    deployCheck(is_string($why) && str_contains($why, 'user@1000.service') && str_contains($why, 'unmask'), 'reason names the masked user manager');
+    deployCheck(str_contains((string) SystemdScope::unavailableReason('auto', null, $root.'/missing-systemd-run', 1000), 'missing'), 'reason names a missing systemd-run');
+    deployCheck(SystemdScope::unavailableReason('auto', $root.'/no-manager', $root.'/systemd-run', 0) === null, 'no reason as root');
+    deployCheck(SystemdScope::unavailableReason('user', $root.'/no-manager', $root.'/systemd-run', 1000) === null, 'reason only for auto');
     mkdir($root.'/manager/systemd', 0700, true);
+    deployCheck(SystemdScope::unavailableReason('auto', $root.'/manager', $root.'/systemd-run', 1000) === null, 'no reason with a user manager');
     deployCheck(SystemdScope::create('auto', $root.'/manager', $root.'/systemd-run', 1000)?->kind() === 'user', 'auto with a user manager');
     try { SystemdScope::create('root'); deployCheck(false, 'unknown kind accepted'); } catch (InvalidArgumentException) {}
     $seen = null;
