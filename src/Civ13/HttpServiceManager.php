@@ -727,7 +727,7 @@ class HttpServiceManager
             },
             toPlayer: static fn (string $key, string $ckey, string $sender, string $text): bool => (bool) $server($key)?->DirectMessage($text, $sender, $ckey),
             toStaff: static fn (string $key, string $sender, string $text): bool => (bool) $server($key)?->AdminMessage($text, $sender),
-            closeInGame: static fn (string $key, string $closer, string $ckey, string $how): bool => (bool) $server($key)?->TicketClose($closer, $ckey, $how),
+            closeInGame: static fn (string $key, string $closer, string $ckey, string $how, string $id): bool => (bool) $server($key)?->TicketClose($closer, $ckey, $how, $id),
         );
     }
 

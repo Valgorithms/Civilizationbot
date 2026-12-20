@@ -52,7 +52,7 @@ final class Tickets
      * @param \Closure(string $ckey): ?string                                           $discordOf  verified Discord ID for a ckey, or null
      * @param \Closure(string $server, string $ckey, string $sender, string $text): bool $toPlayer  admin PM in game
      * @param \Closure(string $server, string $sender, string $text): bool              $toStaff    line for online staff in game
-     * @param \Closure(string $server, string $closer, string $ckey, string $how): bool $closeInGame
+     * @param \Closure(string $server, string $closer, string $ckey, string $how, string $id): bool $closeInGame
      */
     public function __construct(
         private \Closure $openThread,
@@ -204,7 +204,7 @@ final class Tickets
         if ($t['state'] !== 'open') {
             return "Already {$t['state']}.";
         }
-        ($this->closeInGame)($t['server'], $name, $t['ckey'], $action);
+        ($this->closeInGame)($t['server'], $name, $t['ckey'], $action, $t['id']);
         $this->finish($handle, $action, $name);
 
         return ucfirst($action).'.';
