@@ -31,6 +31,10 @@ assertLocal($resolved['restart_mode'] === 'supervised');
 $options = $adapters;
 $resolved = $resolver->invokeArgs($instance, [&$options]);
 assertLocal($resolved['restart_mode'] === 'legacy');
+assertLocal($resolved['social_lobbies'] === []);
+$options = ['social_lobbies' => ['tdm:ooc' => ['linked' => false]]] + $adapters;
+$resolved = $resolver->invokeArgs($instance, [&$options]);
+assertLocal($resolved['social_lobbies'] === ['tdm:ooc' => ['linked' => false]]);
 $options = ['restart_mode' => 'arbitrary'] + $adapters;
 try { $resolver->invokeArgs($instance, [&$options]); throw new RuntimeException('Invalid mode accepted'); } catch (Symfony\Component\OptionsResolver\Exception\InvalidOptionsException) {}
 echo "PASS injected restart policy: graceful-only, duplicate suppression, legacy delegation, failed-stop retry\n";

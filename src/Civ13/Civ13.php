@@ -549,6 +549,7 @@ class Civ13
                 'calendar_sync',
                 'game_ready_events',
                 'launcher_directory_status_targets',
+                'social_lobbies',
                 'ic_badwords',
                 'minimum_age',
                 'blacklisted_regions',
@@ -600,6 +601,7 @@ class Civ13
                 'calendar_sync' => ['enabled' => false],
                 'game_ready_events' => ['enabled' => false],
                 'launcher_directory_status_targets' => [],
+                'social_lobbies' => [],
                 'ic_badwords' => [],
                 'legacy' => true,
                 'moderate' => true,
@@ -668,6 +670,7 @@ class Civ13
             ->setAllowedTypes('verify_url', 'string')
             ->setAllowedTypes('verification_read_only', 'bool')
             ->setAllowedTypes('admin_file_sync', 'array')
+            ->setAllowedTypes('social_lobbies', 'array')
             ->setAllowedTypes('access_file_sync', 'array')
             ->setAllowedTypes('web_address', 'string')
             ->setAllowedTypes('webapi', ['null', 'resource', HttpServer::class])
