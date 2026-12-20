@@ -90,8 +90,13 @@ systemctl unmask user@1000.service
 systemctl start user@1000.service      # /run/user/1000/systemd appears
 ```
 
-then restart the bot (it picks the scope when it starts) and look for the
-warning in `output.log`; with the manager running there is none. Set the group's own
+Starting the manager does not move anything already running in the bot's
+cgroup. Before restarting the bot (it picks the scope when it starts), let any
+running `shard_group.py` action or deploy finish and check that no world sits in
+`civilizationbot.service` (`grep civilizationbot /proc/<pid>/cgroup` for each
+DreamDaemon); stop and save any that do, and start them again after the restart
+so they get scopes. Then look for the warning in `output.log`; with the manager
+running there is none. Set the group's own
 `systemd_scope` in `tdm.json` too, so every world gets a scope of its own.
 
 ## One-step deploy (`tdmdeploy`)

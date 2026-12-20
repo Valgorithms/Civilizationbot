@@ -56,7 +56,9 @@ final class SystemdScope
         if (is_dir($manager)) { return null; }
         return "the bot user's systemd manager is not running ({$manager} is missing). As root: `loginctl enable-linger <user>`,"
             ." and if `systemctl status user@{$uid}.service` says masked, `systemctl unmask user@{$uid}.service` and"
-            ." `systemctl start user@{$uid}.service`; then restart the bot";
+            ." `systemctl start user@{$uid}.service`. Starting the manager does not move what already runs in the bot's"
+            ." cgroup: before restarting the bot, let running host actions finish and check that no world is in it"
+            ." (`grep civilizationbot /proc/<pid>/cgroup`), or stop and save those worlds first and start them again after";
     }
 
     public function kind(): string { return $this->kind; }
