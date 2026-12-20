@@ -32,7 +32,7 @@ try {
         }
         $controls = new Civ13\Local\ControlEndpoint($adapters, trim(file_get_contents($settings['read_key_file']) ?: ''), $settings['enabled']);
     }
-    $discord = new Discord(['token' => $token, 'loop' => Loop::get(), 'intents' => Intents::GUILDS, 'loadAllMembers' => false, 'storeMessages' => false]);
+    $discord = new Discord(['token' => $token, 'dnsConfig' => '8.8.8.8', 'loop' => Loop::get(), 'intents' => Intents::GUILDS, 'loadAllMembers' => false, 'storeMessages' => false]);
     unset($token);
     // Gateway presence only: no messages, slash registration, roles, control or verification mutation handlers.
     $discord->on('init', function (Discord $discord) use ($profile): void { if ((string) $discord->id !== $profile['application_id']) { $discord->close(); throw new LogicException('Local application identity mismatch'); } });
