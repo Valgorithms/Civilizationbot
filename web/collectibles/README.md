@@ -35,7 +35,7 @@ Lists are separated by commas.
 | `PLAYERLOGS` | `playerlogs.txt` of `TDM_SQL_DIR`, `tdm/battle`, `tdm/gateway`, and the old `civ13-tdm` and `civ13-rp` | Only the earliest date per player is read, for "First seen". |
 | `WHITELISTS` | `whitelist.txt` of `TDM_SQL_DIR` and `tdm/gateway` | Only the names are read, for the two stamps. |
 | `MEDALS_JSON` | `medals.json` here | Hand-kept medal lists. |
-| `PROFILE_BOT_URL` | `http://127.0.0.1:16260` | Bot base URL or URLs. Empty turns characters off. |
+| `PROFILE_BOT_URL` | `http://127.0.0.1:55555` | Bot base URL or URLs. Empty turns characters off. |
 | `PROFILE_BOT_TIMEOUT_MS` | `2000` | How long to wait for the bot. |
 | `SITE_ORIGIN` | `https://civ13.com` | Used in link previews. |
 

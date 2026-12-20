@@ -12,7 +12,7 @@ Accept: application/json
 ```
 
 - `<ckey>` is the lowercased BYOND ckey, URL-encoded.
-- `PROFILE_BOT_URL` defaults to `http://127.0.0.1:16260`. It may hold several
+- `PROFILE_BOT_URL` defaults to `http://127.0.0.1:55555`. It may hold several
   base URLs separated by commas (for example the local bot and the VZG bot).
   All are asked at once and the answers are merged: characters are joined
   (duplicates by land + slot + name dropped), accolades are joined by name,

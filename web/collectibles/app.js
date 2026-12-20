@@ -39,7 +39,7 @@ const WHITELISTS = listEnv("WHITELISTS", [
 	"/home/civ13/tdm/gateway/SQL/whitelist.txt",
 ]).map((f) => path.resolve(f));
 const MEDALS_JSON = path.resolve(process.env.MEDALS_JSON || path.join(__dirname, "medals.json"));
-const PROFILE_BOT_URLS = listEnv("PROFILE_BOT_URL", ["http://127.0.0.1:16260"]);
+const PROFILE_BOT_URLS = listEnv("PROFILE_BOT_URL", ["http://127.0.0.1:55555"]);
 const PROFILE_BOT_TIMEOUT_MS = parseInt(process.env.PROFILE_BOT_TIMEOUT_MS, 10) || 2000;
 
 const IMAGES_DIR = path.resolve(__dirname, "images");
