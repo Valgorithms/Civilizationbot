@@ -32,6 +32,10 @@ use WyriHaximus\React\Cache\Redis as RedisCache;
 use function React\Async\async;
 use function React\Promise\set_rejection_handler;
 
+// Stack traces never carry call arguments: the Discord client is built with the bot token,
+// and an argument list in a logged trace would write that token into the logs.
+ini_set('zend.exception_ignore_args', '1');
+
 define('CIVILIZATIONBOT_START', microtime(true));
 ini_set('display_errors', 1);
 error_reporting(E_ALL);
@@ -178,6 +182,9 @@ $discord = new Discord([
     'socket_options' => [
         'dns' => $dns, // can change dns
     ],
+    // Without this DiscordPHP runs the blocking system DNS lookup, whose WMIC probe
+    // raises a PHP deprecation on current Windows during this very constructor call.
+    'dnsConfig' => $dns,
     'token' => getenv('TOKEN'),
     'loadAllMembers' => true,
     'storeMessages' => true, // Because why not?
