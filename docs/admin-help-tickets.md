@@ -28,7 +28,7 @@ on either way, so nothing is lost if thread creation fails.
 - A staff message in the thread reaches the player in game as an admin PM. The linked
   player's own message reaches online staff in game. Other people cannot write there.
 - A button close goes to the game through `SQL/discord2ticket.txt`
-  (`closer:::ckey:::how`), which tells the player and admins. Closing from the game
+  (`closer:::ckey:::how:::id`), which tells the player and admins. The game closes only the ticket with that ID, so a stale button never closes a newer ticket. Closing from the game
   (`resolved`, `closed`, `rejected`, or `expired` after an hour idle) archives and locks
   the thread; a reopen unlocks it.
 

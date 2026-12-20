@@ -26,7 +26,7 @@ $tickets = new Tickets(
     discordOf: static function (string $ckey) use (&$linked): ?string { return $linked[$ckey] ?? null; },
     toPlayer: static function (string $server, string $ckey, string $sender, string $text) use (&$pms): bool { $pms[] = [$server, $ckey, $sender, $text]; return true; },
     toStaff: static function (string $server, string $sender, string $text) use (&$staff): bool { $staff[] = [$server, $sender, $text]; return true; },
-    closeInGame: static function (string $server, string $closer, string $ckey, string $how) use (&$closes): bool { $closes[] = [$server, $closer, $ckey, $how]; return true; },
+    closeInGame: static function (string $server, string $closer, string $ckey, string $how, string $id) use (&$closes): bool { $closes[] = [$server, $closer, $ckey, $how, $id]; return true; },
 );
 $ev = static fn (array $over): array => Tickets::parse($over + ['event' => 'open', 'id' => '42-1', 'kind' => 'ahelp', 'ckey' => 'alice', 'key' => 'Alice', 'author' => 'Alice', 'from_staff' => '0', 'message' => 'help', 'region' => 'Gaia']);
 
@@ -64,7 +64,7 @@ check(end($posts)[1] === '🛡️ **Mod:** on it', 'staff game line marked');
 check($tickets->button('tdm:42-1', 'claim', 'Mod') === 'Claimed.', 'claim');
 check($tickets->button('tdm:42-1', 'explode', 'Mod') === null, 'unknown action ignored');
 check($tickets->button('tdm:42-1', 'resolved', 'Mod') === 'Resolved.', 'resolve');
-check($closes === [['tdm', 'Mod', 'alice', 'resolved']], 'game told to close');
+check($closes === [['tdm', 'Mod', 'alice', 'resolved', '42-1']], 'game told to close that ticket only');
 check(end($closed) === ['700000000000000001', true], 'thread archived and locked');
 check($tickets->button('tdm:42-1', 'rejected', 'Mod') === 'Already resolved.', 'second close refused');
 check($tickets->button('tdm:nope', 'claim', 'Mod') === null, 'unknown ticket');

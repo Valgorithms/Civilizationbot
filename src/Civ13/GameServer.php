@@ -1272,10 +1272,11 @@ class GameServer
      * Closes a player's admin help ticket in game (Civ13 ahelp_tickets.dm), as Discord staff decided.
      *
      * @param string $how resolved, closed or rejected
+     * @param string $id  the ticket's own ID, so a stale button never closes a newer ticket
      */
-    public function TicketClose(string $closer, string $ckey, string $how): bool
+    public function TicketClose(string $closer, string $ckey, string $how, string $id): bool
     {
-        return $this->enabled && $this->appendToWorlds($this->chatDirectories(), Civ13::discord2ticket, [$closer, $ckey, $how]);
+        return $this->enabled && $this->appendToWorlds($this->chatDirectories(), Civ13::discord2ticket, [$closer, $ckey, $how, $id]);
     }
 
     /** The game this server runs: "civ13", or "ps13" for Pocket Stronghold 13. */

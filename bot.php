@@ -266,6 +266,14 @@ $options = [
     // 'serverinfo_url' => '', // URL of the serverinfo.json file, defaults to the webserver if left blank
     // 'launcher_directory' => ['civ13.com' => ['tdm', 'nomads']], // Opt-in public status; see docs/launcher-directory.md
     // 'launcher_directory_status_targets' => [], // Separate opt-in status-only inventory; never enables GameServer/pers
+    // OOC and join-screen chat through Social SDK lobbies, with the channel relay kept (linked false) and as the
+    // cap fallback; see docs/social-lobbies.md. Unknown or disabled servers are ignored.
+    'social_lobbies' => [
+        'tdm:ooc' => ['linked' => false],
+        'tdm:lobby' => ['linked' => false],
+        'fortress:ooc' => ['linked' => false],
+        'fortress:lobby' => ['linked' => false],
+    ],
     // 'calendar_sync' => require $baseDir.'/config/calendar.example.php', // Inactive example; see docs/community-calendar.md
     'ooc_badwords' => $ooc_badwords,
     'ic_badwords' => $ic_badwords,
@@ -288,6 +296,7 @@ $options = [
         'email' => '1225600172336353430', // #email
         'ban_appeals' => '1019718839749062687', #ban-appeals
         'pers_mail' => '1579361638614573066', // #mail-pers: each player's private notice thread (/civ notify)
+        'tickets' => '1583997272415281282', // #tickets: one private thread per admin help (docs/admin-help-tickets.md)
     ],
     'role_ids' => [ // The keys in this array must directly correspond to the expected role names and as defined in GameServer.php. Do not alter these keys unless you know what you are doing.
         /* Discord Staff Roles */
