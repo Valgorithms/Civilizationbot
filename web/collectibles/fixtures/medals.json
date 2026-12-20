@@ -1,0 +1,5 @@
+{
+  "mapmaker": ["playerone"],
+  "contributor": ["playerone", "playertwo"],
+  "campaign_veteran": ["playerone", "playerthree"]
+}

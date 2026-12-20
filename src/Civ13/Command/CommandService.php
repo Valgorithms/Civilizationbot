@@ -41,7 +41,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -66,7 +66,7 @@ final class CommandService
             $this->registry->add(new Actions\Whois($services['lookup']));
         }
         if (isset($services['characters'])) {
-            $this->registry->add(new Actions\CharacterView($services['characters']));
+            $this->registry->add(new Actions\CharacterView($services['characters'], $services['web'] ?? null));
         }
         if (isset($services['world'])) {
             $this->registry->add(
@@ -185,10 +185,38 @@ final class CommandService
         return $next(0);
     }
 
+    /**
+     * Every half hour, rebuilds the website copies of shown characters from the
+     * latest records (one player at a time) and sends them on to the main bot.
+     * Bots without character records skip it.
+     */
+    public static function refreshWebProfiles(\Civ13\Civ13 $civ13, \Civ13\Character\WebProfiles $web): void
+    {
+        if (! isset($civ13->loop)) {
+            return;
+        }
+        $civ13->loop->addPeriodicTimer(\Civ13\Character\WebProfiles::REFRESH_SECONDS, function () use ($civ13, $web) {
+            self::groupRoot($civ13)->then(function (?string $root) use ($web) {
+                if (! $root) {
+                    return null;
+                }
+                $chain = \React\Promise\resolve(null);
+                foreach ($web->ckeys() as $ckey) {
+                    $chain = $chain->then(fn () => \Civ13\Character\CharacterRecords::slots($root, $ckey)->then(fn (array $slots) => $web->publish($ckey, $slots)))
+                        ->then(null, fn () => null); // one unreadable player never stops the rest
+                }
+
+                return $chain;
+            })->then(null, fn (\Throwable $e) => $civ13->logger->warning('[WEB PROFILE] Refresh failed: '.$e->getMessage()));
+        });
+    }
+
     /** The service for a running bot. */
     public static function forBot(\Civ13\Civ13 $civ13): self
     {
         $bridge = \Civ13\World\AgentBridge::create($civ13->loop, fn (): PromiseInterface => self::groupRoot($civ13));
+        $web = \Civ13\Character\WebProfiles::forBot($civ13);
+        self::refreshWebProfiles($civ13, $web);
 
         return new self(
             fn ($member, array $ranks): bool => self::memberHasRank($civ13->role_ids, $member, $ranks),
@@ -204,6 +232,7 @@ final class CommandService
                 'prefix' => $civ13->command_symbol,
                 'servers' => self::serverNames($civ13),
                 'characters' => fn (string $discordId): PromiseInterface => self::charactersFor($civ13, $discordId),
+                'web' => $web,
                 'world' => fn (): PromiseInterface => self::groupRoot($civ13)->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null),
                 'boards' => new \Civ13\World\WorkBoards($bridge, fn (string $id): PromiseInterface => self::charactersFor($civ13, $id)),
                 'ai' => new \Civ13\World\AiJobs($bridge),

@@ -984,6 +984,72 @@ class HttpServiceManager
             ->withHeader('Content-Type', 'application/json');
     }
 
+    public const WEB_PROFILE_MAX_BYTES = 1048576;
+
+    /** Primary bot: stores a public profile a desktop bot sent (players' opted-in characters). */
+    public function handleWebProfileRelay(ServerRequestInterface $request): HttpResponse
+    {
+        $secret = $this->civ13->options['ingame_verify_key'] ?? '';
+        if (!is_string($secret) || $secret === '' || $this->civ13->verifier->readOnly) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        if ($request->getMethod() !== 'POST') {
+            return new HttpResponse(HttpResponse::STATUS_METHOD_NOT_ALLOWED);
+        }
+        $opened = InGameVerification::open($secret, 'web_profile', (string) $request->getBody(), null, null, self::WEB_PROFILE_MAX_BYTES, 8);
+        if ($opened === null) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        if (!\Civ13\Character\WebProfiles::forBot($this->civ13)->receive($opened['payload'])) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+
+        return HttpResponse::plaintext(InGameVerification::seal($secret, 'web_profile_ok', ['ok' => true], $opened['nonce']))
+            ->withHeader('Content-Type', 'application/json');
+    }
+
+    /**
+     * `GET /profiles/<ckey>` for the profile page on this machine. Requests that came
+     * through the web server (a forwarded-for header) are refused, so only local programs read it.
+     */
+    public function handleWebProfileRead(ServerRequestInterface $request, bool $whitelisted): HttpResponse
+    {
+        if (!$whitelisted || $request->getHeaderLine('X-Forwarded-For') !== '' || $request->getHeaderLine('X-Forwarded-Host') !== '') {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        $ckey = strtolower(rawurldecode(substr($request->getUri()->getPath(), strlen('/profiles/'))));
+        if (!\Civ13\Character\CharacterRecords::validCkey($ckey)) {
+            return HttpResponse::json(['error' => 'Not found'])->withStatus(HttpResponse::STATUS_NOT_FOUND);
+        }
+        $profile = \Civ13\Character\WebProfiles::forBot($this->civ13)->get($ckey);
+
+        return $profile ? HttpResponse::json($profile) : HttpResponse::json(['error' => 'Not found'])->withStatus(HttpResponse::STATUS_NOT_FOUND);
+    }
+
+    /** Desktop bot: sends a public profile to the primary bot, sealed. Resolves on success, rejects otherwise. */
+    public function relayWebProfile(array $profile): PromiseInterface
+    {
+        $url = InGameVerification::relayUrl($this->civ13->verifier->verify_url);
+        $key = $this->civ13->options['ingame_verify_key'] ?? '';
+        if ($url === null || !is_string($key) || $key === '') {
+            return \React\Promise\reject(new \RuntimeException('No main bot to send website profiles to (verify_url or INGAME_VERIFY_TOKEN missing)'));
+        }
+        $url = substr($url, 0, -strlen('/ingame')).'/profiles';
+        $body = InGameVerification::seal($key, 'web_profile', $profile);
+        $nonce = InGameVerification::nonceOf($body);
+
+        return $this->civ13->browser->withTimeout(20.0)->withRejectErrorResponse(false)->post(
+            $url,
+            ['Content-Type' => 'application/json'],
+            $body
+        )->then(function (ResponseInterface $response) use ($key, $nonce): bool {
+            if ($response->getStatusCode() === 200 && InGameVerification::open($key, 'web_profile_ok', (string) $response->getBody(), $nonce) !== null) {
+                return true;
+            }
+            throw new \RuntimeException('The main bot refused the website profile (HTTP '.$response->getStatusCode().')');
+        });
+    }
+
     /** Desktop bot: forwards to the primary bot, sealed both ways. Resolves {ok, message}; never rejects. */
     public function relayInGameVerification(string $ckey, string $code): PromiseInterface
     {
@@ -1956,6 +2022,18 @@ class HttpServiceManager
                 '/verified/ingame', // Desktop bots relay in-game verification here (INGAME_VERIFY_TOKEN)
                 fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleInGameVerifyRelay($request),
                 false
+            )
+            ->offsetSet(
+                '/verified/profiles', // Desktop bots send the characters players chose to show on civ13.com (sealed, INGAME_VERIFY_TOKEN)
+                fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleWebProfileRelay($request),
+                false
+            )
+            ->setRateLimit('/verified/profiles', 120, 60)
+            ->offsetSet(
+                '/profiles/', // The civ13.com profile page asks for a player's shown characters (this machine only)
+                fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleWebProfileRead($request, $whitelisted),
+                true,
+                'str_starts_with'
             )
             ->offsetSet(
                 '/voice/token', // Launcher voice: sealed Discord token for a voice key (VoiceLobbies)
