@@ -23,6 +23,7 @@ shows its own chat; this only changes how Discord gets it.
    staff member's Social SDK session), so the lobby itself posts there and the bot relay
    only runs in fallback. With `linked: false` every line also goes through the relay, as
    today.
+   In portable mode, put it in the profile's `options` instead.
 3. Restart the bot through the launcher.
 
 Without `social_lobbies` nothing changes.

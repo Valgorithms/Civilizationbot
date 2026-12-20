@@ -616,6 +616,8 @@ class Civ13
                 'verification_read_only' => false,
                 'admin_file_sync' => ['enabled' => false],
                 'access_file_sync' => ['enabled' => true],
+                // Lobby chat (HttpServiceManager::socialLobbies): "<server>:ooc|lobby" => ['linked' => bool].
+                'social_lobbies' => null,
                 'web_address' => '',
                 'webapi' => null,
                 'webserver_url' => 'www.valzargaming.com',
@@ -669,6 +671,7 @@ class Civ13
             ->setAllowedTypes('verification_read_only', 'bool')
             ->setAllowedTypes('admin_file_sync', 'array')
             ->setAllowedTypes('access_file_sync', 'array')
+            ->setAllowedTypes('social_lobbies', ['null', 'array'])
             ->setAllowedTypes('web_address', 'string')
             ->setAllowedTypes('webapi', ['null', 'resource', HttpServer::class])
             ->setAllowedTypes('webserver_url', 'string');

@@ -134,6 +134,12 @@ try {
     $options = ['minimum_age' => '-7 days', 'blacklisted_regions' => ['10.']];
     $resolvedOptions = (new ReflectionMethod(Civ13::class, 'resolveOptions'))->invokeArgs($bot, [&$options]);
     check($resolvedOptions['minimum_age'] === '-7 days' && $resolvedOptions['blacklisted_regions'] === ['10.'], 'Moderation options were rejected');
+    // Lobby chat is configured through the bot options; an undefined option made the constructor throw.
+    $options = ['social_lobbies' => ['test1714:ooc' => ['linked' => false]]];
+    $resolvedOptions = (new ReflectionMethod(Civ13::class, 'resolveOptions'))->invokeArgs($bot, [&$options]);
+    check($resolvedOptions['social_lobbies'] === ['test1714:ooc' => ['linked' => false]], 'social_lobbies was rejected');
+    $options = [];
+    check((new ReflectionMethod(Civ13::class, 'resolveOptions'))->invokeArgs($bot, [&$options])['social_lobbies'] === null, 'social_lobbies is not off by default');
     // The country auto-ban never matched (it compared country names to codes) and was removed.
     check(! property_exists(Civ13::class, 'blacklisted_countries') && ! str_contains((string) file_get_contents(__DIR__.'/../../src/Civ13/Moderator.php'), 'Blacklisted Country'), 'Removed country auto-ban is back');
 
