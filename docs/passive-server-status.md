@@ -55,7 +55,9 @@ next) stays counted under *Between regions* for up to 30 seconds, so a trip
 never drops the count. A logout shows there for that window too. When every
 world is down nobody is listed. When the names do not fit in one embed field,
 the field shows per-region counts. A server without shards keeps its plain
-player list. The current-round embed retains its existing one-minute update
+player list. A server with shards also gets one field per region server with
+that server's own observation, and its `Observation` field counts how many
+are running (see [shard-group.md](shard-group.md), "One game at a time"). The current-round embed retains its existing one-minute update
 cadence. Remote/unobserved servers explicitly show unknown health and label
 cached players unverified. This does not change the separate legacy serverinfo
 web-service or verification-API indicators.

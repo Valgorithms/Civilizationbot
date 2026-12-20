@@ -70,6 +70,10 @@ class GameServer
      * who also holds a staff role keeps the staff line.
      */
     public const GOD_PERMISSION = ['God' => ['God', '0']];
+    /** Observation of a world its group keeps down. */
+    public const NOT_RUNNING = 'Not running';
+    /** Most servers listed one field each; more go in "Servers" fields, one line each, so the embed stays under Discord's 25 fields. */
+    public const SERVER_FIELDS = 10;
 
     /**
      * The admin ranks to write for this role map, highest first: the staff ranks,
@@ -224,6 +228,12 @@ class GameServer
     private array $keptDownShards = [];
     /** The alternate group has a world awake. */
     private bool $alternateAwake = false;
+    /** @var array<string, array{name:string, off:bool}> Regions of the group not shown (the other game, or this server's own while following): folder => name, kept down. */
+    private array $otherRegions = [];
+    /** @var array<string, ServerHeartbeat> Heartbeats of the awake $otherRegions. */
+    private array $otherHeartbeats = [];
+    /** @var list<array{name:string, state:string, reason:string, age:?float, players:list<string>}> Every server of the host's groups from the last poll, in display order. */
+    private array $servers = [];
     /** While this server's whole group is kept down and the alternate runs: the alternate's name; else ''. */
     private string $following = '';
     /** Heartbeat file watched for the front door while following the alternate group; '' is $serverdata. */
@@ -529,7 +539,7 @@ class GameServer
     private function refreshLocalServerStatus(): array
     {
         if (! $this->enabled || $this->ip !== ($this->civ13->httpServiceManager->httpHandler->external_ip ?? null)) {
-            $this->worlds = [];
+            $this->worlds = $this->servers = [];
 
             return ['state' => 'unknown', 'reason' => 'No enabled local heartbeat observation', 'age' => null, 'data' => null];
         }
@@ -538,19 +548,32 @@ class GameServer
         $off = $this->following !== '' ? $this->frontKeptDown : $this->keptDown;
         if ($off) {
             $this->heartbeat = null; // a fresh baseline when it comes back
-            $status = self::keptDownStatus($this->following === '' && $this->alternateAwake ? "; {$this->alternateName} is running instead" : '');
+            $status = self::keptDownStatus();
         } else {
             $status = ($this->heartbeat ??= new ServerHeartbeat($this->heartbeatPath !== '' ? $this->heartbeatPath : $this->serverdata))->poll();
         }
         $worlds = [['name' => $this->regionName !== '' ? $this->regionName : $this->name, 'state' => $status['state'], 'reason' => $status['reason'], 'players' => self::heartbeatPlayers($status)]];
+        $servers = [$worlds[0] + ['age' => $status['age']]];
         $this->towns = [$worlds[0]['name'] => TownListing::fromServerdata($status['data'])];
         // Shards share the 15-second poll so each heartbeat keeps its own progress evidence.
         $this->shardStatus = [];
         foreach ($this->shardHeartbeats as $directory => $heartbeat) {
             $shard = $this->shardStatus[$directory] = isset($this->keptDownShards[$directory]) ? self::keptDownStatus() : $heartbeat->poll();
             $worlds[] = ['name' => $this->shardNames[$directory] ?? self::regionLabel((string) $directory), 'state' => $shard['state'], 'reason' => $shard['reason'], 'players' => self::heartbeatPlayers($shard)];
+            $servers[] = end($worlds) + ['age' => $shard['age']];
             $this->towns[end($worlds)['name']] = TownListing::fromServerdata($shard['data']);
         }
+        // The other game's servers on this host (or this server's own while it shows the other game) are
+        // observed the same way and shown beside them, but never counted or fed to moderation.
+        foreach ($this->otherRegions as $directory => $region) {
+            if ($region['off']) {
+                $other = self::keptDownStatus();
+            } else {
+                $other = ($this->otherHeartbeats[$directory] ??= new ServerHeartbeat($directory.Civ13::serverdata))->poll();
+            }
+            $servers[] = ['name' => $region['name'], 'state' => $other['state'], 'reason' => $other['reason'], 'players' => self::heartbeatPlayers($other), 'age' => $other['age']];
+        }
+        $this->servers = $servers;
         if ($off && ! $this->shardHeartbeats) {
             $this->roster = null; // nobody is online in a lone world that is off
             $this->worlds = $worlds;
@@ -571,10 +594,15 @@ class GameServer
         return $status;
     }
 
-    /** @return array{state:string, reason:string, age:null, data:null, kept_down:true} A world kept down on purpose. */
-    private static function keptDownStatus(string $detail = ''): array
+    /**
+     * A world its group keeps down (switch-game or a launcher keep_down): its last record is frozen, so it is
+     * not polled and reads Off, never a stale heartbeat, and counts nobody.
+     *
+     * @return array{state:'off', reason:string, age:null, data:null}
+     */
+    private static function keptDownStatus(): array
     {
-        return ['state' => 'unknown', 'reason' => GameGroupSwitch::KEPT_DOWN.$detail, 'age' => null, 'data' => null, 'kept_down' => true];
+        return ['state' => 'off', 'reason' => self::NOT_RUNNING, 'age' => null, 'data' => null];
     }
 
     /** @return list<string> Distinct ckeys of the advancing worlds (and those between regions), in world order. */
@@ -722,6 +750,24 @@ class GameServer
             }
         }
         $this->mainlandDirectory = $gateway ? $mainlandDirectory : '';
+        // Every server of the group not shown above (the other game on a one-game-at-a-time host, or this
+        // server's own group while it shows the other game) is listed too, each with its own observation.
+        $hidden = $front !== null ? $own : $alternate;
+        $others = [];
+        foreach ($hidden === null ? [] : GameGroupSwitch::regions($hidden) as $region) {
+            $directory = rtrim($hidden['root'], '/\\').'/'.$region['id'];
+            if (self::samePath($directory, $self)) {
+                continue;
+            }
+            foreach (array_keys($this->shardHeartbeats) as $known) {
+                if (self::samePath((string) $known, $directory)) {
+                    continue 2;
+                }
+            }
+            $others[$directory] = ['name' => GameGroupSwitch::name($region), 'off' => GameGroupSwitch::keptDown($region)];
+        }
+        $this->otherRegions = $others;
+        $this->otherHeartbeats = array_intersect_key($this->otherHeartbeats, array_filter($others, static fn (array $region): bool => ! $region['off']));
     }
 
     /** This server's own region in a group file: the one whose folder is this server's basedir. */
@@ -1028,6 +1074,12 @@ class GameServer
 
             return reject(new PartException($err));
         }
+        $this->refreshLocalServerStatus();
+        if ($this->shardOf !== '' && $this->keptDown) {
+            // The parent's status lists this server as Off with every other server of the host; a message
+            // of its own here would only repeat that, so the last one is taken down until the world is back.
+            return $this->removeRoundMessage($channel);
+        }
         if (! $builder = $this->createCurrentRoundEmbedMessageBuilder()) {
             // No round recorded yet (a new world before its first round_start): nothing to show, not an error.
             $this->logger->debug("No current round embed for {$this->key} yet");
@@ -1049,6 +1101,17 @@ class GameServer
         return ($round_message_id = $this->getRoundMessageId())
             ? $this->civ13->then($channel->messages->fetch($round_message_id), $edit, $new)
             : $this->civ13->then($channel->sendMessage($builder), $send, null);
+    }
+    /** Deletes this server's stored round message, if any, and forgets its id. */
+    private function removeRoundMessage(Channel $channel): PromiseInterface
+    {
+        if (($round_message_id = $this->getRoundMessageId()) === null) {
+            return resolve(null);
+        }
+        $this->current_round_message_id = null;
+        $this->civ13->VarSave($this->getRoundMessageIdFileName(), []);
+
+        return $this->civ13->then($channel->messages->fetch($round_message_id), fn (Message $message) => $message->delete(), fn (\Throwable $error) => null);
     }
     /**
      * Creates the current round embed message builder.
@@ -2628,14 +2691,75 @@ class GameServer
 
     private function heartbeatEmbed(array $status): Embed
     {
-        return $this->civ13->createEmbed()
-            ->addFieldValues($this->following !== '' ? "{$this->name}: {$this->following}" : $this->name, ($status['kept_down'] ?? false) ? 'Off' : match ($status['state']) {
+        $embed = $this->civ13->createEmbed()
+            ->addFieldValues($this->following !== '' ? "{$this->name}: {$this->following}" : $this->name, match ($status['state']) {
                 'advancing' => 'Heartbeat advancing',
                 'stale' => 'Stale heartbeat',
+                'off' => 'Off',
                 default => 'Unknown',
-            })
-            ->addFieldValues('Observation', $status['reason'].($status['age'] === null ? '' : ' ('.ServerHeartbeat::formatAge($status['age']).' since last observed progress/baseline)'), false)
-            ->addFieldValues('Host', $this->displayHost(), true);
+            });
+        if (count($this->servers) < 2) {
+            $embed->addFieldValues('Observation', $status['reason'].($status['age'] === null ? '' : ' ('.ServerHeartbeat::formatAge($status['age']).' since last observed progress/baseline)'), false);
+        } else {
+            $embed->addFieldValues('Observation', self::serversSummary($this->servers), false);
+            foreach (self::serverFields($this->servers) as [$name, $value, $inline]) {
+                $embed->addFieldValues($name, $value, $inline);
+            }
+        }
+
+        return $embed->addFieldValues('Host', $this->displayHost(), true);
+    }
+
+    /** "2 of 5 servers running; 3 off": every server of the host's groups in one line. */
+    public static function serversSummary(array $servers): string
+    {
+        $counts = array_count_values(array_column($servers, 'state'));
+        $parts = [($counts['advancing'] ?? 0).' of '.count($servers).' servers running'];
+        foreach (['stale' => 'stale', 'off' => 'off', 'unknown' => 'not yet observed'] as $state => $label) {
+            if (($counts[$state] ?? 0) > 0) {
+                $parts[] = $counts[$state].' '.$label;
+            }
+        }
+
+        return implode('; ', $parts);
+    }
+
+    /** One server's observation: "Running, 3 players", "Off", "Stale heartbeat (5m)", ... */
+    public static function serverObservation(array $server): string
+    {
+        return match ($server['state']) {
+            'advancing' => 'Running, '.count($server['players']).(count($server['players']) === 1 ? ' player' : ' players'),
+            'stale' => 'Stale heartbeat'.(($server['age'] ?? null) === null ? '' : ' ('.ServerHeartbeat::formatAge($server['age']).')'),
+            'off' => 'Off',
+            default => match ($server['reason']) {
+                ServerHeartbeat::MISSING => 'No heartbeat file',
+                ServerHeartbeat::MALFORMED => 'Heartbeat unreadable',
+                default => 'Waiting for a heartbeat',
+            },
+        };
+    }
+
+    /** @return list<array{0:string, 1:string, 2:bool}> Embed fields (name, value, inline) for every server. */
+    public static function serverFields(array $servers): array
+    {
+        $name = static fn (array $server): string => trim((string) ($server['name'] ?? '')) !== '' ? substr(trim((string) $server['name']), 0, 256) : 'Server';
+        if (count($servers) <= self::SERVER_FIELDS) {
+            return array_map(static fn (array $server): array => [$name($server), self::serverObservation($server), true], $servers);
+        }
+        $fields = [];
+        $value = '';
+        foreach ($servers as $server) {
+            $line = '**'.str_replace(['\\', '*', '_', '~', '`', '|', '>'], '', $name($server)).'**: '.self::serverObservation($server);
+            if ($value !== '' && strlen($value) + 1 + strlen($line) > 1024) {
+                $fields[] = $value;
+                $value = '';
+            }
+            $value = $value === '' ? substr($line, 0, 1024) : $value."\n".$line;
+        }
+        $fields[] = $value;
+        $fields = array_slice($fields, 0, 3);
+
+        return array_map(static fn (string $value, int $index): array => [$index === 0 ? 'Servers ('.count($servers).')' : "\u{200B}", $value, false], $fields, array_keys($fields));
     }
 
     /** Read only this locally configured server's host file; do not infer a fallback. */
