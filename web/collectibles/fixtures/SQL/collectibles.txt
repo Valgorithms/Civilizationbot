@@ -1,0 +1,3 @@
+playerone;spear;flint_hatchet;pottery;plough;chicken;cow;sword;compass;cannon;hanging_gardens;alligator;mount_fuji;great_barrier_reef;internet;great_wall;wheat;corn;tobacco;rock;iron_ore;silver_ore
+playertwo;spear;pottery;chicken;wheat;corn;rock;forge;petra
+playerthree;cow;plough;gold_ore

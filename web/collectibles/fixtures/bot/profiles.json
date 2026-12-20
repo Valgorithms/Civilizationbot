@@ -1,0 +1,104 @@
+{
+  "playerone": {
+    "ckey": "playerone",
+    "updated": 1797700000,
+    "discord_id": "900000000000000001",
+    "characters": [
+      {
+        "slot": 1,
+        "name": "Jon Doe",
+        "age": 25,
+        "faction": "Example Fields",
+        "land": "Nomads (Gaia)",
+        "sign": "the Ox",
+        "sign_text": "Born under the Ox, in early spring: a ploughman, hauler and builder. Strengths: Strength +10, Farming +5, Stamina +5. Weaknesses: Dexterity -10, Philosophy -5, Swimming -5.",
+        "flavor": "A broad man with a sunburnt neck and a carpenter's hands. He hums while he works and keeps a sprig of wheat tucked behind one ear.",
+        "saved_at": 1797650000,
+        "skills": [
+          { "name": "strength", "level": 157.5 },
+          { "name": "crafting", "level": 148.3 },
+          { "name": "stamina", "level": 123 },
+          { "name": "medical", "level": 112 },
+          { "name": "farming", "level": 102 },
+          { "name": "dexterity", "level": 99 },
+          { "name": "philosophy", "level": 93 }
+        ],
+        "equipment": [
+          { "slot": "back", "name": "leather backpack", "text": "designed by Somebody Else" },
+          { "slot": "belt", "name": "steel katana" },
+          { "slot": "clothing", "name": "linen tunic" },
+          { "slot": "feet", "name": "leather boots" },
+          { "slot": "hands", "name": "iron hammer" }
+        ],
+        "_look": { "skin": "#c98d63", "hair": "#3a2614", "shirt": "#7a5a2e", "trousers": "#3e3a34", "shoes": "#2a1c0e" },
+        "accolades": [
+          { "name": "Settled", "description": "Sleep in a bed that is assigned to you.", "earned_at": 1790000000 },
+          { "name": "Survivor", "description": "Keep one character alive for 10 hours of play.", "earned_at": 1792500000 },
+          { "name": "Maker", "description": "Craft many different things with one character.", "earned_at": 1794000000 }
+        ]
+      },
+      {
+        "slot": 2,
+        "name": "Ivo Marsh",
+        "age": 41,
+        "faction": null,
+        "land": "Example Coast",
+        "sign": "the Heron",
+        "sign_text": "Born under the Heron, in late autumn: a fisher, watcher and wader. Strengths: Dexterity +10, Swimming +5. Weaknesses: Strength -10.",
+        "flavor": "Thin, quiet and always slightly damp.",
+        "saved_at": 1795200000,
+        "skills": [
+          { "name": "dexterity", "level": 131 },
+          { "name": "medical", "level": 118 },
+          { "name": "philosophy", "level": 107 },
+          { "name": "crafting", "level": 100 },
+          { "name": "strength", "level": 88 }
+        ],
+        "equipment": [
+          { "slot": "head", "name": "straw hat" },
+          { "slot": "clothing", "name": "blue fisherman's coat" },
+          { "slot": "hands", "name": "fishing rod" }
+        ],
+        "_look": { "skin": "#e0b48c", "hair": "#b9b2a4", "shirt": "#2f4a6b", "trousers": "#6b5a3a", "shoes": "#3a2614", "hat": "#d9c078" },
+        "accolades": [
+          { "name": "Sailor", "description": "Set out on a voyage from a boat's tiller.", "earned_at": 1795000000 }
+        ]
+      }
+    ],
+    "accolades": [
+      { "name": "First Steps", "description": "Finish the tutorial.", "earned_at": 1789000000 },
+      { "name": "Settled", "description": "Sleep in a bed that is assigned to you.", "earned_at": 1790000000 },
+      { "name": "Farmer", "description": "Harvest a ripe crop.", "earned_at": 1790600000 },
+      { "name": "Survivor", "description": "Keep one character alive for 10 hours of play.", "earned_at": 1792500000 },
+      { "name": "Maker", "description": "Craft many different things with one character.", "earned_at": 1794000000 },
+      { "name": "Sailor", "description": "Set out on a voyage from a boat's tiller.", "earned_at": 1795000000 },
+      { "name": "Citizen", "description": "Spend 10 hours of play in one faction.", "earned_at": 1796100000 }
+    ],
+    "karma": { "score": 12, "ratings": 15, "givers": ["secretgiverone", "secretgivertwo"] }
+  },
+  "playertwo": {
+    "ckey": "playertwo",
+    "updated": "2026-12-10T08:00:00Z",
+    "characters": [
+      {
+        "slot": 1,
+        "name": "Jane <b>Roe</b>",
+        "age": 33,
+        "faction": "Example Fields",
+        "land": "Nomads (Gaia)",
+        "sign": "the Fox",
+        "sign_text": "",
+        "flavor": "<script>alert('flavour')</script> A fixture line that tries to be markup. <img src=x onerror=alert(1)>",
+        "saved_at": "2026-12-09T19:30:00Z",
+        "skills": [
+          { "name": "farming", "level": 126 },
+          { "name": "strength", "level": 104 }
+        ],
+        "equipment": [{ "slot": "hands", "name": "bronze sickle" }],
+        "portraits": {},
+        "accolades": []
+      }
+    ],
+    "accolades": [{ "name": "First Steps", "description": "Finish the tutorial.", "earned_at": "2026-11-01T10:00:00Z" }]
+  }
+}

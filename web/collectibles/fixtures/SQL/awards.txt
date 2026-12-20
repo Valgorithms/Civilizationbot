@@ -1,0 +1,15 @@
+playerone;Jon Doe;assault badge;ARAB;Arab Town II;2023/10/26
+playerone;Spc. Jon Doe;assault badge;AMERICAN;Syrian Civil War;2023/11/02
+playerone;Spc. Jon Doe;iron cross 2nd class;AMERICAN;Syrian Civil War;2023/11/02
+playerone;Gefr. Johann Doe;iron cross 1st class;GERMAN;Stalingrad;2024/02/17
+playerone;Gefr. Johann Doe;wounded badge;GERMAN;Stalingrad;2024/02/17
+playerone;Gefr. Johann Doe;tank destroyer silver badge;GERMAN;Kursk;2024/05/09
+playerone;Ryad. Ivan Doe;tank destroyer gold badge;RUSSIAN;Kursk;2024/06/21
+playerone;Ryad. Ivan Doe;long service medal;RUSSIAN;Stalingrad;2024/08/30
+playerone;Cpl. Jon Doe;combat medical badge;AMERICAN;Omaha Beach;2025/01/12
+playerone;Cpl. Jon Doe;assault badge;AMERICAN;Omaha Beach;2025/01/12
+playerone;Pvt. Jon Doe;wounded silver badge;BRITISH;Arab Town II;2025/07/04
+playerone;Officer Jon Doe;bronze public order ribbon;POLICE;Bank Robbery;2026/03/15
+playertwo;Spc. Jane Roe;assault badge;AMERICAN;Syrian Civil War;2023/11/02
+playertwo;Jane Roe;long service medal;ARAB;Arab Town II;2024/04/01
+playerthree;John Smith;assault badge;AMERICAN;Syrian Civil War;2023/11/02

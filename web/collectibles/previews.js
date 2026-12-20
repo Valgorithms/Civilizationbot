@@ -1,5 +1,6 @@
-// Website-only, display-only Discord previews. Never pass player records here.
-const ORIGIN = "https://civ13.com";
+// Website-only, display-only Discord previews. The only player data allowed
+// here is the name and a short summary of public counts (see app.js summary()).
+const ORIGIN = (process.env.SITE_ORIGIN || "https://civ13.com").replace(/\/+$/, "");
 const IMAGE = "https://civ13.github.io/public/img/banner.png";
 
 function escapeHtml(value) {
@@ -16,21 +17,21 @@ function markdown(value) {
   return value.replace(/([\\`*_{}\[\]()#+.!|>~\-])/g, '\\$1').replace(/@/g, '＠');
 }
 
-function previewHead(kind, value) {
+function previewHead(kind, value, summary) {
   let title, description, pathname;
   if (kind === 'directory') {
-    title = 'Civ13 Player Profiles';
-    description = 'Find a Civ13 player profile and explore public sticker collections.';
+    title = 'Civ13 Player Records';
+    description = 'Characters, medals, battle awards and sticker albums of the people who play Civ13.';
     pathname = '/profile';
   } else if (kind === 'profile' || kind === 'collection') {
     const username = bounded(value, 80);
-    title = `${username}${kind === 'collection' ? ' Collection' : ' Profile'} — Civ13`;
-    description = kind === 'collection' ? 'Explore this player’s Civ13 sticker collection.' : 'View this player’s public Civ13 profile.';
+    title = `${username} - Civ13 ${kind === 'collection' ? 'sticker album' : 'player record'}`;
+    description = bounded(summary || '', 200) || (kind === 'collection' ? 'A Civ13 sticker album.' : 'A Civ13 player record.');
     pathname = `/${kind}/${encodeURIComponent(String(value))}`;
   } else if (kind === 'card') {
     // Only public sticker catalog fields; no ownership or player information.
-    title = `${bounded(value.name, 120)} — Civ13`;
-    description = bounded(value.desc, 240) || 'Explore this Civ13 collectible sticker.';
+    title = `${bounded(value.name, 120)} - Civ13 sticker`;
+    description = bounded([value.rarity && value.rarity.label, value.category, value.age].filter(Boolean).join(', ') + (value.desc ? ' - ' + value.desc : ''), 240) || 'A Civ13 collectible sticker.';
     pathname = `/card/${encodeURIComponent(String(value.id))}`;
   } else {
     throw new TypeError('Unknown preview kind');

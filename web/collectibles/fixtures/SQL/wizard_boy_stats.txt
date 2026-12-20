@@ -1,0 +1,3 @@
+playerone;2;1;Moldy Lieutenant,1;Gloom,3;playerfour,2;Moldy Man,7;phosphor beetle,14;Shrieking Shrub,1
+playertwo;0;0;Moldy Man,3;Gloom,3
+playerfour;4;0;Moldy Man,4

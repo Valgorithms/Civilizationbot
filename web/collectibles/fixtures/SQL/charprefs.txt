@@ -1,0 +1,3 @@
+playerone;preferences_disabled={CHAT_ATTACKLOGS|CHAT_TTS|SOUND_LOBBY|SQUARE_VIEW}&hud_layout={}&tutorial_state=3&tutorial_done={}&real_name=Jon Doe&traits={}&action_keybindings={}|||
+playertwo;preferences_disabled={CHAT_TTS}&real_name=Jane Roe&traits={}|||
+playerthree;preferences_disabled={CHAT_TTS|SOUND_LOBBY|SOUND_MIDI}&real_name=John Smith&traits={}|||

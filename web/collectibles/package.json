@@ -1,10 +1,12 @@
 {
   "name": "civ13-collectibles",
   "version": "1.0.0",
-  "description": "Sticker collection viewer for Civ13",
+  "description": "Player records, sticker albums and sticker cards for civ13.com",
   "main": "app.js",
   "scripts": {
-    "start": "node app.js"
+    "start": "node app.js",
+    "dev:fixtures": "node fixtures/dev.js",
+    "test": "node --test"
   },
   "dependencies": {
     "axios": "^1.17.0",
