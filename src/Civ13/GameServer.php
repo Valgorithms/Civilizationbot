@@ -1538,7 +1538,8 @@ class GameServer
     {
         $scope = \Civ13\Local\SystemdScope::create((string) ($settings['systemd_scope'] ?? ''), $settings['runtime_dir'] ?? null);
         if ($scope === null && in_array($settings['systemd_scope'] ?? '', ['auto', 'system', 'user'], true)) {
-            $this->logger->warning("GameServer {$this->key}: no systemd scope is available, so host script workers stay in the bot's cgroup and a bot restart can end them.");
+            $why = \Civ13\Local\SystemdScope::unavailableReason((string) $settings['systemd_scope'], $settings['runtime_dir'] ?? null);
+            $this->logger->warning("GameServer {$this->key}: no systemd scope is available, so host script workers stay in the bot's cgroup and a bot restart can end them".($why === null ? '.' : ": {$why}."));
         }
         return \Civ13\Local\SystemdScope::executor(
             new \Civ13\Local\AsyncProcess($this->loop, $settings['temporary_directory'] ?? sys_get_temp_dir(), null, $scope === null ? 8 : 16), $scope);
