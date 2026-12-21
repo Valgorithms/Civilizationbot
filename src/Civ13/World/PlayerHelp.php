@@ -190,7 +190,7 @@ final class PlayerHelp
      * @param  list<array{question: string, answer: string}> $turns
      * @return PromiseInterface<string>
      */
-    public function ask(string $discordId, string $question, array $turns = []): PromiseInterface
+    public function ask(string $discordId, string $question, array $turns = [], bool $staff = false): PromiseInterface
     {
         $question = trim($question);
         if ($question === '' || strlen($question) > self::QUESTION_BYTES || ! mb_check_encoding($question, 'UTF-8')) {
@@ -201,12 +201,12 @@ final class PlayerHelp
         }
         $this->asking[$discordId] = true;
 
-        return $this->find()->then(function (?array $spool) use ($discordId, $question, $turns) {
+        return $this->find()->then(function (?array $spool) use ($discordId, $question, $turns, $staff) {
             if ($spool === null) {
                 throw new PlayerHelpError('Ask for Help is not running right now. Try again later.');
             }
 
-            return $this->context()->then(fn (array $context) => $this->send($spool['path'], $spool['timeout'], $discordId, $question, self::history($turns), $context));
+            return $this->context()->then(fn (array $context) => $this->send($spool['path'], $spool['timeout'], $discordId, $question, self::history($turns), $context, $staff));
         })->finally(function () use ($discordId) {
             unset($this->asking[$discordId]);
         });
@@ -239,7 +239,7 @@ final class PlayerHelp
         return $kept;
     }
 
-    private function send(string $path, int $timeout, string $discordId, string $question, array $history = [], array $context = []): PromiseInterface
+    private function send(string $path, int $timeout, string $discordId, string $question, array $history = [], array $context = [], bool $staff = false): PromiseInterface
     {
         $slot = null;
         for ($i = 1; $i <= self::SLOTS; $i++) {
@@ -260,6 +260,10 @@ final class PlayerHelp
         ];
         if ($history) {
             $request['conversation'] = ['version' => 1, 'turns' => $history];
+        }
+        if ($staff) {
+            // Staff questions may search master's code and the full wiki source.
+            $request['staff'] = true;
         }
         if ($context) {
             $request['discord_context'] = $context;
