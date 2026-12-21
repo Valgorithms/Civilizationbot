@@ -28,6 +28,12 @@ use React\Promise\PromiseInterface;
  * posted into it, a staff reply in it reaches the player in game as an admin
  * PM, and a linked player's reply reaches online staff.
  *
+ * When staff answer (from Discord or in game) or close a ticket, the linked
+ * player also gets a short direct message pointing at the thread, at most once
+ * per ticket every NOTICE_EVERY seconds (Val, 2026-12-21). The Civ13 launcher's
+ * Friends window shows a DM from the bot as a ticket-reply notice. The DM names
+ * the ticket and thread only, never the reply text.
+ *
  * Every Discord and game effect is an injected closure, so the class runs
  * offline in tests. State lives in memory: after a bot restart the next event
  * for an old ticket opens a fresh thread that says so.
@@ -35,6 +41,7 @@ use React\Promise\PromiseInterface;
 final class Tickets
 {
     public const MAX_TEXT = 1800;
+    public const NOTICE_EVERY = 300;
     public const OUTCOMES = ['resolved', 'closed', 'rejected'];
     private const EVENTS = ['open', 'reopen', 'message', 'resolved', 'closed', 'rejected', 'expired'];
 
@@ -42,6 +49,8 @@ final class Tickets
     private array $tickets = [];
     /** @var array<string,string> thread ID => ticket handle */
     private array $threads = [];
+    /** @var array<string,int> ticket handle => when its player was last told */
+    private array $noticed = [];
 
     /**
      * @param \Closure(string $kind, string $name): PromiseInterface                    $openThread resolves the new private thread's ID
@@ -53,6 +62,8 @@ final class Tickets
      * @param \Closure(string $server, string $ckey, string $sender, string $text): bool $toPlayer  admin PM in game
      * @param \Closure(string $server, string $sender, string $text): bool              $toStaff    line for online staff in game
      * @param \Closure(string $server, string $closer, string $ckey, string $how, string $id): bool $closeInGame
+     * @param (\Closure(string $userId, string $text): PromiseInterface)|null $notify DMs the linked player; null sends none
+     * @param (\Closure(): int)|null                                          $now    seconds, for the notice rate limit
      */
     public function __construct(
         private \Closure $openThread,
@@ -64,6 +75,8 @@ final class Tickets
         private \Closure $toPlayer,
         private \Closure $toStaff,
         private \Closure $closeInGame,
+        private ?\Closure $notify = null,
+        private ?\Closure $now = null,
     ) {
     }
 
@@ -150,6 +163,9 @@ final class Tickets
             case 'message':
                 if ($line !== null) {
                     $this->say($handle, $line);
+                    if ($e['from_staff']) {
+                        $this->notice($handle, 'replied to');
+                    }
                 }
                 break;
             default: // resolved, closed, rejected, expired
@@ -173,6 +189,7 @@ final class Tickets
         $name = mb_substr(self::plain($authorName), 0, 45);
         if ($isStaff) {
             ($this->toPlayer)($t['server'], $t['ckey'], $name, $text);
+            $this->notice($handle, 'replied to');
 
             return 'staff';
         }
@@ -276,10 +293,38 @@ final class Tickets
         }
         $this->tickets[$handle]['state'] = $how;
         $this->say($handle, $how === 'expired' ? "**Closed:** {$by}." : '**'.ucfirst($how)."** by {$by}.");
+        if ($how !== 'expired') {
+            $this->notice($handle, $how === 'rejected' ? 'rejected' : 'closed', true);
+        }
         $thread = $this->tickets[$handle]['thread'];
         if ($thread !== false) {
             ($this->setClosed)($thread, true)->then(null, static fn () => null);
         }
+    }
+
+    /**
+     * DMs the linked player that staff acted on their ticket. Once per ticket per
+     * NOTICE_EVERY seconds; a close always goes out, so the player hears the end.
+     */
+    private function notice(string $handle, string $what, bool $always = false): void
+    {
+        $t = $this->tickets[$handle] ?? null;
+        if ($this->notify === null || $t === null || $t['thread'] === false) {
+            return;
+        }
+        $user = ($this->discordOf)($t['ckey']);
+        if (!is_string($user) || !preg_match('/^[0-9]{17,20}$/', $user)) {
+            return;
+        }
+        $now = $this->now !== null ? ($this->now)() : time();
+        if (!$always && isset($this->noticed[$handle]) && $now - $this->noticed[$handle] < self::NOTICE_EVERY) {
+            return;
+        }
+        $this->noticed[$handle] = $now;
+        $kind = $t['kind'] === 'mhelp' ? 'mentor help' : 'admin help';
+        $who = $t['kind'] === 'mhelp' ? 'A mentor' : 'An admin';
+        $text = "{$who} {$what} your {$kind} #{$t['id']}. ".($what === 'replied to' ? 'Read and answer it' : 'See it').' in <#'.$t['thread'].'> or in game.';
+        ($this->notify)($user, $text)->then(null, static fn () => null);
     }
 
     private function line(string $author, string $text, bool $fromStaff): string
