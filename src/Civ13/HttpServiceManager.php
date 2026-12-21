@@ -743,6 +743,14 @@ class HttpServiceManager
             toPlayer: static fn (string $key, string $ckey, string $sender, string $text): bool => (bool) $server($key)?->DirectMessage($text, $sender, $ckey),
             toStaff: static fn (string $key, string $sender, string $text): bool => (bool) $server($key)?->AdminMessage($text, $sender),
             closeInGame: static fn (string $key, string $closer, string $ckey, string $how, string $id): bool => (bool) $server($key)?->TicketClose($closer, $ckey, $how, $id),
+            // A short DM to the linked player; players who block DMs from server members just miss it.
+            notify: static fn (string $user, string $text): PromiseInterface => $http->post(
+                \Discord\Http\Endpoint::USER_CURRENT_CHANNELS,
+                ['recipient_id' => $user]
+            )->then(static fn ($dm): PromiseInterface => $http->post(
+                \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, (string) $dm->id),
+                ['content' => mb_substr($text, 0, 2000), 'allowed_mentions' => $none]
+            )),
         );
     }
 

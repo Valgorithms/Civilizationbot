@@ -15,6 +15,7 @@ set_error_handler(static function (int $severity, string $message, string $file,
 $checks = 0;
 function check(bool $ok, string $why): void { global $checks; ++$checks; if (!$ok) { throw new RuntimeException($why); } }
 
+$notices = []; $clock = 1000;
 $opens = []; $posts = []; $cards = []; $members = []; $closed = []; $pms = []; $staff = []; $closes = [];
 $linked = ['alice' => '100000000000000001'];
 $tickets = new Tickets(
@@ -27,6 +28,8 @@ $tickets = new Tickets(
     toPlayer: static function (string $server, string $ckey, string $sender, string $text) use (&$pms): bool { $pms[] = [$server, $ckey, $sender, $text]; return true; },
     toStaff: static function (string $server, string $sender, string $text) use (&$staff): bool { $staff[] = [$server, $sender, $text]; return true; },
     closeInGame: static function (string $server, string $closer, string $ckey, string $how, string $id) use (&$closes): bool { $closes[] = [$server, $closer, $ckey, $how, $id]; return true; },
+    notify: static function (string $user, string $text) use (&$notices) { $notices[] = [$user, $text]; return resolve(null); },
+    now: static function () use (&$clock): int { return $clock; },
 );
 $ev = static fn (array $over): array => Tickets::parse($over + ['event' => 'open', 'id' => '42-1', 'kind' => 'ahelp', 'ckey' => 'alice', 'key' => 'Alice', 'author' => 'Alice', 'from_staff' => '0', 'message' => 'help', 'region' => 'Gaia']);
 
@@ -51,6 +54,9 @@ check($tickets->handleOf('700000000000000001') === 'tdm:42-1', 'thread maps back
 // Staff reply from Discord goes to the player; the player's own reply goes to staff; others are ignored.
 check($tickets->fromDiscord('700000000000000001', '5', 'Mod', true, 'what happened?') === 'staff', 'staff reply accepted');
 check($pms === [['tdm', 'alice', 'Mod', 'what happened?']], 'staff reply sent as an admin PM');
+check($notices === [['100000000000000001', 'An admin replied to your admin help #42-1. Read and answer it in <#700000000000000001> or in game.']], 'linked player told by DM, without the reply text');
+$tickets->fromDiscord('700000000000000001', '5', 'Mod', true, 'and then?');
+check(count($notices) === 1, 'a second reply within five minutes sends no second DM');
 check($tickets->fromDiscord('700000000000000001', '100000000000000001', 'Alice', false, 'I fell') === 'player', 'linked player reply accepted');
 check($staff[0][0] === 'tdm' && str_contains($staff[0][1], '#42-1') && $staff[0][2] === 'I fell', 'player reply sent to staff in game');
 check($tickets->fromDiscord('700000000000000001', '999', 'Eve', false, 'hi') === null, 'a stranger cannot write');
@@ -59,12 +65,19 @@ check($tickets->fromDiscord('123', '5', 'Mod', true, 'x') === null, 'other threa
 // Staff reply from game shows the shield.
 $tickets->event('tdm', $ev(['event' => 'message', 'author' => 'Mod', 'from_staff' => '1', 'message' => 'on it']));
 check(end($posts)[1] === '🛡️ **Mod:** on it', 'staff game line marked');
+check(count($notices) === 1, 'staff game line inside the window sends no DM');
+$clock += Tickets::NOTICE_EVERY;
+$tickets->event('tdm', $ev(['event' => 'message', 'author' => 'Mod', 'from_staff' => '1', 'message' => 'still on it']));
+check(count($notices) === 2, 'a staff game line after the window DMs again');
+$tickets->event('tdm', $ev(['event' => 'message', 'message' => 'thanks']));
+check(count($notices) === 2, 'the player\'s own line sends no DM');
 
 // Buttons.
 check($tickets->button('tdm:42-1', 'claim', 'Mod') === 'Claimed.', 'claim');
 check($tickets->button('tdm:42-1', 'explode', 'Mod') === null, 'unknown action ignored');
 check($tickets->button('tdm:42-1', 'resolved', 'Mod') === 'Resolved.', 'resolve');
 check($closes === [['tdm', 'Mod', 'alice', 'resolved', '42-1']], 'game told to close that ticket only');
+check(count($notices) === 3 && str_contains(end($notices)[1], 'closed your admin help #42-1'), 'a close is always told');
 check(end($closed) === ['700000000000000001', true], 'thread archived and locked');
 check($tickets->button('tdm:42-1', 'rejected', 'Mod') === 'Already resolved.', 'second close refused');
 check($tickets->button('tdm:nope', 'claim', 'Mod') === null, 'unknown ticket');
@@ -78,6 +91,7 @@ check($tickets->ticket('tdm:42-1')['state'] === 'open', 'state open again');
 $n = count($closed);
 $tickets->event('tdm', $ev(['event' => 'expired', 'message' => '']));
 check(count($closed) === $n + 1 && $tickets->ticket('tdm:42-1')['state'] === 'expired', 'expired closes the thread');
+check(count($notices) === 3, 'an idle expiry sends no DM');
 
 // A message for an unknown ticket (bot restarted) opens a thread with a note; an unknown close does nothing.
 $tickets->event('tdm', $ev(['event' => 'resolved', 'id' => '42-9']));
@@ -88,6 +102,8 @@ $opens[1][2]->resolve('700000000000000002');
 $botPosts = array_values(array_filter($posts, static fn (array $p): bool => $p[0] === '700000000000000002'));
 check(str_contains($botPosts[0][1], 'before the bot last restarted'), 'restart note first');
 check(count($members) === 1, 'unlinked player not added');
+$tickets->fromDiscord('700000000000000002', '5', 'Mod', true, 'hello bob');
+check(count($notices) === 3, 'an unlinked player gets no DM');
 
 // A failed thread forgets the ticket so the next event retries.
 $tickets->event('tdm', $ev(['id' => '42-3']));
