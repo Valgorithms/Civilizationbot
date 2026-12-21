@@ -123,6 +123,55 @@ final class VoiceLobbies
         return is_string($world) && preg_match('/^[a-z0-9_-]{1,40}$/D', $world) === 1 ? $server.'/'.$world : $server;
     }
 
+    /**
+     * Where a Team OOC line from ckey can go: the team lobby's ID and the player's token, when
+     * the latest roster has ckey on that team and Discord has confirmed them as a member.
+     *
+     * @return array{lobby:string,token:string}|null
+     */
+    public function teamLine(string $server, string $ckey, string $team): ?array
+    {
+        $name = 'team:'.$server.':'.$team;
+        $lobby = $this->lobbies[$name] ?? null;
+        $token = $this->tokens[$ckey] ?? null;
+        $presence = $this->rosters[$server][$ckey] ?? null;
+        if (!is_string($lobby) || $token === null || $presence === null || isset($presence['gone']) || $presence['team'] !== $team) {
+            return null;
+        }
+        if (!isset($this->members[$name][$token['user_id']]) || $token['expires_at'] <= ($this->clock)()) {
+            return null;
+        }
+
+        return ['lobby' => $lobby, 'token' => $token['access_token']];
+    }
+
+    /**
+     * The server, team and ckey behind a message in a team lobby, or null for any other lobby
+     * or an author who is not on that team's roster now.
+     *
+     * @return array{server:string,team:string,ckey:string}|null
+     */
+    public function teamAuthor(string $lobbyId, string $userId): ?array
+    {
+        $name = array_search($lobbyId, $this->lobbies, true);
+        if (!is_string($name) || !str_starts_with($name, 'team:')) {
+            return null;
+        }
+        foreach ($this->tokens as $ckey => $token) {
+            if ($token['user_id'] !== $userId) {
+                continue;
+            }
+            foreach ($this->rosters as $server => $roster) {
+                $presence = $roster[(string) $ckey] ?? null;
+                if ($presence !== null && !isset($presence['gone']) && $name === 'team:'.$server.':'.$presence['team']) {
+                    return ['server' => $server, 'team' => $presence['team'], 'ckey' => (string) $ckey];
+                }
+            }
+        }
+
+        return null;
+    }
+
     /** What the launcher shows instead of its key. */
     public static function tokenId(string $key): string
     {

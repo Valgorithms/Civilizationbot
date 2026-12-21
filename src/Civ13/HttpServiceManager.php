@@ -51,6 +51,8 @@ class HttpServiceManager
     private ?VoiceLobbies $voiceLobbies = null;
     private ?Tickets $tickets = null;
     private ?SocialLobbies $socialLobbies = null;
+    private ?TeamChat $teamChat = null;
+    private ?\Closure $lobbySender = null;
     private bool $socialLobbiesTried = false;
     private ?TimerInterface $launcherDirectoryTimer = null;
     /** @var array<string, array{name: string, channel: string, lines: list<string>}> Chronicle lines waiting to be posted, by server and fortress. */
@@ -842,8 +844,6 @@ class HttpServiceManager
         }
         $discord = $this->discord;
         $loop = $this->civ13->loop;
-        /** @var array<string,\Discord\OAuth2\Session> $sessions */
-        $sessions = [];
 
         return $this->socialLobbies = new SocialLobbies(
             channels: $clean,
@@ -856,15 +856,7 @@ class HttpServiceManager
                 'idle_timeout_seconds' => SocialLobbies::IDLE_TIMEOUT,
             ])->then(static fn ($lobby) => (string) $lobby->id),
             addMembers: static fn (string $lobby, array $ids): PromiseInterface => $discord->lobbies->bulkUpdateMembers($lobby, array_map(static fn (string $id): array => ['id' => $id], $ids)),
-            sendAs: static function (string $token, string $lobby, string $text, array $metadata) use ($discord, &$sessions): PromiseInterface {
-                if (count($sessions) > 200) {
-                    $sessions = [];
-                }
-                $session = $sessions[$token] ??= new \Discord\OAuth2\Session($discord, \Discord\OAuth2\AccessToken::fromResponse(['access_token' => $token, 'token_type' => 'Bearer']));
-
-                return $session->getHttpClient()->post(\Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::LOBBY_MESSAGES, $lobby), ['content' => $text, 'metadata' => $metadata])
-                    ->then(static fn ($message) => (string) ($message->id ?? ''));
-            },
+            sendAs: $this->lobbySender(),
             toGame: function (string $channel, string $author, string $text) use ($clean): bool {
                 [$key, $kind] = explode(':', $channel, 2);
                 if (!$gameserver = $this->civ13->enabled_gameservers[$key] ?? null) {
@@ -883,6 +875,75 @@ class HttpServiceManager
     }
 
     /**
+     * Posts a lobby message as a player, with the provisional-account token the bot minted for
+     * them (the token never leaves the bot). Resolves the new message's ID. Shared by
+     * SocialLobbies and TeamChat.
+     */
+    private function lobbySender(): \Closure
+    {
+        if ($this->lobbySender !== null) {
+            return $this->lobbySender;
+        }
+        $discord = $this->discord;
+        /** @var array<string,\Discord\OAuth2\Session> $sessions */
+        $sessions = [];
+
+        return $this->lobbySender = static function (string $token, string $lobby, string $text, array $metadata) use ($discord, &$sessions): PromiseInterface {
+            if (count($sessions) > 200) {
+                $sessions = [];
+            }
+            $session = $sessions[$token] ??= new \Discord\OAuth2\Session($discord, \Discord\OAuth2\AccessToken::fromResponse(['access_token' => $token, 'token_type' => 'Bearer']));
+
+            return $session->getHttpClient()->post(\Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::LOBBY_MESSAGES, $lobby), ['content' => $text, 'metadata' => $metadata])
+                ->then(static fn ($message) => (string) ($message->id ?? ''));
+        };
+    }
+
+    /**
+     * Team OOC (TeamChat) through the team voice lobbies. Needs only the voice service: no
+     * option, since team lines never reach a Discord channel and stay in game when the lobby
+     * is not there.
+     */
+    private function teamChat(): TeamChat
+    {
+        return $this->teamChat ??= new TeamChat(
+            voice: fn (): ?VoiceLobbies => $this->voiceLobbies(),
+            sendAs: $this->lobbySender(),
+            toGame: function (string $server, string $ckey, string $team, string $text): bool {
+                $key = explode('/', $server, 2)[0]; // "<server>/<world>" rosters name a world behind the server
+                $gameserver = $this->civ13->enabled_gameservers[$key] ?? null;
+
+                return $gameserver !== null && $gameserver->TeamMessage($ckey, $team, $text);
+            },
+        );
+    }
+
+    /**
+     * Team OOC line from the game (Civ13 team_ooc.dm): GET ?key=&data={ckey, key, team,
+     * message, region}. The game has already shown it to the team.
+     */
+    public function handleTeamWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
+    {
+        $data = self::decodeParamData($request);
+        $key = $this->civ13->options['http_key'] ?? '';
+        $requestKey = $request->getQueryParams()['key'] ?? null;
+        if (!is_string($key) || $key === '' || !is_string($requestKey) || !hash_equals($key, $requestKey) || $gameserver->legacy_relay) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        $ckey = $data['ckey'] ?? null;
+        $team = $data['team'] ?? null;
+        $message = $data['message'] ?? null;
+        if (!is_string($ckey) || preg_match('/^[a-z0-9]{1,30}$/D', $ckey) !== 1 || !is_string($team) || $team === '' || strlen($team) > 64
+            || !is_string($message) || $message === '' || strlen($message) > 16384 || str_contains($message, "\0")) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        $text = strip_tags(htmlspecialchars_decode(html_entity_decode($message)));
+        $this->teamChat()->send($gameserver->key, $ckey, html_entity_decode($team), $text);
+
+        return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+    }
+
+    /**
      * Discord webhook events (Developer Portal > Webhooks > Endpoint URL). Signed with the
      * application's key; answers PING, hands LOBBY_MESSAGE_CREATE to SocialLobbies.
      */
@@ -894,8 +955,11 @@ class HttpServiceManager
             return new HttpResponse(HttpResponse::STATUS_UNAUTHORIZED);
         }
         $data = json_decode($body, true, 32);
-        if (is_array($data) && ($data['type'] ?? null) === 1 && ($lobbies = $this->socialLobbies())) {
-            $lobbies->inbound($data['event'] ?? null);
+        if (is_array($data) && ($data['type'] ?? null) === 1) {
+            // A team lobby line goes to TeamChat; any other lobby to SocialLobbies.
+            if ($this->teamChat()->inbound($data['event'] ?? null) === null && ($lobbies = $this->socialLobbies())) {
+                $lobbies->inbound($data['event'] ?? null);
+            }
         }
 
         return new HttpResponse(HttpResponse::STATUS_NO_CONTENT);
@@ -2340,6 +2404,11 @@ class HttpServiceManager
                 ->offsetSet(
                     $server_endpoint.'/lobbymessage',
                     fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleLobbyWebhook($request, $gameserver),
+                    true
+                )
+                ->offsetSet(
+                    $server_endpoint.'/teammessage',
+                    fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleTeamWebhook($request, $gameserver),
                     true
                 )
                 ->offsetSet(
