@@ -39,7 +39,7 @@ the game, a linked player also gets a short DM from the bot: who acted, the tick
 and a link to the thread, never the reply text. Replies send at most one DM per ticket
 every five minutes (`Tickets::NOTICE_EVERY`); closing always sends one, an idle expiry
 none. Players who do not accept DMs from server members simply miss it. The Civ13
-launcher (2.6.0, Friends) shows DMs from the bot's account as ticket-reply notices.
+launcher (2.8.0, Friends) shows DMs from the bot's account as ticket-reply notices.
 
 State is kept in memory. After a bot restart the next line of an open ticket opens a new
 thread that says earlier lines are in the staff channel.
