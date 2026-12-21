@@ -7,6 +7,10 @@ is Civ13 `code/modules/voice/voice_chat.dm`, and the design is in Civ13
 - `POST /webhook/<server>/voice_roster` (whitelisted; `X-Webhook-Key`): the
   game's `{v: 1, members: [{ckey, key, team}]}`. The answer is
   `{ids: {ckey: Discord user ID}}` for every ckey that has an account so far.
+  A host that runs several worlds behind one server (Pocket Stronghold's lobby
+  and fortress slots all post to `fortress`) adds `world` (lowercase letters,
+  digits, `_` and `-`, up to 40), and each world gets its own lobbies under
+  `<server>/<world>`.
 - Each ckey gets a Discord provisional account through
   `partner-sdk/token/bot`, with external user ID `byond:<ckey>`. Players need
   no Discord login. Tokens live only in memory.

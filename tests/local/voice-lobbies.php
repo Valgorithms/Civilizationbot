@@ -28,6 +28,11 @@ $keyA = str_repeat('a', 40); $keyB = str_repeat('b', 40);
 $parsed = VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => 'alice', 'key' => $keyA, 'team' => 'GERMAN'], ['ckey' => 'bob', 'key' => $keyB, 'team' => '']]]);
 check($parsed === ['alice' => ['key' => $keyA, 'team' => 'GERMAN'], 'bob' => ['key' => $keyB, 'team' => '']], 'roster parsed');
 check(VoiceLobbies::parseRoster(['v' => 1, 'members' => []]) === [], 'an empty roster is a roster');
+check(VoiceLobbies::rosterServer('fortress', ['v' => 1, 'world' => 'fort-41001', 'members' => []]) === 'fortress/fort-41001', 'a named world gets its own call');
+check(VoiceLobbies::rosterServer('fortress', ['v' => 1, 'members' => []]) === 'fortress', 'no world name: the server key');
+foreach (['', 'Fort', 'a/b', str_repeat('x', 41), 7, ['x']] as $world) {
+    check(VoiceLobbies::rosterServer('tdm', ['v' => 1, 'world' => $world, 'members' => []]) === 'tdm', 'bad world names ignored: '.json_encode($world));
+}
 foreach ([null, [], ['v' => 2, 'members' => []], ['v' => 1, 'members' => ['x' => []]],
     ['v' => 1, 'members' => [['ckey' => 'Alice', 'key' => $keyA]]],
     ['v' => 1, 'members' => [['ckey' => 'alice', 'key' => 'short']]],
