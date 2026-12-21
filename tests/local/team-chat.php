@@ -46,7 +46,7 @@ check($chat->send('tdm', 'alice', 'GERMAN', 'hello') === 'game', 'not a confirme
 foreach ($updates as [, , $d]) { $d->resolve(null); }
 
 // A member's line goes to their own team lobby with their own token.
-check($chat->send('tdm', 'alice', 'GERMAN', '  push left  ') === 'lobby', 'a member line goes to the lobby');
+check($chat->send('tdm', 'alice', 'GERMAN', '  push left  ') === 'queued', 'a member line is queued for the lobby');
 check($sent[0][0] === 'tok-alice' && $sent[0][1] === $lobbyOf['team:GERMAN'] && $sent[0][2] === 'push left' && $sent[0][3] === ['civ13_origin' => 'game'], 'sent as alice to the German lobby');
 check($chat->send('tdm', 'alice', 'SOVIET', 'spy') === 'game', 'never into another team\'s lobby');
 check($chat->send('tdm', 'bob', 'GERMAN', 'spy') === 'game', 'bob is not on that team');
@@ -60,6 +60,7 @@ check($chat->inbound($event('800000000000000001', $lobbyOf['team:GERMAN'], '1000
 check($chat->inbound($event('800000000000000009', $lobbyOf['team:GERMAN'], '100000000000000001', 'x', ['civ13_origin' => 'game'])) === null, 'game-origin lines are ignored');
 check($chat->inbound($event('800000000000000002', $lobbyOf['team:GERMAN'], '100000000000000001', "on my way:::now\nok")) === 'GERMAN', 'a launcher line goes to the game');
 check($toGame[0] === ['tdm', 'alice', 'GERMAN', 'on my way: now ok'], 'record separators are flattened');
+check($chat->inbound($event('800000000000000002', $lobbyOf['team:GERMAN'], '100000000000000001', "on my way:::now\nok")) === null && count($toGame) === 1, 'a redelivered event reaches the game once');
 check($chat->inbound($event('800000000000000003', $lobbyOf['team:GERMAN'], '100000000000000002', 'hi')) === null, 'bob is not on the German team');
 check($chat->inbound($event('800000000000000004', $lobbyOf['region'], '100000000000000001', 'hi')) === null, 'region lobby lines are not team chat');
 check($chat->inbound(['type' => 'PING']) === null && $chat->inbound(null) === null, 'other events are ignored');
@@ -69,11 +70,27 @@ $voice->roster('tdm', ['bob' => $roster['bob']]);
 check($chat->send('tdm', 'alice', 'GERMAN', 'still here?') === 'game', 'a player who left the roster cannot send');
 check($chat->inbound($event('800000000000000005', $lobbyOf['team:GERMAN'], '100000000000000001', 'hi')) === null, 'or write back');
 
+// A departed player still in the lobby (grace period, removal not confirmed) holds team
+// lines in game, so they never read lines meant for the team they left.
+$keyC = str_repeat('c', 40);
+$settle = static function () use (&$updates): void { foreach ($updates as $i => [, , $d]) { unset($updates[$i]); $d->resolve(null); } };
+$settle();
+$voice->roster('tdm', ['bob' => $roster['bob'], 'carol' => ['key' => $keyC, 'team' => 'GERMAN']]);
+$mints['carol']->resolve(['access_token' => 'tok-carol', 'expires_in' => 604800, 'id_token' => idToken('100000000000000003')]);
+$settle();
+check($chat->send('tdm', 'carol', 'GERMAN', 'anyone?') === 'game', 'alice is still in the German lobby: carol\'s line stays in game');
+$now += VoiceLobbies::REMOVE_GRACE + 1;
+$voice->roster('tdm', ['bob' => $roster['bob'], 'carol' => ['key' => $keyC, 'team' => 'GERMAN']]);
+check($chat->send('tdm', 'carol', 'GERMAN', 'anyone?') === 'game', 'removal not confirmed yet: still in game');
+$settle();
+check($chat->send('tdm', 'carol', 'GERMAN', 'anyone?') === 'queued', 'once Discord confirms the removal carol\'s line goes out');
+
 // Budget.
 $voice->roster('tdm', $roster);
+$settle();
 $before = count($sent);
 for ($i = 0; $i < TeamChat::LIMIT + 5; ++$i) { $chat->send('tdm', 'bob', 'SOVIET', "line {$i}"); }
-check(count($sent) - $before === TeamChat::LIMIT - 1, 'the window budget stops sending');
+check(count($sent) - $before === TeamChat::LIMIT - 2, 'the window budget stops sending (two lines spent above)');
 check($chat->remaining() === 0, 'none left');
 $now += TeamChat::WINDOW + 1;
 check($chat->remaining() === TeamChat::LIMIT, 'the window resets');

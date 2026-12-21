@@ -871,6 +871,8 @@ class HttpServiceManager
                 return $kind === 'ooc' ? $gameserver->OOCMessage($text, $sender) : $gameserver->LobbyMessage($text, $sender);
             },
             later: static fn (float $seconds, \Closure $fn) => $loop->addTimer($seconds, $fn),
+            // Same application as TeamChat: its share comes off the top.
+            limit: SocialLobbies::LIMIT - TeamChat::LIMIT,
         );
     }
 
@@ -910,8 +912,12 @@ class HttpServiceManager
             voice: fn (): ?VoiceLobbies => $this->voiceLobbies(),
             sendAs: $this->lobbySender(),
             toGame: function (string $server, string $ckey, string $team, string $text): bool {
-                $key = explode('/', $server, 2)[0]; // "<server>/<world>" rosters name a world behind the server
-                $gameserver = $this->civ13->enabled_gameservers[$key] ?? null;
+                // Only a whole server's roster has Team OOC; "<server>/<world>" rosters (one bot
+                // server hosting several worlds) have no team inbox of their own.
+                if (str_contains($server, '/')) {
+                    return false;
+                }
+                $gameserver = $this->civ13->enabled_gameservers[$server] ?? null;
 
                 return $gameserver !== null && $gameserver->TeamMessage($ckey, $team, $text);
             },

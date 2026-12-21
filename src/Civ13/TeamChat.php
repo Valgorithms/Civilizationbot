@@ -31,7 +31,10 @@ use React\Promise\PromiseInterface;
 final class TeamChat
 {
     public const WINDOW = 7200;
-    /** Messages per window this service may spend from the app's 100 (OOC lobbies use the rest). */
+    /**
+     * Messages per window this service may spend from the app's 100. HttpServiceManager
+     * builds SocialLobbies with the rest, so the two never spend more than the app has.
+     */
     public const LIMIT = 40;
     public const MAX_TEXT = 1024;
     public const ORIGIN = 'civ13_origin';
@@ -40,6 +43,8 @@ final class TeamChat
     private array $spent = [];
     /** @var array<string,true> message IDs this service sent */
     private array $sent = [];
+    /** @var array<string,true> lobby message IDs already handed to the game (Discord retries events) */
+    private array $received = [];
     /** @var \Closure():int */
     private \Closure $clock;
 
@@ -66,8 +71,9 @@ final class TeamChat
     }
 
     /**
-     * One Team OOC line from the game. Returns "lobby" when it was sent to the team lobby,
-     * or "game" when it stays in game only.
+     * One Team OOC line from the game. Returns "queued" when it was handed to the team
+     * lobby (the send settles later; a failed send is not retried, the game has already
+     * shown the line), or "game" when it stays in game only.
      */
     public function send(string $server, string $ckey, string $team, string $text): string
     {
@@ -89,7 +95,7 @@ final class TeamChat
             }
         }, static fn () => null);
 
-        return 'lobby';
+        return 'queued';
     }
 
     /**
@@ -102,6 +108,9 @@ final class TeamChat
             return null;
         }
         $id = (string) ($data['id'] ?? '');
+        if ($id !== '' && isset($this->received[$id])) {
+            return null; // a redelivered event: already in game
+        }
         $text = is_string($data['content'] ?? null) ? trim($data['content']) : '';
         $metadata = is_array($data['metadata'] ?? null) ? $data['metadata'] : [];
         if ($text === '' || isset($this->sent[$id]) || ($metadata[self::ORIGIN] ?? null) === 'game') {
@@ -115,7 +124,18 @@ final class TeamChat
         // One line, no record separators: the game splits records on ":::" and newlines.
         $text = trim(str_replace([':::', "\r", "\n"], [': ', ' ', ' '], mb_substr($text, 0, self::MAX_TEXT)));
 
-        return $text !== '' && ($this->toGame)($from['server'], $from['ckey'], $from['team'], $text) ? $from['team'] : null;
+        if ($text === '' || !($this->toGame)($from['server'], $from['ckey'], $from['team'], $text)) {
+            return null;
+        }
+        if ($id !== '') {
+            // Only after the write: a failed write may be retried by Discord.
+            $this->received[$id] = true;
+            if (count($this->received) > 500) {
+                $this->received = array_slice($this->received, -250, null, true);
+            }
+        }
+
+        return $from['team'];
     }
 
     private function prune(): void

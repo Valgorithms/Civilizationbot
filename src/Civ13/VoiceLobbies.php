@@ -125,7 +125,10 @@ final class VoiceLobbies
 
     /**
      * Where a Team OOC line from ckey can go: the team lobby's ID and the player's token, when
-     * the latest roster has ckey on that team and Discord has confirmed them as a member.
+     * the latest roster has ckey on that team, Discord has confirmed them as a member, and
+     * every confirmed member is someone the roster has on that team now. While a player who
+     * left the team (or the world) is still in the lobby, during REMOVE_GRACE or until
+     * Discord confirms the removal, team lines stay in game so they never reach them.
      *
      * @return array{lobby:string,token:string}|null
      */
@@ -140,6 +143,17 @@ final class VoiceLobbies
         }
         if (!isset($this->members[$name][$token['user_id']]) || $token['expires_at'] <= ($this->clock)()) {
             return null;
+        }
+        $teamUsers = [];
+        foreach ($this->rosters[$server] as $other => $seen) {
+            if (!isset($seen['gone']) && $seen['team'] === $team && isset($this->tokens[$other])) {
+                $teamUsers[$this->tokens[$other]['user_id']] = true;
+            }
+        }
+        foreach ($this->members[$name] as $user => $_) {
+            if (!isset($teamUsers[(string) $user])) {
+                return null;
+            }
         }
 
         return ['lobby' => $lobby, 'token' => $token['access_token']];
