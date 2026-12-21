@@ -92,6 +92,30 @@ check(end($seen)['conversation'] === ['version' => 1, 'turns' => array_slice($tu
 $long = PlayerHelp::history([['question' => 'old', 'answer' => str_repeat('a', 3000)], ['question' => 'new', 'answer' => str_repeat('é', 2000)]]);
 check(count($long) === 1 && $long[0]['question'] === 'new' && strlen($long[0]['answer']) <= 3000 && mb_check_encoding($long[0]['answer'], 'UTF-8'), 'history fits 4,096 bytes and cuts long answers on a character boundary');
 
+// Live host status and public commands go with every question.
+$world = ['sampled_at' => time() - 6, 'fresh' => true, 'mainland' => 'gaia', 'regions' => [
+    'gaia' => ['id' => 'gaia', 'name' => 'Gaia', 'kind' => 'Land', 'state' => 'Online', 'players' => 5, 'epoch' => '1013', 'season' => 'Winter', 'clock' => '9:00 AM', 'phase' => 'Morning', 'stage' => 'Mainland', 'paused' => false],
+    'atlantic' => ['id' => 'atlantic', 'name' => 'Atlantic', 'kind' => 'Ocean', 'state' => 'Asleep', 'players' => null, 'epoch' => null, 'season' => null, 'clock' => null, 'phase' => null, 'stage' => null, 'paused' => false],
+]];
+$live = PlayerHelp::liveContext($world, [['name' => 'Persistence', 'players' => 7, 'play' => 'https://civ13.com/play'], ['name' => 'TDM', 'players' => 0, 'play' => null]], time());
+check($live['status_age_seconds'] === 6 && $live['regions'][0] === ['name' => 'Gaia', 'kind' => 'Land', 'state' => 'Online', 'players' => 5, 'epoch' => '1013', 'season' => 'Winter', 'stage' => 'Mainland', 'local_time' => '9:00 AM', 'mainland' => true], 'regions carry their public state, players and the mainland');
+check($live['regions'][1] === ['name' => 'Atlantic', 'kind' => 'Ocean', 'state' => 'Asleep'] && $live['servers'][1] === ['name' => 'TDM', 'players' => 0], 'unknown values are left out');
+check(PlayerHelp::liveContext(null, [], time()) === [], 'no status and no servers give nothing');
+$help->useContext(fn () => resolve($live));
+$help->useCommands([['command' => '/civ world', 'description' => 'What is online']]);
+settle_($help->ask($me, 'What regions are running?'));
+$sent = end($seen)['discord_context'];
+check($sent['version'] === 1 && $sent['regions'][0]['name'] === 'Gaia' && $sent['commands'][0]['command'] === '/civ world' && $sent['servers'][0]['play'] === 'https://civ13.com/play', 'the live context and commands reach the spool');
+$help->useContext(function () { throw new RuntimeException('status unreadable'); });
+settle_($help->ask($me, 'Still answered?'));
+check(end($seen)['discord_context'] === ['version' => 1, 'commands' => [['command' => '/civ world', 'description' => 'What is online']]], 'an unreadable status never stops a question');
+$help->useContext(fn () => resolve(['regions' => array_fill(0, 400, ['name' => str_repeat('x', 60), 'kind' => 'Land', 'state' => 'Online'])]));
+settle_($help->ask($me, 'Big?', $turns));
+$big = end($seen);
+check(strlen(json_encode($big)) <= PlayerHelp::REQUEST_BYTES && count($big['conversation']['turns']) === 3 && count($big['discord_context']['regions']) > 50, 'a large status is cut to fit, history kept');
+$help->useContext(fn () => resolve([]));
+$help->useCommands([]);
+
 // Refusals and failures.
 check(rejected_($help->ask($me, str_repeat('x', 501))) instanceof PlayerHelpError, 'questions over 500 bytes are refused before the spool');
 check(rejected_($help->ask($me, '   ')) instanceof PlayerHelpError, 'an empty question is refused');
@@ -150,6 +174,11 @@ $option = array_values(array_filter($schema['options'], fn (array $o) => $o['nam
 check($option !== null && $option['options'][0]['name'] === 'question' && $option['options'][0]['max_length'] === 500, '/civ ask takes one question of up to 500 characters');
 check(Registry::schemaSize($schema) < Registry::SCHEMA_BUDGET, 'the /civ schema stays within budget');
 check(! in_array('ask', array_column((new CommandService(fn () => true))->registry->schema(Registry::ROOT)['options'], 'name'), true), 'without the service there is no /civ ask');
+$probe = new PlayerHelp(Loop::get(), fn () => [], $spool);
+new CommandService(fn () => true, ['help' => $probe, 'status' => fn () => null]);
+$names = array_column(settle_($probe->context())['commands'], 'command');
+check(in_array('/civ ask', $names, true) && in_array('/civ ping', $names, true), 'Help is told the public /civ commands');
+check(! in_array('/civ menu', $names, true) && ! array_filter($names, fn ($n) => str_starts_with($n, '/civstaff')), 'never the menu or staff commands');
 
 Loop::cancelTimer($worker);
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {

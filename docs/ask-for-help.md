@@ -25,8 +25,16 @@ The bot reads the group files its servers name (`region_group` and
 spool while the worker's `health.json` is enabled and fresh. Set
 `PLAYER_HELP_SPOOL` to a spool folder to choose one directly.
 
+Each question also carries `discord_context`: the launcher's live host status
+for the group (`launcher-host-status.json`, the same public view as
+`/civ world`: lands and oceans with state, players, epoch, season, stage and
+local time), the bot's servers with player counts and play links, and the
+public `/civ` commands (never staff ones). Help answers "what is running" from
+it and names a Discord command before the in-game way. It is cut to fit the
+worker's 16 KiB request limit, and a missing status never stops a question.
+
 Requests carry a salted hash of the Discord ID (a new salt each run), the
-question and the `markdown-basic-v1` render contract, never a game snapshot.
+question and the `markdown-basic-v1` render contract, never a character snapshot.
 The worker's per-account limits apply per Discord user, and the bot allows one
 question at a time per person. Questions are not logged.
 

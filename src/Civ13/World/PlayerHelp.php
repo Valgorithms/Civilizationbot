@@ -52,7 +52,13 @@ final class PlayerHelp
     private array $busy = [];
     /** @var array<string, true> Discord IDs with a question out. */
     private array $asking = [];
+    /** The worker refuses request files over 16 KiB. */
+    public const REQUEST_BYTES = 16000;
+
     private \Closure $groupFiles;
+    private ?\Closure $context = null;
+    /** @var list<array{command: string, description: string}> */
+    private array $commands = [];
     private \Closure $clock;
     private string $salt;
 
@@ -72,6 +78,63 @@ final class PlayerHelp
         $this->clock = \Closure::fromCallable($clock ?? 'time');
         // A new salt per bot run, like the game's per-server salt.
         $this->salt = $salt ?? bin2hex(random_bytes(16));
+    }
+
+    /**
+     * What the bot knows live, sent with every question as `discord_context`
+     * (Civ13 docs/player-help.md, "Asking from Discord"): the launcher's host
+     * status (regions with state and players) and the bot's servers.
+     *
+     * @param callable(): PromiseInterface<array{status_age_seconds?: int, servers?: list<array>, regions?: list<array>}> $context
+     */
+    public function useContext(callable $context): void
+    {
+        $this->context = \Closure::fromCallable($context);
+    }
+
+    /**
+     * The public commands Help may suggest, `/civ ...` with a description.
+     *
+     * @param list<array{command: string, description: string}> $commands
+     */
+    public function useCommands(array $commands): void
+    {
+        $this->commands = array_slice(array_values($commands), 0, 40);
+    }
+
+    /**
+     * The `discord_context` for a question, kept under the request size limit
+     * (commands go first, then regions from the end). Never rejects.
+     *
+     * @return PromiseInterface<array>
+     */
+    public function context(): PromiseInterface
+    {
+        try {
+            $live = $this->context ? ($this->context)() : resolve([]);
+        } catch (\Throwable) {
+            $live = resolve([]);
+        }
+
+        return resolve($live)->then(fn ($live) => is_array($live) ? $live : [], fn () => [])->then(function (array $live) {
+            $context = ['version' => 1] + array_intersect_key($live, ['status_age_seconds' => 1, 'servers' => 1, 'regions' => 1]);
+            if ($this->commands) {
+                $context['commands'] = $this->commands;
+            }
+            while (strlen(json_encode($context)) > self::REQUEST_BYTES - 3000) {
+                if (! empty($context['commands'])) {
+                    array_pop($context['commands']);
+                } elseif (! empty($context['regions'])) {
+                    array_pop($context['regions']);
+                } elseif (! empty($context['servers'])) {
+                    array_pop($context['servers']);
+                } else {
+                    break;
+                }
+            }
+
+            return $context;
+        });
     }
 
     /**
@@ -143,7 +206,7 @@ final class PlayerHelp
                 throw new PlayerHelpError('Ask for Help is not running right now. Try again later.');
             }
 
-            return $this->send($spool['path'], $spool['timeout'], $discordId, $question, self::history($turns));
+            return $this->context()->then(fn (array $context) => $this->send($spool['path'], $spool['timeout'], $discordId, $question, self::history($turns), $context));
         })->finally(function () use ($discordId) {
             unset($this->asking[$discordId]);
         });
@@ -176,7 +239,7 @@ final class PlayerHelp
         return $kept;
     }
 
-    private function send(string $path, int $timeout, string $discordId, string $question, array $history = []): PromiseInterface
+    private function send(string $path, int $timeout, string $discordId, string $question, array $history = [], array $context = []): PromiseInterface
     {
         $slot = null;
         for ($i = 1; $i <= self::SLOTS; $i++) {
@@ -197,6 +260,15 @@ final class PlayerHelp
         ];
         if ($history) {
             $request['conversation'] = ['version' => 1, 'turns' => $history];
+        }
+        if ($context) {
+            $request['discord_context'] = $context;
+            // History and the question come first; the context gives way.
+            foreach (['commands', 'regions', 'servers'] as $list) {
+                while (strlen(json_encode($request)) > self::REQUEST_BYTES && ! empty($request['discord_context'][$list])) {
+                    array_pop($request['discord_context'][$list]);
+                }
+            }
         }
         $this->busy[$slot] = true;
         $files = self::files($path, $slot);
@@ -244,6 +316,39 @@ final class PlayerHelp
         });
 
         return $deferred->promise();
+    }
+
+    /**
+     * The live part of `discord_context` from the launcher's host status
+     * ({@see WorldStatus}) and the bot's servers. Pure.
+     *
+     * @param  list<array{name: string, players: int, play: ?string}> $servers
+     * @return array{status_age_seconds?: int, servers?: list<array>, regions?: list<array>}
+     */
+    public static function liveContext(?array $world, array $servers, int $now): array
+    {
+        $context = [];
+        foreach (array_slice($servers, 0, 20) as $server) {
+            $context['servers'][] = array_filter(['name' => $server['name'], 'players' => $server['players'], 'play' => $server['play'] ?? null], fn ($v) => $v !== null);
+        }
+        if ($world !== null) {
+            $context['status_age_seconds'] = max(0, $now - (int) $world['sampled_at']);
+            foreach ($world['regions'] as $id => $region) {
+                $context['regions'][] = array_filter([
+                    'name' => $region['name'],
+                    'kind' => $region['kind'],
+                    'state' => $region['state'],
+                    'players' => $region['players'],
+                    'epoch' => $region['epoch'],
+                    'season' => $region['season'],
+                    'stage' => $region['stage'],
+                    'local_time' => $region['clock'],
+                    'mainland' => $id === $world['mainland'] ? true : null,
+                ], fn ($v) => $v !== null);
+            }
+        }
+
+        return $context;
     }
 
     /** The answer in a worker response, or a user-facing error. Pure. */
