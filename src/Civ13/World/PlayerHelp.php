@@ -1,0 +1,295 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * This file is a part of the Civilizationbot project.
+ *
+ * Copyright (c) 2021-present Valithor Obsidion <valithor@civ13.org>
+ *
+ * This file is subject to the MIT license that is bundled
+ * with this source code in the LICENSE.md file.
+ */
+
+namespace Civ13\World;
+
+use Civ13\Async\FileReader;
+use React\EventLoop\LoopInterface;
+use React\EventLoop\TimerInterface;
+use React\Promise\Deferred;
+use React\Promise\PromiseInterface;
+
+use function React\Promise\reject;
+use function React\Promise\resolve;
+
+/**
+ * Ask for Help from Discord. Civ13's shared Player Help worker (one per shard
+ * group, started by the host service) serves a spool for the bot at
+ * `<group root>/player-help/discord` (Civ13 docs/player-help.md, "Asking from
+ * Discord"). The worker's own config says where the model is hosted, so the
+ * bot needs no model settings: it uses whichever local group with
+ * `player_help` has a live worker, on civ13.com or on Val's PC alike.
+ *
+ * The bot writes the files the game writes (`N.request.json`, then `N.ready`)
+ * and reads `N.response.json`. The account is a salted hash of the Discord
+ * ID; questions are never logged.
+ */
+final class PlayerHelp
+{
+    public const SPOOL = 'player-help/discord';
+    public const SLOTS = 8;
+    public const QUESTION_BYTES = 500;
+    /** The worker rewrites health.json every second while it answers. */
+    public const FRESH_SECONDS = 15;
+    public const DEFAULT_TIMEOUT = 120;
+    public const MAX_TIMEOUT = 600;
+    /** The worker's conversation limits (Civ13 HISTORY_PAIRS, HISTORY_BYTES, 3,000-byte answers). */
+    public const HISTORY_PAIRS = 3;
+    public const HISTORY_BYTES = 4096;
+    public const HISTORY_ANSWER_BYTES = 3000;
+
+    /** @var array<int, true> */
+    private array $busy = [];
+    /** @var array<string, true> Discord IDs with a question out. */
+    private array $asking = [];
+    private \Closure $groupFiles;
+    private \Closure $clock;
+    private string $salt;
+
+    /**
+     * @param callable(): list<string> $groupFiles Shard group files (Civ13 scripts/shard-group) on this host.
+     * @param null|string              $spool      A fixed spool folder instead of finding one.
+     */
+    public function __construct(
+        private LoopInterface $loop,
+        callable $groupFiles,
+        private ?string $spool = null,
+        private float $poll = 0.5,
+        ?callable $clock = null,
+        ?string $salt = null,
+    ) {
+        $this->groupFiles = \Closure::fromCallable($groupFiles);
+        $this->clock = \Closure::fromCallable($clock ?? 'time');
+        // A new salt per bot run, like the game's per-server salt.
+        $this->salt = $salt ?? bin2hex(random_bytes(16));
+    }
+
+    /**
+     * The spool of the first group whose Help worker is answering, or null.
+     *
+     * @return PromiseInterface<?array{path: string, timeout: int}>
+     */
+    public function find(): PromiseInterface
+    {
+        $candidates = $this->spool !== null && $this->spool !== '' ? [resolve(rtrim($this->spool, '/\\'))] : [];
+        foreach (array_values(array_unique(array_filter(($this->groupFiles)(), 'is_string'))) as $file) {
+            if ($file !== '') {
+                $candidates[] = FileReader::json($file, 1048576)->then(
+                    fn ($group) => is_array($group) && ! empty($group['player_help']) && is_string($group['root'] ?? null) && $group['root'] !== ''
+                        ? rtrim($group['root'], '/\\').'/'.self::SPOOL : null
+                );
+            }
+        }
+        $next = function (int $i) use (&$next, $candidates): PromiseInterface {
+            if (! isset($candidates[$i])) {
+                return resolve(null);
+            }
+
+            return $candidates[$i]->then(fn (?string $path) => $path === null ? $next($i + 1) : $this->health($path)->then(fn (?array $found) => $found ?? $next($i + 1)));
+        };
+
+        return $next(0);
+    }
+
+    /** @return PromiseInterface<?array{path: string, timeout: int}> */
+    private function health(string $path): PromiseInterface
+    {
+        $file = $path.'/health.json';
+
+        return FileReader::json($file, 4096)->then(function ($health) use ($path, $file) {
+            clearstatcache(true, $file);
+            $age = ($this->clock)() - (int) @filemtime($file);
+            if (! is_array($health) || ($health['enabled'] ?? null) !== true || $age > self::FRESH_SECONDS) {
+                return null;
+            }
+            $timeout = $health['request_timeout_seconds'] ?? null;
+
+            return ['path' => $path, 'timeout' => is_int($timeout) && $timeout >= 1 ? min(self::MAX_TIMEOUT, $timeout) : self::DEFAULT_TIMEOUT];
+        });
+    }
+
+    /**
+     * Asks one question for a Discord user, after the earlier `$turns` of the
+     * same conversation (oldest first). Resolves to the answer (Discord
+     * Markdown, at most 4,000 characters); rejects with a {@see PlayerHelpError}
+     * whose message can be shown to the user.
+     *
+     * @param  list<array{question: string, answer: string}> $turns
+     * @return PromiseInterface<string>
+     */
+    public function ask(string $discordId, string $question, array $turns = []): PromiseInterface
+    {
+        $question = trim($question);
+        if ($question === '' || strlen($question) > self::QUESTION_BYTES || ! mb_check_encoding($question, 'UTF-8')) {
+            return reject(new PlayerHelpError('Ask a question of 1 to 500 characters.'));
+        }
+        if (isset($this->asking[$discordId])) {
+            return reject(new PlayerHelpError('Help is still answering your last question.'));
+        }
+        $this->asking[$discordId] = true;
+
+        return $this->find()->then(function (?array $spool) use ($discordId, $question, $turns) {
+            if ($spool === null) {
+                throw new PlayerHelpError('Ask for Help is not running right now. Try again later.');
+            }
+
+            return $this->send($spool['path'], $spool['timeout'], $discordId, $question, self::history($turns));
+        })->finally(function () use ($discordId) {
+            unset($this->asking[$discordId]);
+        });
+    }
+
+    /**
+     * The newest pairs that fit the worker's conversation limits, oldest
+     * first; a long answer is cut to fit. Pure.
+     *
+     * @param  list<array{question: string, answer: string}> $turns
+     * @return list<array{question: string, answer: string}>
+     */
+    public static function history(array $turns): array
+    {
+        $kept = [];
+        $bytes = 0;
+        foreach (array_reverse($turns) as $turn) {
+            $question = trim((string) ($turn['question'] ?? ''));
+            $answer = trim(mb_strcut((string) ($turn['answer'] ?? ''), 0, self::HISTORY_ANSWER_BYTES, 'UTF-8'));
+            if ($question === '' || $answer === '' || strlen($question) > self::QUESTION_BYTES) {
+                continue;
+            }
+            if (count($kept) >= self::HISTORY_PAIRS || $bytes + strlen($question) + strlen($answer) > self::HISTORY_BYTES) {
+                break;
+            }
+            $bytes += strlen($question) + strlen($answer);
+            array_unshift($kept, ['question' => $question, 'answer' => $answer]);
+        }
+
+        return $kept;
+    }
+
+    private function send(string $path, int $timeout, string $discordId, string $question, array $history = []): PromiseInterface
+    {
+        $slot = null;
+        for ($i = 1; $i <= self::SLOTS; $i++) {
+            if (! isset($this->busy[$i])) {
+                $slot = $i;
+                break;
+            }
+        }
+        if ($slot === null) {
+            return reject(new PlayerHelpError('Help is busy. Try again in a minute.'));
+        }
+        $id = ($this->clock)().'-'.random_int(1, 999999999).'-'.$slot;
+        $request = [
+            'id' => $id,
+            'account' => md5($this->salt.':'.$discordId),
+            'question' => $question,
+            'render_contract' => ['version' => 1, 'capabilities' => ['markdown-basic-v1']],
+        ];
+        if ($history) {
+            $request['conversation'] = ['version' => 1, 'turns' => $history];
+        }
+        $this->busy[$slot] = true;
+        $files = self::files($path, $slot);
+        foreach ([$files['ready'], $files['response']] as $old) {
+            @unlink($old);
+        }
+        if (! self::write($files['request'], json_encode($request, JSON_THROW_ON_ERROR)) || ! self::write($files['ready'], $id)) {
+            $this->release($files, $slot);
+
+            return reject(new PlayerHelpError('Ask for Help is not running right now. Try again later.'));
+        }
+
+        $deferred = new Deferred();
+        $deadline = ($this->clock)() + $timeout;
+        $reading = false;
+        $timer = null;
+        $finish = function (?string $answer, ?\Throwable $error) use (&$timer, $files, $slot, $deferred): void {
+            if ($timer instanceof TimerInterface) {
+                $this->loop->cancelTimer($timer);
+            }
+            $this->release($files, $slot);
+            $error === null ? $deferred->resolve($answer) : $deferred->reject($error);
+        };
+        $timer = $this->loop->addPeriodicTimer($this->poll, function () use (&$reading, $files, $id, $deadline, $finish) {
+            if ($reading) {
+                return;
+            }
+            if (($this->clock)() > $deadline) {
+                $finish(null, new PlayerHelpError('Help took too long to answer. Try again later.'));
+
+                return;
+            }
+            $reading = true;
+            FileReader::json($files['response'], 24000)->then(function ($response) use (&$reading, $id, $finish) {
+                $reading = false;
+                if (! is_array($response) || ($response['id'] ?? null) !== $id) {
+                    return;
+                }
+                try {
+                    $finish(self::answer($response), null);
+                } catch (PlayerHelpError $e) {
+                    $finish(null, $e);
+                }
+            });
+        });
+
+        return $deferred->promise();
+    }
+
+    /** The answer in a worker response, or a user-facing error. Pure. */
+    public static function answer(array $response): string
+    {
+        $wait = is_int($response['retry_seconds'] ?? null) ? max(1, $response['retry_seconds']) : null;
+        $later = $wait === null ? 'later' : "in $wait second".($wait === 1 ? '' : 's');
+
+        return match ($response['status'] ?? null) {
+            'ok' => is_string($response['answer'] ?? null) && trim($response['answer']) !== '' ? mb_substr($response['answer'], 0, 4000) : throw new PlayerHelpError("Help couldn't answer that. Try asking another way."),
+            'rate_limited' => throw new PlayerHelpError("You're asking too fast. Try again $later."),
+            'pending' => throw new PlayerHelpError('Help is still answering your last question.'),
+            'busy' => throw new PlayerHelpError("Help is busy. Try again $later."),
+            default => throw new PlayerHelpError("Help couldn't answer that right now. Try again later."),
+        };
+    }
+
+    /** @return array{request: string, ready: string, response: string} */
+    private static function files(string $path, int $slot): array
+    {
+        return ['request' => "$path/$slot.request.json", 'ready' => "$path/$slot.ready", 'response' => "$path/$slot.response.json"];
+    }
+
+    private function release(array $files, int $slot): void
+    {
+        // The ready marker goes first so the worker never picks up a half-removed slot.
+        foreach ([$files['ready'], $files['request'], $files['response']] as $file) {
+            @unlink($file);
+        }
+        unset($this->busy[$slot]);
+    }
+
+    private static function write(string $file, string $bytes): bool
+    {
+        $temp = $file.'.bot.tmp';
+        if (! is_dir(dirname($file)) || @file_put_contents($temp, $bytes) !== strlen($bytes)) {
+            @unlink($temp);
+
+            return false;
+        }
+        if (! @rename($temp, $file)) {
+            @unlink($temp);
+
+            return false;
+        }
+
+        return true;
+    }
+}

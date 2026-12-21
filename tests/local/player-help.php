@@ -1,0 +1,159 @@
+<?php
+declare(strict_types=1);
+
+// Ask for Help from Discord: finding the host's Help worker by its group file,
+// the spool files (hashed account, render contract, conversation), answers,
+// refusals, timeouts, the /civ ask card with follow-up and share, the follow-up
+// form ids and the private-card repost. Temporary files and a fake worker on
+// the loop only: no bot bootstrap, Discord, network, model or game server.
+$loader = require $argv[1] ?? __DIR__.'/../../vendor/autoload.php';
+$loader->addPsr4('Civ13\\', __DIR__.'/../../src/Civ13/', true);
+
+use Civ13\Command\Actions\Ask;
+use Civ13\Command\CommandService;
+use Civ13\Command\CustomId;
+use Civ13\Command\Invocation;
+use Civ13\Command\Registry;
+use Civ13\Command\Router;
+use Civ13\World\PlayerHelp;
+use Civ13\World\PlayerHelpError;
+use React\EventLoop\Loop;
+
+use function React\Promise\resolve;
+
+require __DIR__.'/fixtures/bridge-doubles.php';
+
+function settle_(\React\Promise\PromiseInterface $promise): mixed { return settle(done($promise)); }
+function rejected_(\React\Promise\PromiseInterface $promise): ?Throwable { return rejected(done($promise)); }
+// The fake worker below keeps the loop busy, so stop it once each promise settles.
+function done(\React\Promise\PromiseInterface $promise): \React\Promise\PromiseInterface
+{
+    $waiting = false;
+    $promise = $promise->finally(function () use (&$waiting) {
+        if ($waiting) {
+            Loop::futureTick(fn () => Loop::stop());
+        }
+    });
+    $waiting = true;
+
+    return $promise;
+}
+
+$root = sys_get_temp_dir().'/civ-player-help-'.bin2hex(random_bytes(4));
+$spool = "$root/earth/".PlayerHelp::SPOOL;
+mkdir($spool, 0777, true);
+mkdir("$root/tdm", 0777, true);
+file_put_contents("$root/earth.json", json_encode(['root' => "$root/earth", 'player_help' => ['config' => 'player-help-config.json'], 'regions' => [['id' => 'gaia']]]));
+file_put_contents("$root/fortress.json", json_encode(['root' => "$root/tdm", 'regions' => [['id' => 'lobby']]]));
+$health = fn (bool $enabled = true, int $age = 0) => [file_put_contents("$spool/health.json", json_encode(['enabled' => $enabled, 'sequence' => bin2hex(random_bytes(4)), 'request_timeout_seconds' => 75])), touch("$spool/health.json", time() - $age)];
+$health();
+$files = fn () => ["$root/fortress.json", "$root/earth.json", "$root/fortress.json"];
+$help = new PlayerHelp(Loop::get(), $files, null, 0.01, null, 'salt');
+
+// Finding the worker.
+check(settle_($help->find()) === ['path' => $spool, 'timeout' => 75], 'the group with player_help and a live worker is found, with its request timeout');
+$health(true, PlayerHelp::FRESH_SECONDS + 5);
+check(settle_($help->find()) === null, 'a worker whose heartbeat stopped is not used');
+$health(false);
+check(settle_($help->find()) === null, 'a stopped worker is not used');
+check(settle_((new PlayerHelp(Loop::get(), fn () => ["$root/fortress.json", "$root/missing.json"]))->find()) === null, 'groups without player_help or unreadable files give none');
+$health();
+check(settle_((new PlayerHelp(Loop::get(), fn () => [], $spool.'/'))->find())['path'] === $spool, 'PLAYER_HELP_SPOOL names a spool directly');
+
+// A fake worker: answers each ready slot once with what $reply returns.
+$seen = [];
+$reply = fn (array $request) => ['id' => $request['id'], 'status' => 'ok', 'answer' => 'Answer to '.$request['question']];
+$worker = Loop::addPeriodicTimer(0.005, function () use ($spool, &$seen, &$reply) {
+    foreach (glob("$spool/*.ready") as $ready) {
+        $slot = basename($ready, '.ready');
+        $request = json_decode((string) @file_get_contents("$spool/$slot.request.json"), true);
+        if (! is_array($request) || trim((string) file_get_contents($ready)) !== $request['id'] || isset($seen[$request['id']])) {
+            continue;
+        }
+        $seen[$request['id']] = $request;
+        if (($answer = $reply($request)) !== null) {
+            file_put_contents("$spool/$slot.response.json", json_encode($answer));
+        }
+    }
+});
+
+$me = '111111111111111111';
+$other = '222222222222222222';
+check(settle_($help->ask($me, '  How do I make bronze?  ')) === 'Answer to How do I make bronze?', 'the answer comes back from the spool');
+$request = end($seen);
+check($request['account'] === md5("salt:$me") && ! str_contains(json_encode($request), $me), 'the account is a salted hash; the Discord ID never reaches the spool');
+check($request['render_contract'] === ['version' => 1, 'capabilities' => ['markdown-basic-v1']] && ! isset($request['conversation']) && ! isset($request['game_context']), 'Markdown answers, no history and no game snapshot for a first question');
+check(preg_match('/^[0-9]+-[0-9]+-[1-8]$/D', $request['id']) === 1 && strlen($request['id']) <= 100, 'request ids fit the worker pattern');
+check(glob("$spool/[0-9]*") === [], 'the slot files are removed once answered');
+
+$turns = [['question' => 'q1', 'answer' => 'a1'], ['question' => 'q2', 'answer' => 'a2'], ['question' => 'q3', 'answer' => 'a3'], ['question' => 'q4', 'answer' => 'a4']];
+settle_($help->ask($me, 'and then?', $turns));
+check(end($seen)['conversation'] === ['version' => 1, 'turns' => array_slice($turns, 1)], 'follow-ups send the newest three pairs, oldest first');
+$long = PlayerHelp::history([['question' => 'old', 'answer' => str_repeat('a', 3000)], ['question' => 'new', 'answer' => str_repeat('é', 2000)]]);
+check(count($long) === 1 && $long[0]['question'] === 'new' && strlen($long[0]['answer']) <= 3000 && mb_check_encoding($long[0]['answer'], 'UTF-8'), 'history fits 4,096 bytes and cuts long answers on a character boundary');
+
+// Refusals and failures.
+check(rejected_($help->ask($me, str_repeat('x', 501))) instanceof PlayerHelpError, 'questions over 500 bytes are refused before the spool');
+check(rejected_($help->ask($me, '   ')) instanceof PlayerHelpError, 'an empty question is refused');
+$reply = fn (array $r) => ['id' => $r['id'], 'status' => 'rate_limited', 'retry_seconds' => 7];
+check(rejected_($help->ask($me, 'again'))->getMessage() === "You're asking too fast. Try again in 7 seconds.", 'rate limits say when to try again');
+$reply = fn (array $r) => ['id' => $r['id'], 'status' => 'unavailable'];
+check(str_contains(rejected_($help->ask($me, 'again'))->getMessage(), "couldn't answer"), 'an unavailable answer is a plain refusal');
+$reply = fn (array $r) => ['id' => 'someone-else', 'status' => 'ok', 'answer' => 'wrong'];
+$slow = new PlayerHelp(Loop::get(), $files, null, 0.01, fn () => time() + (++$GLOBALS['ticks'] > 3 ? 200 : 0), 'salt');
+$GLOBALS['ticks'] = 0;
+check(str_contains(rejected_($slow->ask($me, 'slow'))->getMessage(), 'too long'), 'a response for another id is ignored and the wait ends at the timeout');
+check(glob("$spool/[0-9]*") === [], 'a timed-out slot is cleaned up');
+$reply = fn (array $r) => null;
+$pending = $help->ask($me, 'first');
+check(rejected_($help->ask($me, 'second'))->getMessage() === 'Help is still answering your last question.', 'one question at a time per person');
+$reply = fn (array $r) => ['id' => $r['id'], 'status' => 'ok', 'answer' => 'late'];
+$seen = [];
+check(settle_($pending) === 'late', 'the first question still finishes');
+$health(true, 60);
+check(rejected_($help->ask($me, 'anyone?'))->getMessage() === 'Ask for Help is not running right now. Try again later.', 'no live worker says so');
+$health();
+
+// The /civ ask card.
+$reply = fn (array $r) => ['id' => $r['id'], 'status' => 'ok', 'answer' => "**Bronze** is copper and tin.\n- Smelt both"];
+$ask = new Ask($help);
+$card = settle_($ask->run(new Invocation(Invocation::SOURCE_SLASH, $me, null, ['question' => 'How do I make bronze?'])));
+$json = text($card);
+check(str_contains($json, '> How do I make bronze?') && str_contains($json, '**Bronze** is copper and tin.'), 'the card quotes the question and shows the answer');
+preg_match('/civ:o:ask:(c[0-9a-f]{10})/', $json, $m);
+check(isset($m[1]) && str_contains($json, '"civ:x:ask"') && str_contains($json, 'Ask a follow-up') && str_contains($json, 'Share in this channel'), 'private cards offer a follow-up and a share');
+$conversation = $m[1];
+$followed = text(settle_($ask->run(new Invocation(Invocation::SOURCE_HUB, $me, null, ['question' => 'What about tin?', 'value' => $conversation]))));
+check(end($seen)['conversation']['turns'] === [['question' => 'How do I make bronze?', 'answer' => "**Bronze** is copper and tin.\n- Smelt both"]], 'a follow-up carries the earlier question and answer');
+check(str_contains($followed, 'Follow-up 2 in this conversation') && str_contains($followed, "civ:o:ask:$conversation"), 'the follow-up card continues the same conversation');
+check(str_contains(text(settle_($ask->run(new Invocation(Invocation::SOURCE_HUB, $other, null, ['question' => 'Mine?', 'value' => $conversation])))), 'Only the person who asked'), 'only the asker can follow up');
+$fresh = text(settle_($ask->run(new Invocation(Invocation::SOURCE_HUB, $me, null, ['question' => 'After a restart', 'value' => 'cdeadbeef00']))));
+check(! str_contains($fresh, 'Follow-up') && ! isset(end($seen)['conversation']), 'a forgotten conversation starts afresh');
+$prefix = text(settle_($ask->run(new Invocation(Invocation::SOURCE_PREFIX, $me, null, ['question' => 'In the channel']))));
+check(str_contains($prefix, 'Ask a follow-up') && ! str_contains($prefix, 'civ:x:'), 'a prefix reply is already public: follow-up only');
+check(! str_contains(text(Ask::card('q', 'a', 'c0', 1, Invocation::SOURCE_SHARE)), 'civ:'), 'a shared card has no buttons');
+$reply = fn (array $r) => ['id' => $r['id'], 'status' => 'busy', 'retry_seconds' => 5];
+check(str_contains(text(settle_($ask->run(new Invocation(Invocation::SOURCE_SLASH, $other, null, ['question' => 'Busy?'])))), 'Help is busy. Try again in 5 seconds.'), 'failures become an error card');
+
+// Follow-up forms and the repost.
+check(CustomId::decode('civ:o:ask:c0123456789') === ['kind' => 'open', 'key' => 'ask', 'value' => 'c0123456789'], 'follow-up buttons decode');
+check(CustomId::decode(CustomId::form('ask', 'c0123456789')) === ['kind' => 'form', 'key' => 'ask', 'value' => 'c0123456789'] && CustomId::decode(CustomId::form('ask')) === ['kind' => 'form', 'key' => 'ask'], 'forms carry the conversation, and plain forms still decode');
+check(CustomId::decode(CustomId::repost('ask')) === ['kind' => 'repost', 'key' => 'ask'] && CustomId::decode('civ:x:ask:1') === null, 'share buttons decode');
+$received = json_decode(json_encode($card->toMessage()), true)['components'];
+check(Router::cardTexts($received) === ["## Ask for Help\n> How do I make bronze?", "**Bronze** is copper and tin.\n- Smelt both"], 'a repost copies the card text and leaves out buttons');
+check(Router::cardTexts([['type' => 17, 'components' => [['type' => 10, 'content' => "Shown\n-# Only you see this."], ['type' => 10, 'content' => '-# note']]]]) === ['Shown'], 'a repost leaves out -# notes');
+
+// Registration.
+$service = new CommandService(fn () => true, ['help' => $help]);
+$schema = $service->registry->schema(Registry::ROOT);
+$option = array_values(array_filter($schema['options'], fn (array $o) => $o['name'] === 'ask'))[0] ?? null;
+check($option !== null && $option['options'][0]['name'] === 'question' && $option['options'][0]['max_length'] === 500, '/civ ask takes one question of up to 500 characters');
+check(Registry::schemaSize($schema) < Registry::SCHEMA_BUDGET, 'the /civ schema stays within budget');
+check(! in_array('ask', array_column((new CommandService(fn () => true))->registry->schema(Registry::ROOT)['options'], 'name'), true), 'without the service there is no /civ ask');
+
+Loop::cancelTimer($worker);
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $file) {
+    $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+}
+rmdir($root);
+echo "PASS player help: worker discovery, spool files, privacy, history, refusals, timeouts, card, follow-up, share and schema\n";
