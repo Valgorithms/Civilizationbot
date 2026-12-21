@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 namespace Civ13\Command;
 
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\Interactions\Interaction;
 use Discord\Parts\User\Member;
@@ -66,7 +69,11 @@ final class Router
                 case 'run':
                     return $this->runFromHub($interaction, $decoded['key']);
                 case 'form':
-                    return $this->submitForm($interaction, $decoded['key']);
+                    return $this->submitForm($interaction, $decoded['key'], $decoded['value'] ?? null);
+                case 'open':
+                    return $this->openForm($interaction, $decoded['key'], $decoded['value']);
+                case 'repost':
+                    return $this->repost($interaction, $decoded['key']);
                 case 'act':
                     return $this->runWithValue($interaction, $decoded['key'], $decoded['value'], false);
                 case 'pick':
@@ -140,7 +147,83 @@ final class Router
         return $this->deliver($interaction, $action, $this->invocation(Invocation::SOURCE_HUB, $interaction, []));
     }
 
-    private function submitForm(Interaction $interaction, string $key): PromiseInterface
+    /** Opens a command's form whose submit carries `$value` (a follow-up to a card). */
+    private function openForm(Interaction $interaction, string $key, string $value): PromiseInterface
+    {
+        $action = $this->registry->get($key);
+        if (! $action || ! $action->params() || ! $this->gate->allows($action, $this->member($interaction))) {
+            return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
+        }
+
+        return $interaction->showModal($action->label(), CustomId::form($key, $value), $this->hub->form($action));
+    }
+
+    /**
+     * Posts the private card the button sits on in the channel as it is: its
+     * text, without buttons or `-# ` notes, and without running the command again.
+     */
+    private function repost(Interaction $interaction, string $key): PromiseInterface
+    {
+        $action = $this->registry->get($key);
+        $texts = self::cardTexts($interaction->getRawAttributes()['message']['components'] ?? []);
+        if (! $action || ! $texts || ! $this->gate->allows($action, $this->member($interaction))) {
+            return $this->show($interaction, Reply::error("There's nothing here to share.")->toMessage(), $action);
+        }
+        $container = Container::new();
+        $accent = self::cardAccent($interaction->getRawAttributes()['message']['components'] ?? []);
+        if ($accent !== null) {
+            $container->setAccentColor($accent);
+        }
+        foreach ($texts as $i => $text) {
+            if ($i > 0) {
+                $container->addComponent(Separator::new());
+            }
+            $container->addComponent(TextDisplay::new($text));
+        }
+
+        return $interaction->acknowledgeWithResponse(false)
+            ->then(fn () => $interaction->updateOriginalResponse(Reply::v2([$container])->toMessage()));
+    }
+
+    /**
+     * The text of a received card's Text Displays, in order, leaving out `-# `
+     * notes (private hints such as "Only you see this").
+     *
+     * @return list<string>
+     */
+    public static function cardTexts(mixed $components): array
+    {
+        $texts = [];
+        foreach (is_array($components) ? $components : [] as $component) {
+            $component = is_object($component) ? (array) $component : $component;
+            if (! is_array($component)) {
+                continue;
+            }
+            if (($component['type'] ?? null) === 10 && is_string($component['content'] ?? null)) {
+                $lines = array_filter(explode("\n", $component['content']), fn (string $line): bool => ! str_starts_with($line, '-# '));
+                if (trim($text = implode("\n", $lines)) !== '') {
+                    $texts[] = $text;
+                }
+            }
+            array_push($texts, ...self::cardTexts($component['components'] ?? []));
+        }
+
+        return $texts;
+    }
+
+    private static function cardAccent(mixed $components): ?int
+    {
+        foreach (is_array($components) ? $components : [] as $component) {
+            $component = is_object($component) ? (array) $component : $component;
+            if (is_array($component) && ($component['type'] ?? null) === 17 && is_int($component['accent_color'] ?? null)) {
+                return $component['accent_color'];
+            }
+        }
+
+        return null;
+    }
+
+    private function submitForm(Interaction $interaction, string $key, ?string $value = null): PromiseInterface
     {
         $member = $this->member($interaction);
         $action = $this->registry->get($key);
@@ -151,6 +234,10 @@ final class Router
             $args = $this->coerce($action, self::formValues($interaction->data->components ?? []));
         } catch (\InvalidArgumentException $e) {
             return $this->show($interaction, Reply::error($e->getMessage())->toMessage(extra: $this->hub->resultNavigation($action)), $action);
+        }
+
+        if ($value !== null) {
+            $args['value'] = $value;
         }
 
         return $this->deliver($interaction, $action, $this->invocation(Invocation::SOURCE_HUB, $interaction, $args));

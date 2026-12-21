@@ -1,0 +1,33 @@
+# Ask for Help from Discord
+
+`/civ ask <question>` (and `!civ ask <question>`, and the hub's General page)
+asks the same Ask for Help that players use in game. The answer is a private
+Components V2 card with two buttons:
+
+- **Ask a follow-up** opens a form; the new question continues the same
+  conversation (the last three questions and answers go with it, as in game).
+  Only the person who asked can follow up. Conversations are kept in memory
+  for six hours and start afresh after a bot restart.
+- **Share in this channel** posts the private card in the channel as it is,
+  without asking again. Buttons and `-# ` notes are left out of the copy.
+
+## Where the answers come from
+
+The bot never talks to the model itself. Civ13's shared Player Help worker,
+which the host service runs for every shard group with `player_help`, also
+serves a spool for the bot at `<group root>/player-help/discord` (Civ13
+`docs/player-help.md`, "Asking from Discord"). The worker's config says where
+the model is hosted (on Val's PC the LAN Ollama, on civ13.com the tunnelled
+one), so the same bot works on either host with no settings of its own.
+
+The bot reads the group files its servers name (`region_group` and
+`shard_group.config`), takes the first group with `player_help`, and uses its
+spool while the worker's `health.json` is enabled and fresh. Set
+`PLAYER_HELP_SPOOL` to a spool folder to choose one directly.
+
+Requests carry a salted hash of the Discord ID (a new salt each run), the
+question and the `markdown-basic-v1` render contract, never a game snapshot.
+The worker's per-account limits apply per Discord user, and the bot allows one
+question at a time per person. Questions are not logged.
+
+Offline test: `php tests/local/player-help.php vendor/autoload.php`.

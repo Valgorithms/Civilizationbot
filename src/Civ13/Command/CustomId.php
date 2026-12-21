@@ -22,6 +22,9 @@ namespace Civ13\Command;
  *   civ:c:<cat>:<page> category page
  *   civ:r:<key>        run a command, or open its form
  *   civ:f:<key>        form submit for a command
+ *   civ:f:<key>:<v>    form submit for a command, run with value v
+ *   civ:o:<key>:<v>    open a command's form; its submit runs with value v (a follow-up)
+ *   civ:x:<key>        repost the private card this button is on in the channel, as it is
  *   civ:a:<key>:<v>    run a command privately with value v (buttons on a card)
  *   civ:v:<key>        run a command privately with the picked option as its value (selects)
  *   civ:p:<key>:<v>    run a command with value v and post the result in the channel (Share)
@@ -51,9 +54,24 @@ final class CustomId
         return self::check("civ:r:$key");
     }
 
-    public static function form(string $key): string
+    public static function form(string $key, ?string $value = null): string
     {
-        return self::check("civ:f:$key");
+        return self::check("civ:f:$key".($value === null ? '' : ':'.self::value($value)));
+    }
+
+    /** A button that opens `$key`'s form; the submit runs the command with value `$value`. */
+    public static function open(string $key, string $value): string
+    {
+        return self::check("civ:o:$key:".self::value($value));
+    }
+
+    /**
+     * A button that posts the private card it sits on in the channel, without
+     * running `$key` again. Buttons and `-# ` notes are left out of the copy.
+     */
+    public static function repost(string $key): string
+    {
+        return self::check("civ:x:$key");
     }
 
     public static function act(string $key, string $value): string
@@ -112,7 +130,10 @@ final class CustomId
             's' => count($parts) === 2 ? ['kind' => 'select'] : null,
             'c' => (count($parts) === 4 && self::slug($parts[2]) && ctype_digit($parts[3])) ? ['kind' => 'category', 'category' => $parts[2], 'page' => (int) $parts[3]] : null,
             'r' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'run', 'key' => $parts[2]] : null,
-            'f' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'form', 'key' => $parts[2]] : null,
+            'f' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'form', 'key' => $parts[2]]
+                : ((count($parts) === 4 && self::key($parts[2]) && self::validValue($parts[3])) ? ['kind' => 'form', 'key' => $parts[2], 'value' => $parts[3]] : null),
+            'o' => (count($parts) === 4 && self::key($parts[2]) && self::validValue($parts[3])) ? ['kind' => 'open', 'key' => $parts[2], 'value' => $parts[3]] : null,
+            'x' => (count($parts) === 3 && self::key($parts[2])) ? ['kind' => 'repost', 'key' => $parts[2]] : null,
             'a' => (count($parts) === 4 && self::key($parts[2]) && self::validValue($parts[3])) ? ['kind' => 'act', 'key' => $parts[2], 'value' => $parts[3]] : null,
             'v' => ((count($parts) === 3 || (count($parts) === 4 && self::validValue($parts[3]))) && self::key($parts[2])) ? ['kind' => 'pick', 'key' => $parts[2]] : null,
             'p' => (count($parts) === 4 && self::key($parts[2]) && self::validValue($parts[3])) ? ['kind' => 'share', 'key' => $parts[2], 'value' => $parts[3]] : null,

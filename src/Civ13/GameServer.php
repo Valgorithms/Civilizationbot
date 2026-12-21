@@ -1565,6 +1565,8 @@ class GameServer
     }
     /** The shard group file (Civ13 scripts/shard-group) this server heads, or '' when it has none. */
     public function regionGroupFile(): string { return $this->regionGroupFile; }
+    /** The shard group file (Civ13 scripts/shard-group) this server is a region of, or '' when it has none. */
+    public function shardGroupFile(): string { return $this->ownGroupFile; }
     public function hasGaiaHost(): bool { return $this->gaiaHost !== null; }
     public function hasSystemdUnit(): bool { return $this->systemdUnit !== null; }
     /** Accepted means systemd queued the job; hoststatus shows the unit's state. */

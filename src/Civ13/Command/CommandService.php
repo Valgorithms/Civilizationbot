@@ -41,7 +41,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail, help?: \Civ13\World\PlayerHelp} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -99,6 +99,9 @@ final class CommandService
         }
         if (isset($services['mail'])) {
             $this->registry->add(new Actions\MailView($services['mail']), new Actions\MailSend($services['mail']));
+        }
+        if (isset($services['help'])) {
+            $this->registry->add(new Actions\Ask($services['help']));
         }
         $this->registry->add(...$actions);
     }
@@ -170,6 +173,26 @@ final class CommandService
         }
 
         return $names;
+    }
+
+    /**
+     * Every shard group file this bot's servers name (heading a group or being
+     * one region of it), for finding the host's Ask for Help worker.
+     *
+     * @return list<string>
+     */
+    public static function groupFiles(\Civ13\Civ13 $civ13): array
+    {
+        $files = [];
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            foreach (['regionGroupFile', 'shardGroupFile'] as $method) {
+                if (method_exists($server, $method) && ($file = (string) $server->{$method}()) !== '') {
+                    $files[] = $file;
+                }
+            }
+        }
+
+        return array_values(array_unique($files));
     }
 
     public static function groupRoot(\Civ13\Civ13 $civ13): PromiseInterface
@@ -245,6 +268,7 @@ final class CommandService
                 'pictures' => \Civ13\World\ViewPictures::create($civ13->loop, $bridge, fn (): PromiseInterface => self::groupRoot($civ13)),
                 'mail' => new \Civ13\World\Mail($bridge),
                 'notices' => \Civ13\World\Notices::forBot($civ13),
+                'help' => new \Civ13\World\PlayerHelp($civ13->loop, fn (): array => self::groupFiles($civ13), getenv('PLAYER_HELP_SPOOL') ?: null),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,
