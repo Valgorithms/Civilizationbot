@@ -15,6 +15,7 @@ use Civ13\Command\CommandService;
 use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
 use Civ13\Command\Registry;
+use Civ13\Command\Reply;
 use Civ13\Command\Router;
 use Civ13\World\PlayerHelp;
 use Civ13\World\PlayerHelpError;
@@ -143,10 +144,14 @@ $health();
 $reply = fn (array $r) => ['id' => $r['id'], 'status' => 'ok', 'answer' => "**Bronze** is copper and tin.\n- Smelt both"];
 $ask = new Ask($help);
 $card = settle_($ask->run(new Invocation(Invocation::SOURCE_SLASH, $me, null, ['question' => 'How do I make bronze?'])));
+$asked = count($seen);
 $json = text($card);
 check(str_contains($json, '> How do I make bronze?') && str_contains($json, '**Bronze** is copper and tin.'), 'the card quotes the question and shows the answer');
 preg_match('/civ:o:ask:(c[0-9a-f]{10})/', $json, $m);
-check(isset($m[1]) && str_contains($json, '"civ:x:ask"') && str_contains($json, 'Ask a follow-up') && str_contains($json, 'Share in this channel'), 'private cards offer a follow-up and a share');
+check(isset($m[1]) && str_contains($json, '"civ:p:ask:'.$m[1].'"') && str_contains($json, 'Ask a follow-up') && str_contains($json, 'Share in this channel'), 'private cards offer a follow-up and a share of this conversation');
+$shared = settle_($ask->run(new Invocation(Invocation::SOURCE_SHARE, $me, null, ['value' => $m[1]])));
+check(str_contains(text($shared), '**Bronze** is copper and tin.') && ! str_contains(text($shared), 'civ:') && count($seen) === $asked, 'sharing posts the kept answer without asking again or buttons');
+check(str_contains(text(settle_($ask->run(new Invocation(Invocation::SOURCE_SHARE, $other, null, ['value' => $m[1]])))), "isn't kept"), 'only the asker can share their conversation');
 $conversation = $m[1];
 $followed = text(settle_($ask->run(new Invocation(Invocation::SOURCE_HUB, $me, null, ['question' => 'What about tin?', 'value' => $conversation]))));
 check(end($seen)['conversation']['turns'] === [['question' => 'How do I make bronze?', 'answer' => "**Bronze** is copper and tin.\n- Smelt both"]], 'a follow-up carries the earlier question and answer');
@@ -155,8 +160,25 @@ check(str_contains(text(settle_($ask->run(new Invocation(Invocation::SOURCE_HUB,
 $fresh = text(settle_($ask->run(new Invocation(Invocation::SOURCE_HUB, $me, null, ['question' => 'After a restart', 'value' => 'cdeadbeef00']))));
 check(! str_contains($fresh, 'Follow-up') && ! isset(end($seen)['conversation']), 'a forgotten conversation starts afresh');
 $prefix = text(settle_($ask->run(new Invocation(Invocation::SOURCE_PREFIX, $me, null, ['question' => 'In the channel']))));
-check(str_contains($prefix, 'Ask a follow-up') && ! str_contains($prefix, 'civ:x:'), 'a prefix reply is already public: follow-up only');
+check(str_contains($prefix, 'Ask a follow-up') && ! str_contains($prefix, 'civ:p:'), 'a prefix reply is already public: follow-up only');
 check(! str_contains(text(Ask::card('q', 'a', 'c0', 1, Invocation::SOURCE_SHARE)), 'civ:'), 'a shared card has no buttons');
+$longAnswer = implode("\n\n", array_fill(0, 30, str_repeat('word ', 50)));
+$long = Ask::card('Long?', $longAnswer, 'c0123456789', 2, Invocation::SOURCE_SLASH);
+$all = [$long, ...$long->more()];
+$chars = function (array $components) use (&$chars): int {
+    $n = 0;
+    foreach ($components as $c) {
+        $n += ($c['type'] ?? 0) === 10 ? mb_strlen($c['content']) : 0;
+        $n += $chars($c['components'] ?? []);
+    }
+
+    return $n;
+};
+$sizes = array_map(fn ($r) => $chars(json_decode(json_encode($r->toMessage()), true)['components']), $all);
+check(count($all) === 3 && max($sizes) <= 4000, 'a long answer is split over messages within the text budget');
+check(! str_contains(text($all[0]), 'civ:') && str_contains(text($all[2]), 'civ:o:ask:') && str_contains(text($all[2]), 'Part 3 of 3') && str_contains(text($all[2]), 'Follow-up 2'), 'buttons and the follow-up note go on the last part');
+check(implode('', array_map(fn ($p) => str_replace([' ', "\n"], '', $p), Reply::split($longAnswer, 3000))) === str_replace([' ', "\n"], '', $longAnswer), 'splitting keeps every word');
+
 check(! isset(end($seen)['staff']), 'player questions never carry the staff flag');
 
 // /civstaff code: the same Help for staff, which may search master's source.
@@ -164,7 +186,7 @@ $code = new Ask($help, null, true);
 check($code->path() === ['code'] && $code->tier() === Tier::Admin && Registry::root($code) === Registry::STAFF_ROOT, '/civstaff code is for Admin and up');
 $staffCard = text(settle_($code->run(new Invocation(Invocation::SOURCE_SLASH, $me, null, ['question' => 'Where is smelting?']))));
 check(end($seen)['staff'] === true, 'staff questions ask for source search');
-check(str_contains($staffCard, 'Ask about the code') && str_contains($staffCard, 'civ:o:code:') && ! str_contains($staffCard, 'civ:x:'), 'staff cards follow up but never share');
+check(str_contains($staffCard, 'Ask about the code') && str_contains($staffCard, 'civ:o:code:') && ! str_contains($staffCard, 'civ:p:'), 'staff cards follow up but never share');
 $reply = fn (array $r) => ['id' => $r['id'], 'status' => 'busy', 'retry_seconds' => 5];
 check(str_contains(text(settle_($ask->run(new Invocation(Invocation::SOURCE_SLASH, $other, null, ['question' => 'Busy?'])))), 'Help is busy. Try again in 5 seconds.'), 'failures become an error card');
 

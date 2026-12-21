@@ -53,3 +53,12 @@ it answers, so answers can take a few seconds longer.
 `wiki/src` and may explain hidden systems. Staff cards have "Ask a follow-up"
 but no Share button. The flag only works on the bot's Discord spool; the game
 never sends it.
+
+## Long answers
+
+Discord answers can run up to 8,000 characters. The card splits an answer of
+more than 3,000 characters at paragraph breaks into several messages ("Part 1
+of 3"), so each message stays inside Discord's 4,000-character text limit. The
+buttons go on the last part. "Share in this channel" reposts every part of the
+conversation's last answer from the bot's memory, without asking again. After
+a bot restart it asks you to ask again.

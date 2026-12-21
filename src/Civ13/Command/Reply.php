@@ -31,6 +31,8 @@ final class Reply
     /** @param list<object> $components Top-level V2 components (Container, ActionRow, ...). */
     /** @var array<string, string> File name => bytes, sent with the message for `attachment://` URLs. */
     private array $files = [];
+    /** @var list<self> Messages sent after this one, in order (a long answer in parts). */
+    private array $more = [];
 
     private function __construct(
         private readonly array $components,
@@ -45,6 +47,52 @@ final class Reply
         $copy->files[$name] = $bytes;
 
         return $copy;
+    }
+
+    /** A copy followed by `$replies` as further messages, for text past one message's budget. */
+    public function followedBy(self ...$replies): self
+    {
+        $copy = clone $this;
+        $copy->more = [...$this->more, ...array_values($replies)];
+
+        return $copy;
+    }
+
+    /** @return list<self> */
+    public function more(): array
+    {
+        return $this->more;
+    }
+
+    /**
+     * Cuts Markdown into parts of at most `$limit` characters, at paragraph
+     * breaks, then line breaks, then spaces. Pure.
+     *
+     * @return list<string>
+     */
+    public static function split(string $text, int $limit): array
+    {
+        $parts = [];
+        $text = trim($text);
+        while (mb_strlen($text) > $limit) {
+            $head = mb_substr($text, 0, $limit);
+            $cut = 0;
+            foreach (["\n\n", "\n", ' '] as $break) {
+                $at = mb_strrpos($head, $break);
+                if ($at !== false && $at >= $limit / 3) {
+                    $cut = $at;
+                    break;
+                }
+            }
+            $cut = $cut ?: $limit;
+            $parts[] = rtrim(mb_substr($text, 0, $cut));
+            $text = ltrim(mb_substr($text, $cut));
+        }
+        if ($text !== '') {
+            $parts[] = $text;
+        }
+
+        return $parts;
     }
 
     /** @return array<string, string> */

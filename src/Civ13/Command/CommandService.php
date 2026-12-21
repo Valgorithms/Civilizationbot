@@ -471,7 +471,14 @@ final class CommandService
         }
 
         return $this->router->runPrefix($action, $base, $parsed['raw'])
-            ->then(fn (Reply $reply) => $message->reply($reply->toMessage()));
+            ->then(function (Reply $reply) use ($message) {
+                $sent = $message->reply($reply->toMessage());
+                foreach ($reply->more() as $part) {
+                    $sent = $sent->then(fn () => $message->channel->sendMessage($part->toMessage()));
+                }
+
+                return $sent;
+            });
     }
 
     /**
