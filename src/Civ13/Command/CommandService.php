@@ -104,6 +104,14 @@ final class CommandService
             $this->registry->add(new Actions\Ask($services['help']));
         }
         $this->registry->add(...$actions);
+        if (isset($services['help'])) {
+            // Help may suggest the public commands, never staff ones.
+            $public = array_filter($this->registry->all(), fn (Action $action) => Registry::root($action) === Registry::ROOT && ! $action instanceof Actions\Menu);
+            $services['help']->useCommands(array_values(array_map(fn (Action $action) => [
+                'command' => '/'.Registry::ROOT.' '.implode(' ', $action->path()),
+                'description' => $action->description(),
+            ], $public)));
+        }
     }
 
     /**
@@ -173,6 +181,28 @@ final class CommandService
         }
 
         return $names;
+    }
+
+    /** Ask for Help for a running bot, with the live host status as context. */
+    public static function playerHelp(\Civ13\Civ13 $civ13): \Civ13\World\PlayerHelp
+    {
+        $help = new \Civ13\World\PlayerHelp($civ13->loop, fn (): array => self::groupFiles($civ13), getenv('PLAYER_HELP_SPOOL') ?: null);
+        $help->useContext(fn (): PromiseInterface => self::groupRoot($civ13)
+            ->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null)
+            ->then(fn (?array $world) => \Civ13\World\PlayerHelp::liveContext($world, self::helpServers($civ13), time())));
+
+        return $help;
+    }
+
+    /** @return list<array{name: string, players: int, play: ?string}> */
+    private static function helpServers(\Civ13\Civ13 $civ13): array
+    {
+        $servers = [];
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            $servers[] = ['name' => (string) $server->name, 'players' => count((array) ($server->players ?? [])), 'play' => $server->playLink?->url];
+        }
+
+        return $servers;
     }
 
     /**
@@ -268,7 +298,7 @@ final class CommandService
                 'pictures' => \Civ13\World\ViewPictures::create($civ13->loop, $bridge, fn (): PromiseInterface => self::groupRoot($civ13)),
                 'mail' => new \Civ13\World\Mail($bridge),
                 'notices' => \Civ13\World\Notices::forBot($civ13),
-                'help' => new \Civ13\World\PlayerHelp($civ13->loop, fn (): array => self::groupFiles($civ13), getenv('PLAYER_HELP_SPOOL') ?: null),
+                'help' => self::playerHelp($civ13),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,
