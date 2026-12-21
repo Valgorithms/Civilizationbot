@@ -41,7 +41,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -86,6 +86,12 @@ final class CommandService
                 new Actions\AiView($services['ai']),
                 new Actions\AiRun($services['ai'], $services['characters'] ?? null),
                 new Actions\AiOrder($services['ai'], $services['characters'] ?? null),
+            );
+        }
+        if (isset($services['pictures'])) {
+            $this->registry->add(
+                new Actions\CharacterLook($services['pictures'], $services['characters'] ?? null),
+                new Actions\StaffLook($services['pictures']),
             );
         }
         if (isset($services['notices'])) {
@@ -236,6 +242,7 @@ final class CommandService
                 'world' => fn (): PromiseInterface => self::groupRoot($civ13)->then(fn (?string $root) => $root ? \Civ13\World\WorldStatus::read($root) : null),
                 'boards' => new \Civ13\World\WorkBoards($bridge, fn (string $id): PromiseInterface => self::charactersFor($civ13, $id)),
                 'ai' => new \Civ13\World\AiJobs($bridge),
+                'pictures' => \Civ13\World\ViewPictures::create($civ13->loop, $bridge, fn (): PromiseInterface => self::groupRoot($civ13)),
                 'mail' => new \Civ13\World\Mail($bridge),
                 'notices' => \Civ13\World\Notices::forBot($civ13),
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
