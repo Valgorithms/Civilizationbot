@@ -38,17 +38,22 @@ ini_set('zend.exception_ignore_args', '1');
 // Xdebug's develop mode prints its own stack trace, with every argument, for each notice or
 // uncaught exception, whatever zend.exception_ignore_args says. Until the full error handler
 // below takes over, report notices and uncaught exceptions as one line each, never as a trace.
-set_error_handler(static function (int $errno, string $errstr, ?string $errfile = null, ?int $errline = null): bool {
+// A handler set by whoever included this file (a test harness) is kept.
+if (set_error_handler(static function (int $errno, string $errstr, ?string $errfile = null, ?int $errline = null): bool {
     if (error_reporting() & $errno) {
         error_log("PHP error $errno: $errstr in ".($errfile ?? '?').':'.($errline ?? 0));
     }
 
     return true;
-});
-set_exception_handler(static function (\Throwable $e): void {
+}) !== null) {
+    restore_error_handler();
+}
+if (set_exception_handler(static function (\Throwable $e): void {
     error_log('PHP uncaught '.$e::class.': '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine().PHP_EOL.$e->getTraceAsString());
     exit(255);
-});
+}) !== null) {
+    restore_exception_handler();
+}
 if (extension_loaded('xdebug') && ! in_array((string) ini_get('xdebug.mode'), ['', 'off'], true)) {
     // Fatal errors bypass both handlers; only Xdebug being off keeps their traces argument-free.
     error_log('Xdebug is on (xdebug.mode='.ini_get('xdebug.mode').'): its fatal-error traces can show the bot token. Start the bot with -d xdebug.mode=off.');
