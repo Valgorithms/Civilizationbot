@@ -165,6 +165,9 @@ check(CustomId::decode(CustomId::form('ask', 'c0123456789')) === ['kind' => 'for
 check(CustomId::decode(CustomId::repost('ask')) === ['kind' => 'repost', 'key' => 'ask'] && CustomId::decode('civ:x:ask:1') === null, 'share buttons decode');
 $received = json_decode(json_encode($card->toMessage()), true)['components'];
 check(Router::cardTexts($received) === ["## Ask for Help\n> How do I make bronze?", "**Bronze** is copper and tin.\n- Smelt both"], 'a repost copies the card text and leaves out buttons');
+$gateway = json_decode(json_encode(['id' => '1', 'components' => $received]));
+check(Router::cardTexts(Router::messageComponents($gateway)) === Router::cardTexts($received), 'a repost reads the message as the gateway decodes it (objects)');
+check(Router::cardTexts(Router::messageComponents(['components' => $received])) === Router::cardTexts($received) && Router::messageComponents(null) === [], 'a repost reads an array message, and no message gives no text');
 check(Router::cardTexts([['type' => 17, 'components' => [['type' => 10, 'content' => "Shown\n-# Only you see this."], ['type' => 10, 'content' => '-# note']]]]) === ['Shown'], 'a repost leaves out -# notes');
 
 // Registration.
