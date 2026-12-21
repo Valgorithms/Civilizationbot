@@ -1309,6 +1309,14 @@ class GameServer
         return $this->enabled && \Civ13\Server\Ipc::append($this->basedir.Civ13::discord2lobby, [$sender, $message]);
     }
     /**
+     * A Team OOC line a launcher player wrote in their team's lobby (TeamChat). The game shows
+     * it only while that ckey is still a living member of that team.
+     */
+    public function TeamMessage(string $ckey, string $team, string $message): bool
+    {
+        return $this->enabled && \Civ13\Server\Ipc::append($this->basedir.Civ13::discord2team, [$ckey, $team, $message]);
+    }
+    /**
      * Sends an admin message to the server.
      *
      * @param  string $message The message to send.

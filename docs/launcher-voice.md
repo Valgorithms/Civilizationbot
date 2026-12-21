@@ -28,3 +28,23 @@ is Civ13 `code/modules/voice/voice_chat.dm`, and the design is in Civ13
 Needs the Social SDK enabled on the bot's own application in the Discord
 Developer Portal (the launcher uses the `application_id` it is given).
 Offline contracts: `php tests/local/voice-lobbies.php vendor/autoload.php`.
+
+## Team OOC in the team lobbies
+
+Civ13's Team OOC (`code/modules/client/team_ooc.dm`) sends each line to
+`/webhook/<server>/teammessage` (`ckey, key, team, message, region`). The game has
+already shown it to the team; `src/Civ13/TeamChat.php` also posts it into that team's
+lobby with the speaker's provisional account, but only while the latest roster has the
+speaker on that team, Discord has confirmed them as a member, and every member of the
+lobby is on that team now. A player who left the team stays in the lobby through the
+30-second voice grace period and until Discord confirms the removal; until then team
+lines stay in game, so they never reach someone who left. A line a launcher
+player writes in a team lobby (`LOBBY_MESSAGE_CREATE`) is written to the world's
+`SQL/discord2team.txt` as `ckey:::team:::message`; the game shows it only while that
+player is still a living member of that team. Team lines never go to a Discord
+channel. TeamChat spends at most 40 lobby messages per two hours from the app's
+development limit, and the bot gives SocialLobbies the other 60; past that, lines stay
+in game. A launcher line Discord delivers twice reaches the game once. Team OOC needs a
+whole server's roster: worlds behind one bot server (`<server>/<world>`) have none.
+
+Test: `php tests/local/team-chat.php vendor/autoload.php`.

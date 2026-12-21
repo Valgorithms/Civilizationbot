@@ -40,8 +40,9 @@ Without `social_lobbies` nothing changes.
 ## Cap fallback
 
 Discord's development limits are 100 calls per two hours per application for lobby
-creation, member updates and messages. Each kind has a local budget that stops 10 calls
-short. A refused or failed call, a send that takes over 5 seconds (DiscordPHP queues a
+creation, member updates and messages. Team OOC (`docs/launcher-voice.md`) takes 40 of
+those, so the bot gives SocialLobbies 60 of each kind, and each kind has a local budget
+that stops 10 calls short of that. A refused or failed call, a send that takes over 5 seconds (DiscordPHP queues a
 rate-limited call rather than failing it), or an empty budget puts that channel in
 fallback until the window resets. In fallback every line goes through the relay. Lines
 from the fallback period are not replayed into the lobby. A player whose provisional
