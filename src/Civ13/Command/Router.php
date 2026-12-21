@@ -112,7 +112,17 @@ final class Router
 
         return $interaction->acknowledgeWithResponse($action->ephemeral())
             ->then(fn () => $this->execute($action, $invocation))
-            ->then(fn (Reply $reply) => $interaction->updateOriginalResponse($reply->toMessage()));
+            ->then(fn (Reply $reply) => $this->sendRest($interaction, $reply, $interaction->updateOriginalResponse($reply->toMessage()), $action->ephemeral()));
+    }
+
+    /** Sends a reply's further parts as follow-up messages, in order, after `$first`. */
+    private function sendRest(Interaction $interaction, Reply $reply, PromiseInterface $first, bool $ephemeral): PromiseInterface
+    {
+        foreach ($reply->more() as $part) {
+            $first = $first->then(fn () => $interaction->sendFollowUpMessage($part->toMessage(), $ephemeral));
+        }
+
+        return $first;
     }
 
     /**
@@ -285,7 +295,7 @@ final class Router
 
         return $interaction->acknowledgeWithResponse(false)
             ->then(fn () => $this->execute($action, new Invocation(Invocation::SOURCE_SHARE, $invocation->userId, $invocation->member, $invocation->args, $invocation->guildId, $invocation->channelId)))
-            ->then(fn (Reply $reply) => $interaction->updateOriginalResponse($reply->toMessage()));
+            ->then(fn (Reply $reply) => $this->sendRest($interaction, $reply, $interaction->updateOriginalResponse($reply->toMessage()), false));
     }
 
     /** Runs a command from the hub and puts the result where the click came from. */
@@ -301,7 +311,7 @@ final class Router
                     return $interaction->sendFollowUpMessage($reply->toMessage(), true);
                 }
 
-                return $interaction->updateOriginalResponse($reply->toMessage($this->hub->resultNavigation($action)));
+                return $this->sendRest($interaction, $reply, $interaction->updateOriginalResponse($reply->toMessage($reply->more() ? [] : $this->hub->resultNavigation($action))), true);
             });
     }
 

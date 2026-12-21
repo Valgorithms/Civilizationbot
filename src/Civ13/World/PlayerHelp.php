@@ -47,6 +47,8 @@ final class PlayerHelp
     public const HISTORY_PAIRS = 3;
     public const HISTORY_BYTES = 4096;
     public const HISTORY_ANSWER_BYTES = 3000;
+    /** Longest answer kept; the card splits it over several messages. */
+    public const ANSWER_CHARS = 8000;
 
     /** @var array<int, true> */
     private array $busy = [];
@@ -184,7 +186,7 @@ final class PlayerHelp
     /**
      * Asks one question for a Discord user, after the earlier `$turns` of the
      * same conversation (oldest first). Resolves to the answer (Discord
-     * Markdown, at most 4,000 characters); rejects with a {@see PlayerHelpError}
+     * Markdown, at most 8,000 characters); rejects with a {@see PlayerHelpError}
      * whose message can be shown to the user.
      *
      * @param  list<array{question: string, answer: string}> $turns
@@ -306,7 +308,7 @@ final class PlayerHelp
                 return;
             }
             $reading = true;
-            FileReader::json($files['response'], 24000)->then(function ($response) use (&$reading, $id, $finish) {
+            FileReader::json($files['response'], 65536)->then(function ($response) use (&$reading, $id, $finish) {
                 $reading = false;
                 if (! is_array($response) || ($response['id'] ?? null) !== $id) {
                     return;
@@ -362,7 +364,7 @@ final class PlayerHelp
         $later = $wait === null ? 'later' : "in $wait second".($wait === 1 ? '' : 's');
 
         return match ($response['status'] ?? null) {
-            'ok' => is_string($response['answer'] ?? null) && trim($response['answer']) !== '' ? mb_substr($response['answer'], 0, 4000) : throw new PlayerHelpError("Help couldn't answer that. Try asking another way."),
+            'ok' => is_string($response['answer'] ?? null) && trim($response['answer']) !== '' ? mb_substr($response['answer'], 0, self::ANSWER_CHARS) : throw new PlayerHelpError("Help couldn't answer that. Try asking another way."),
             'rate_limited' => throw new PlayerHelpError("You're asking too fast. Try again $later."),
             'pending' => throw new PlayerHelpError('Help is still answering your last question.'),
             'busy' => throw new PlayerHelpError("Help is busy. Try again $later."),

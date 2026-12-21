@@ -92,6 +92,18 @@ final class Ask extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
+        if ($invocation->source === Invocation::SOURCE_SHARE) {
+            // "Share in this channel": post the last answer of the conversation as it is.
+            $this->forget();
+            $id = $invocation->arg('value');
+            $talk = is_string($id) ? ($this->conversations[$id] ?? null) : null;
+            if ($talk === null || ! $talk['turns'] || $talk['owner'] !== $invocation->userId) {
+                return resolve(Reply::error("That answer isn't kept any more. Ask again to share it."));
+            }
+            $last = end($talk['turns']);
+
+            return resolve(self::card($last['question'], $last['answer'], $id, count($talk['turns']), Invocation::SOURCE_SHARE, $this->staff));
+        }
         $question = $invocation->arg('question');
         if (! is_string($question) || trim($question) === '') {
             return resolve(Reply::error('Ask a question of 1 to 500 characters.'));
@@ -124,27 +136,50 @@ final class Ask extends BaseAction
         );
     }
 
-    /** The answer card. Buttons show where the reply is the asker's own: private, or their prefix reply. Pure. */
+    /** Characters of answer in one message; the question and notes fit in the rest of Discord's 4,000. */
+    public const PART_CHARS = 3000;
+
+    /**
+     * The answer card. A long answer continues in further messages; the
+     * buttons go on the last one, and only where the reply is the asker's own
+     * (private, or their prefix reply). Pure.
+     */
     public static function card(string $question, string $answer, string $conversation, int $turn, string $source, bool $staff = false): Reply
     {
         $quoted = '> '.str_replace("\n", "\n> ", Reply::clip($question, PlayerHelp::QUESTION_BYTES));
-        $container = Container::new()->setAccentColor(self::ACCENT)
-            ->addComponent(TextDisplay::new('## '.($staff ? 'Ask about the code' : 'Ask for Help')."\n".$quoted))
-            ->addComponent(Separator::new())
-            ->addComponent(TextDisplay::new(Reply::clip($answer, Reply::TEXT_LIMIT - 800)));
-        if ($turn > 1) {
-            $container->addComponent(TextDisplay::new("-# Follow-up $turn in this conversation."));
+        $parts = Reply::split($answer, self::PART_CHARS) ?: [''];
+        $count = count($parts);
+        $messages = [];
+        foreach ($parts as $i => $part) {
+            $container = Container::new()->setAccentColor(self::ACCENT);
+            if ($i === 0) {
+                $container->addComponent(TextDisplay::new('## '.($staff ? 'Ask about the code' : 'Ask for Help')."\n".$quoted))
+                    ->addComponent(Separator::new());
+            }
+            $container->addComponent(TextDisplay::new($part));
+            $notes = [];
+            if ($count > 1) {
+                $notes[] = 'Part '.($i + 1)." of $count.";
+            }
+            if ($turn > 1 && $i === $count - 1) {
+                $notes[] = "Follow-up $turn in this conversation.";
+            }
+            if ($notes) {
+                $container->addComponent(TextDisplay::new('-# '.implode(' ', $notes)));
+            }
+            $messages[] = [$container];
         }
-        if ($source === Invocation::SOURCE_SHARE) {
-            return Reply::v2([$container]);
+        if ($source !== Invocation::SOURCE_SHARE) {
+            $buttons = ActionRow::new()->addComponent(Button::new(Button::STYLE_PRIMARY, CustomId::open($staff ? self::STAFF_KEY : self::KEY, $conversation))->setLabel('Ask a follow-up'));
+            if ($source !== Invocation::SOURCE_PREFIX && ! $staff) {
+                // A prefix reply is already in the channel. Sharing posts every part.
+                $buttons->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::share(self::KEY, $conversation))->setLabel('Share in this channel'));
+            }
+            $messages[$count - 1][] = $buttons;
         }
-        $buttons = ActionRow::new()->addComponent(Button::new(Button::STYLE_PRIMARY, CustomId::open($staff ? self::STAFF_KEY : self::KEY, $conversation))->setLabel('Ask a follow-up'));
-        if ($source !== Invocation::SOURCE_PREFIX && ! $staff) {
-            // A prefix reply is already in the channel.
-            $buttons->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::repost(self::KEY))->setLabel('Share in this channel'));
-        }
+        $replies = array_map(fn (array $components) => Reply::v2($components), $messages);
 
-        return Reply::v2([$container, $buttons]);
+        return array_shift($replies)->followedBy(...$replies);
     }
 
     /** Drops conversations idle for KEEP_SECONDS, then the oldest past MAX_CONVERSATIONS. */
