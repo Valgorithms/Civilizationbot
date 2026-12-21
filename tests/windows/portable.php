@@ -71,7 +71,7 @@ try {
  $lock=PortableProcess::lock($dir);rejects(fn()=>PortableProcess::lock($dir));fclose($lock);
  $lock=PortableProcess::lock($dir);fclose($lock);
  $calls=[];$fake=PortableProcess::start(PortableProcess::argv(PHP_BINARY,$dir),$dir,function(...$args) use (&$calls) { $calls[]=$args;return 'FakeProcess'; });
- check($fake==='FakeProcess' && $calls[0][0]===[PHP_BINARY,$dir.'/bot.php'] && $calls[0][3]===['bypass_shell'=>true]);
+ check($fake==='FakeProcess' && $calls[0][0]===[PHP_BINARY,'-d','xdebug.mode=off','-d','zend.exception_ignore_args=1',$dir.'/bot.php'] && $calls[0][3]===['bypass_shell'=>true]);
  PortableProcess::requestStop($dir);check(is_file($dir.'/stop.request'));rejects(fn()=>PortableProcess::requestStop($dir));
  require __DIR__.'/../../src/Civ13/GameServer.php';
  $server=(new ReflectionClass(\Civ13\GameServer::class))->newInstanceWithoutConstructor();

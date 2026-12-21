@@ -35,6 +35,24 @@ use function React\Promise\set_rejection_handler;
 // Stack traces never carry call arguments: the Discord client is built with the bot token,
 // and an argument list in a logged trace would write that token into the logs.
 ini_set('zend.exception_ignore_args', '1');
+// Xdebug's develop mode prints its own stack trace, with every argument, for each notice or
+// uncaught exception, whatever zend.exception_ignore_args says. Until the full error handler
+// below takes over, report notices and uncaught exceptions as one line each, never as a trace.
+set_error_handler(static function (int $errno, string $errstr, ?string $errfile = null, ?int $errline = null): bool {
+    if (error_reporting() & $errno) {
+        error_log("PHP error $errno: $errstr in ".($errfile ?? '?').':'.($errline ?? 0));
+    }
+
+    return true;
+});
+set_exception_handler(static function (\Throwable $e): void {
+    error_log('PHP uncaught '.$e::class.': '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine().PHP_EOL.$e->getTraceAsString());
+    exit(255);
+});
+if (extension_loaded('xdebug') && ! in_array((string) ini_get('xdebug.mode'), ['', 'off'], true)) {
+    // Fatal errors bypass both handlers; only Xdebug being off keeps their traces argument-free.
+    error_log('Xdebug is on (xdebug.mode='.ini_get('xdebug.mode').'): its fatal-error traces can show the bot token. Start the bot with -d xdebug.mode=off.');
+}
 
 define('CIVILIZATIONBOT_START', microtime(true));
 ini_set('display_errors', 1);

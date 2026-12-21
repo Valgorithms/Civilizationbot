@@ -8,7 +8,8 @@ final class PortableProcess
     public static function argv(string $php, string $root): array
     {
         if (!PortableProfile::absolute($php) || !is_file($php) || !is_file($root.'/bot.php')) { throw new \InvalidArgumentException('Explicit PHP executable and bot entry required'); }
-        return [$php, $root.'/bot.php'];
+        // Xdebug traces print call arguments, such as the bot token, so the bot always runs with it off.
+        return [$php, '-d', 'xdebug.mode=off', '-d', 'zend.exception_ignore_args=1', $root.'/bot.php'];
     }
 
     public static function start(array $argv, string $state, callable $spawn): mixed
