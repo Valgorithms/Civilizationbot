@@ -18,6 +18,7 @@ use Discord\Builders\Components\Separator;
 use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\Interactions\Interaction;
+use Discord\Parts\PartInterface;
 use Discord\Parts\User\Member;
 use Psr\Log\LoggerInterface;
 use React\Promise\PromiseInterface;
@@ -165,12 +166,13 @@ final class Router
     private function repost(Interaction $interaction, string $key): PromiseInterface
     {
         $action = $this->registry->get($key);
-        $texts = self::cardTexts($interaction->getRawAttributes()['message']['components'] ?? []);
+        $components = self::messageComponents($interaction->getRawAttributes()['message'] ?? null);
+        $texts = self::cardTexts($components);
         if (! $action || ! $texts || ! $this->gate->allows($action, $this->member($interaction))) {
             return $this->show($interaction, Reply::error("There's nothing here to share.")->toMessage(), $action);
         }
         $container = Container::new();
-        $accent = self::cardAccent($interaction->getRawAttributes()['message']['components'] ?? []);
+        $accent = self::cardAccent($components);
         if ($accent !== null) {
             $container->setAccentColor($accent);
         }
@@ -183,6 +185,27 @@ final class Router
 
         return $interaction->acknowledgeWithResponse(false)
             ->then(fn () => $interaction->updateOriginalResponse(Reply::v2([$container])->toMessage()));
+    }
+
+    /**
+     * The components of the message a button sits on, as plain arrays. The
+     * gateway hands the message over as a decoded object, or as a Message part
+     * once something has read `$interaction->message`.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function messageComponents(mixed $message): array
+    {
+        if ($message instanceof PartInterface) {
+            $message = $message->getRawAttributes();
+        }
+        $components = is_array($message) ? ($message['components'] ?? null) : (is_object($message) ? ($message->components ?? null) : null);
+        if ($components === null) {
+            return [];
+        }
+        $decoded = json_decode((string) json_encode($components), true);
+
+        return is_array($decoded) ? array_values($decoded) : [];
     }
 
     /**
