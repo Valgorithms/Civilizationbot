@@ -10,6 +10,7 @@ $loader = require $argv[1] ?? __DIR__.'/../../vendor/autoload.php';
 $loader->addPsr4('Civ13\\', __DIR__.'/../../src/Civ13/', true);
 
 use Civ13\Command\Actions\Ask;
+use Civ13\Command\Tier;
 use Civ13\Command\CommandService;
 use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
@@ -156,6 +157,14 @@ check(! str_contains($fresh, 'Follow-up') && ! isset(end($seen)['conversation'])
 $prefix = text(settle_($ask->run(new Invocation(Invocation::SOURCE_PREFIX, $me, null, ['question' => 'In the channel']))));
 check(str_contains($prefix, 'Ask a follow-up') && ! str_contains($prefix, 'civ:x:'), 'a prefix reply is already public: follow-up only');
 check(! str_contains(text(Ask::card('q', 'a', 'c0', 1, Invocation::SOURCE_SHARE)), 'civ:'), 'a shared card has no buttons');
+check(! isset(end($seen)['staff']), 'player questions never carry the staff flag');
+
+// /civstaff code: the same Help for staff, which may search master's source.
+$code = new Ask($help, null, true);
+check($code->path() === ['code'] && $code->tier() === Tier::Admin && Registry::root($code) === Registry::STAFF_ROOT, '/civstaff code is for Admin and up');
+$staffCard = text(settle_($code->run(new Invocation(Invocation::SOURCE_SLASH, $me, null, ['question' => 'Where is smelting?']))));
+check(end($seen)['staff'] === true, 'staff questions ask for source search');
+check(str_contains($staffCard, 'Ask about the code') && str_contains($staffCard, 'civ:o:code:') && ! str_contains($staffCard, 'civ:x:'), 'staff cards follow up but never share');
 $reply = fn (array $r) => ['id' => $r['id'], 'status' => 'busy', 'retry_seconds' => 5];
 check(str_contains(text(settle_($ask->run(new Invocation(Invocation::SOURCE_SLASH, $other, null, ['question' => 'Busy?'])))), 'Help is busy. Try again in 5 seconds.'), 'failures become an error card');
 

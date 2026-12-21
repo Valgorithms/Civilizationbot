@@ -39,3 +39,17 @@ The worker's per-account limits apply per Discord user, and the bot allows one
 question at a time per person. Questions are not logged.
 
 Offline test: `php tests/local/player-help.php vendor/autoload.php`.
+
+## Searching and `/civstaff code`
+
+On a host whose Civ13 Help service has Discord tools (Civ13 PR for
+`search_guides`, `search_recipes` and `search_source`), the model may run up
+to three read-only searches of the wiki guides and the Crafting Atlas before
+it answers, so answers can take a few seconds longer.
+
+`/civstaff code question:` (Admin and up) asks the same Help with
+`"staff": true` in the request. The Help service then also offers
+`search_source`, which reads the deployed master checkout's `code/` and
+`wiki/src` and may explain hidden systems. Staff cards have "Ask a follow-up"
+but no Share button. The flag only works on the bot's Discord spool; the game
+never sends it.

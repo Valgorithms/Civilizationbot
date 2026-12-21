@@ -101,7 +101,7 @@ final class CommandService
             $this->registry->add(new Actions\MailView($services['mail']), new Actions\MailSend($services['mail']));
         }
         if (isset($services['help'])) {
-            $this->registry->add(new Actions\Ask($services['help']));
+            $this->registry->add(new Actions\Ask($services['help']), new Actions\Ask($services['help'], null, true));
         }
         $this->registry->add(...$actions);
         if (isset($services['help'])) {
