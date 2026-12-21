@@ -650,7 +650,7 @@ class HttpServiceManager
             return new HttpResponse(HttpResponse::STATUS_SERVICE_UNAVAILABLE);
         }
 
-        return HttpResponse::json(['ids' => (object) $voice->roster($gameserver->key, $members)]);
+        return HttpResponse::json(['ids' => (object) $voice->roster(VoiceLobbies::rosterServer($gameserver->key, $data), $members)]);
     }
 
     /**

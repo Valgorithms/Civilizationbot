@@ -111,6 +111,18 @@ final class VoiceLobbies
         return $members;
     }
 
+    /**
+     * The name a roster's call is kept under. Hosts that run several worlds behind one
+     * bot server (Pocket Stronghold's lobby and fortress slots) name the world in the
+     * roster ("world"), so each world gets its own call; others use the server key.
+     */
+    public static function rosterServer(string $server, mixed $data): string
+    {
+        $world = is_array($data) ? ($data['world'] ?? null) : null;
+
+        return is_string($world) && preg_match('/^[a-z0-9_-]{1,40}$/D', $world) === 1 ? $server.'/'.$world : $server;
+    }
+
     /** What the launcher shows instead of its key. */
     public static function tokenId(string $key): string
     {
