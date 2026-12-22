@@ -194,7 +194,12 @@ final class Router
         }
 
         return $interaction->acknowledgeWithResponse(false)
-            ->then(fn () => $interaction->updateOriginalResponse(Reply::v2([$container])->toMessage([self::sharedBy($this->invocation(Invocation::SOURCE_SHARE, $interaction, [])->userId)])));
+            ->then(function () use ($interaction, $container) {
+                [$message, $credit] = self::credited(Reply::v2([$container]), $this->invocation(Invocation::SOURCE_SHARE, $interaction, [])->userId);
+                $posted = $interaction->updateOriginalResponse($message);
+
+                return $credit ? $posted->then(fn () => $interaction->sendFollowUpMessage($credit, false)) : $posted;
+            });
     }
 
     /**
@@ -204,6 +209,45 @@ final class Router
     public static function sharedBy(string $userId): TextDisplay
     {
         return TextDisplay::new(ctype_digit($userId) ? "-# Shared by <@$userId>" : '-# Shared from a private answer');
+    }
+
+    /**
+     * A shared reply's first message with the credit line under it, or, when
+     * the credit would push it past Discord's text limit, the message as it is
+     * and the credit as its own message to send after the last part.
+     *
+     * @return array{0: MessageBuilder, 1: ?MessageBuilder}
+     */
+    public static function credited(Reply $reply, string $userId): array
+    {
+        $credit = self::sharedBy($userId);
+        $message = $reply->toMessage([$credit]);
+        if ($reply->isLegacy() || self::textLength($message) <= Reply::TEXT_LIMIT) {
+            return [$message, null];
+        }
+
+        return [$reply->toMessage(), Reply::v2([$credit])->toMessage()];
+    }
+
+    /** Characters of Text Display content in a message, which Discord caps at Reply::TEXT_LIMIT. */
+    public static function textLength(MessageBuilder $message): int
+    {
+        $count = static function (mixed $components) use (&$count): int {
+            $total = 0;
+            foreach (is_array($components) ? $components : [] as $component) {
+                if (is_array($component)) {
+                    if (($component['type'] ?? null) === 10 && is_string($component['content'] ?? null)) {
+                        $total += mb_strlen($component['content']);
+                    }
+                    $total += $count($component['components'] ?? []);
+                }
+            }
+
+            return $total;
+        };
+        $decoded = json_decode((string) json_encode($message), true);
+
+        return $count(is_array($decoded) ? ($decoded['components'] ?? []) : []);
     }
 
     /**
@@ -305,7 +349,12 @@ final class Router
         return $interaction->acknowledgeWithResponse(false)
             ->then(fn () => $this->execute($action, new Invocation(Invocation::SOURCE_SHARE, $invocation->userId, $invocation->member, $invocation->args, $invocation->guildId, $invocation->channelId)))
             // The first message names who shared it; an error stays as it is.
-            ->then(fn (Reply $reply) => $this->sendRest($interaction, $reply, $interaction->updateOriginalResponse($reply->toMessage($reply->isError() ? [] : [self::sharedBy($invocation->userId)])), false));
+            ->then(function (Reply $reply) use ($interaction, $invocation) {
+                [$message, $credit] = $reply->isError() ? [$reply->toMessage(), null] : self::credited($reply, $invocation->userId);
+                $posted = $this->sendRest($interaction, $reply, $interaction->updateOriginalResponse($message), false);
+
+                return $credit ? $posted->then(fn () => $interaction->sendFollowUpMessage($credit, false)) : $posted;
+            });
     }
 
     /** Runs a command from the hub and puts the result where the click came from. */
