@@ -23,12 +23,13 @@ $voice = new VoiceLobbies(
     applicationId: '1562126764849897544',
     clock: static function () use (&$now): int { return $now; },
 );
-$sent = []; $toGame = [];
+$sent = []; $toGame = []; $notices = [];
 $chat = new TeamChat(
     voice: static fn () => $voice,
     sendAs: static function (string $token, string $lobby, string $text, array $metadata) use (&$sent) { $d = new Deferred(); $sent[] = [$token, $lobby, $text, $metadata, $d]; return $d->promise(); },
     toGame: static function (string $server, string $ckey, string $team, string $text) use (&$toGame): bool { $toGame[] = [$server, $ckey, $team, $text]; return true; },
     clock: static function () use (&$now): int { return $now; },
+    notice: static function (string $server, string $ckey, string $team, string $text) use (&$notices): bool { $notices[] = [$server, $ckey, $team, $text]; return true; },
 );
 $keyA = str_repeat('a', 40); $keyB = str_repeat('b', 40);
 $roster = ['alice' => ['key' => $keyA, 'team' => 'GERMAN'], 'bob' => ['key' => $keyB, 'team' => 'SOVIET']];
@@ -60,10 +61,13 @@ check($chat->inbound($event('800000000000000001', $lobbyOf['team:GERMAN'], '1000
 check($chat->inbound($event('800000000000000009', $lobbyOf['team:GERMAN'], '100000000000000001', 'x', ['civ13_origin' => 'game'])) === null, 'game-origin lines are ignored');
 check($chat->inbound($event('800000000000000002', $lobbyOf['team:GERMAN'], '100000000000000001', "on my way:::now\nok")) === 'GERMAN', 'a launcher line goes to the game');
 check($toGame[0] === ['tdm', 'alice', 'GERMAN', 'on my way: now ok'], 'record separators are flattened');
+check($chat->remaining() === TeamChat::LIMIT - 2, 'a launcher player\'s line counts against the shared budget');
 check($chat->inbound($event('800000000000000002', $lobbyOf['team:GERMAN'], '100000000000000001', "on my way:::now\nok")) === null && count($toGame) === 1, 'a redelivered event reaches the game once');
+check($chat->remaining() === TeamChat::LIMIT - 2, 'and is counted once');
 check($chat->inbound($event('800000000000000003', $lobbyOf['team:GERMAN'], '100000000000000002', 'hi')) === null, 'bob is not on the German team');
 check($chat->inbound($event('800000000000000004', $lobbyOf['region'], '100000000000000001', 'hi')) === null, 'region lobby lines are not team chat');
 check($chat->inbound(['type' => 'PING']) === null && $chat->inbound(null) === null, 'other events are ignored');
+check($chat->remaining() === TeamChat::LIMIT - 2, 'echoes, strangers and region lines are not counted here');
 
 // Leaving the team stops both directions at once, before the lobby removal.
 $voice->roster('tdm', ['bob' => $roster['bob']]);
@@ -90,8 +94,19 @@ $voice->roster('tdm', $roster);
 $settle();
 $before = count($sent);
 for ($i = 0; $i < TeamChat::LIMIT + 5; ++$i) { $chat->send('tdm', 'bob', 'SOVIET', "line {$i}"); }
-check(count($sent) - $before === TeamChat::LIMIT - 2, 'the window budget stops sending (two lines spent above)');
+check(count($sent) - $before === TeamChat::LIMIT - 3, 'the window budget stops sending (two sends and one launcher line spent above)');
 check($chat->remaining() === 0, 'none left');
+check($notices === [['tdm', 'bob', 'SOVIET', TeamChat::NOTICE]], 'the team is told once that team lines are held back');
+$voice->roster('tdm', $roster + ['carol' => ['key' => $keyC, 'team' => 'GERMAN']]); $settle();
+check($chat->send('tdm', 'alice', 'GERMAN', 'x') === 'game' && count($notices) === 2 && $notices[1][2] === 'GERMAN', 'each team gets its own notice');
+$now += TeamChat::NOTICE_INTERVAL - 1;
+$chat->send('tdm', 'bob', 'SOVIET', 'again');
+check(count($notices) === 2, 'no second notice within the interval');
+$now += 1;
+$chat->send('tdm', 'bob', 'SOVIET', 'again');
+check(count($notices) === 3 && $notices[2][2] === 'SOVIET', 'one more after the interval while still held back');
+$chat->send('tdm', 'alice', 'SOVIET', 'not on that team');
+check(count($notices) === 3, 'a line that could not go out anyway sends no notice');
 $now += TeamChat::WINDOW + 1;
 check($chat->remaining() === TeamChat::LIMIT, 'the window resets');
 

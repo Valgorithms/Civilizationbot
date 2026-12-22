@@ -1317,6 +1317,17 @@ class GameServer
         return $this->enabled && \Civ13\Server\Ipc::append($this->basedir.Civ13::discord2team, [$ckey, $team, $message]);
     }
     /**
+     * A notice to a team from the bot itself (TeamChat: team lines are held back because the
+     * Discord message budget is spent). Written to SQL/discord2team.txt as
+     * `ckey:::team:::message:::notice`, where ckey is the player whose line was held back. A
+     * game without notice support skips the line (it only reads three-field records); one
+     * with it shows message to the living members of team as a system line, not as ckey.
+     */
+    public function TeamNotice(string $ckey, string $team, string $message): bool
+    {
+        return $this->enabled && \Civ13\Server\Ipc::append($this->basedir.Civ13::discord2team, [$ckey, $team, $message, 'notice']);
+    }
+    /**
      * Sends an admin message to the server.
      *
      * @param  string $message The message to send.

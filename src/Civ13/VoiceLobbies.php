@@ -35,6 +35,14 @@ use React\Promise\PromiseInterface;
  * plain-HTTP web API only ever carries sealed bytes. The raw key reaches the
  * bot only in the roster, over https or loopback.
  *
+ * Age gate: Discord offers its social features only to users who meet the
+ * minimum age (13, or higher where their country requires it). The launcher
+ * asks the player to confirm that, and the game reports it per roster member
+ * as `"age": 1`. A member without it is treated as not in the roster at all:
+ * no provisional account is minted, its launcher key gets no token, it joins
+ * no lobby and it gets no ID back. Any other `age` value makes the roster
+ * malformed; one unconfirmed member does not reject the rest.
+ *
  * Every Discord effect is an injected closure, so the class runs offline in
  * tests. Nothing is stored on disk: a bot restart mints fresh tokens.
  */
@@ -79,7 +87,11 @@ final class VoiceLobbies
         $this->clock = $clock ?? static fn (): int => time();
     }
 
-    /** The roster body the game sends, normalised; null when it is not one. */
+    /**
+     * The roster body the game sends, normalised; null when it is not one. Only members
+     * that confirmed Discord's minimum age (`"age": 1`) are returned: the rest are
+     * validated, then left out, so {@see roster()} never sees them.
+     */
     public static function parseRoster(mixed $data): ?array
     {
         if (!is_array($data) || ($data['v'] ?? null) !== 1 || !is_array($data['members'] ?? null) || !array_is_list($data['members'])) {
@@ -104,6 +116,14 @@ final class VoiceLobbies
             }
             if (!is_string($team) || strlen($team) > 64 || preg_match('/[\x00-\x1F\x7F]/', $team) === 1) {
                 return null;
+            }
+            if (array_key_exists('age', $member) && $member['age'] !== 1) {
+                return null;
+            }
+            if (($member['age'] ?? null) !== 1) {
+                unset($members[$ckey]); // not age-confirmed: not in the roster
+
+                continue;
             }
             $members[$ckey] = ['key' => $key, 'team' => $team];
         }

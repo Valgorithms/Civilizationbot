@@ -25,9 +25,17 @@ $voice = new VoiceLobbies(
 $keyA = str_repeat('a', 40); $keyB = str_repeat('b', 40);
 
 // Parsing the game's roster.
-$parsed = VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => 'alice', 'key' => $keyA, 'team' => 'GERMAN'], ['ckey' => 'bob', 'key' => $keyB, 'team' => '']]]);
+$parsed = VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => 'alice', 'key' => $keyA, 'team' => 'GERMAN', 'age' => 1], ['ckey' => 'bob', 'key' => $keyB, 'team' => '', 'age' => 1]]]);
 check($parsed === ['alice' => ['key' => $keyA, 'team' => 'GERMAN'], 'bob' => ['key' => $keyB, 'team' => '']], 'roster parsed');
 check(VoiceLobbies::parseRoster(['v' => 1, 'members' => []]) === [], 'an empty roster is a roster');
+// Age gate: only members that confirmed Discord's minimum age ("age": 1) are in the roster.
+$keyU = str_repeat('u', 40);
+check(VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => 'alice', 'key' => $keyA, 'team' => 'GERMAN', 'age' => 1], ['ckey' => 'young', 'key' => $keyU, 'team' => 'GERMAN']]]) === ['alice' => ['key' => $keyA, 'team' => 'GERMAN']], 'a member without age is left out, the rest stays');
+check(VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => 'young', 'key' => $keyU, 'team' => '']]]) === [], 'a roster of unconfirmed members is an empty roster');
+check(VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => 'alice', 'key' => $keyA, 'age' => 1], ['ckey' => 'alice', 'key' => $keyA]]]) === [], 'a later unconfirmed entry for a ckey wins');
+foreach ([0, 2, true, '1', 1.0, null, [1]] as $age) {
+    check(VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => 'alice', 'key' => $keyA, 'age' => 1], ['ckey' => 'young', 'key' => $keyU, 'age' => $age]]]) === null, 'malformed age rejects the roster: '.json_encode($age));
+}
 check(VoiceLobbies::rosterServer('fortress', ['v' => 1, 'world' => 'fort-41001', 'members' => []]) === 'fortress/fort-41001', 'a named world gets its own call');
 check(VoiceLobbies::rosterServer('fortress', ['v' => 1, 'members' => []]) === 'fortress', 'no world name: the server key');
 foreach (['', 'Fort', 'a/b', str_repeat('x', 41), 7, ['x']] as $world) {
@@ -113,7 +121,7 @@ $fresh = new VoiceLobbies(
     applicationId: '1562126764849897544',
     clock: static function () use (&$now): int { return $now; },
 );
-$numeric = VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => '123', 'key' => $keyA, 'team' => '']]]);
+$numeric = VoiceLobbies::parseRoster(['v' => 1, 'members' => [['ckey' => '123', 'key' => $keyA, 'team' => '', 'age' => 1]]]);
 check(is_array($numeric) && $fresh->roster('tdm', $numeric) === [], 'a numeric ckey is a roster, not a TypeError');
 check($mints[0][0] === '123', 'numeric ckeys are minted as strings');
 $mints[0][1]->resolve(['access_token' => 'tok-n', 'expires_in' => 604800, 'id_token' => idToken('100000000000000009')]);
@@ -136,5 +144,31 @@ $last = end($updates);
 $last[2]->reject(new \Discord\Http\Exceptions\NotFoundException('Unknown Lobby'));
 $fresh->roster('tdm', $numeric);
 check(count($creates) === 2 && $creates[1][0]['civ13_kind'] === 'region', 'a lobby Discord deleted is made again');
+
+// Age gate end to end: an unconfirmed member is never minted, gets no token or ID and
+// joins no lobby; a confirmed member on the same roster works as before.
+$now = 9000; $mints = []; $creates = []; $updates = [];
+$gated = new VoiceLobbies(
+    mint: static function (string $ckey) use (&$mints) { $d = new Deferred(); $mints[] = [$ckey, $d]; return $d->promise(); },
+    createLobby: static function (array $metadata) use (&$creates) { $d = new Deferred(); $creates[] = [$metadata, $d]; return $d->promise(); },
+    updateMembers: static function (string $lobby, array $members) use (&$updates) { $d = new Deferred(); $updates[] = [$lobby, $members, $d]; return $d->promise(); },
+    applicationId: '1562126764849897544',
+    clock: static function () use (&$now): int { return $now; },
+);
+$body = ['v' => 1, 'members' => [['ckey' => 'alice', 'key' => $keyA, 'team' => 'GERMAN', 'age' => 1], ['ckey' => 'young', 'key' => $keyU, 'team' => 'GERMAN']]];
+check($gated->roster('tdm', VoiceLobbies::parseRoster($body)) === [], 'no IDs yet');
+check(array_column($mints, 0) === ['alice'], 'only the confirmed member is minted');
+check($gated->token(VoiceLobbies::tokenId($keyU)) === null && array_column($mints, 0) === ['alice'], 'an unconfirmed key gets no token and starts no mint');
+$mints[0][1]->resolve(['access_token' => 'tok-a', 'expires_in' => 604800, 'id_token' => idToken('100000000000000011')]);
+foreach ($creates as [, $d]) { $d->resolve('9000000000000001'.count($updates)); }
+foreach ($updates as [, , $d]) { $d->resolve(null); }
+$added = array_merge(...array_map(static fn ($u) => array_column($u[1], 'id'), $updates));
+check($added !== [] && array_unique($added) === ['100000000000000011'], 'only the confirmed member joins any lobby');
+check($gated->roster('tdm', VoiceLobbies::parseRoster($body)) === ['alice' => '100000000000000011'], 'ids leave the unconfirmed member out');
+check(is_string($gated->token(VoiceLobbies::tokenId($keyA))) && $gated->token(VoiceLobbies::tokenId($keyU)) === null, 'the confirmed key gets its token, the other none');
+check(array_column($mints, 0) === ['alice'], 'still no mint for the unconfirmed member');
+// A member who stops reporting age is treated as leaving: the key stops at once.
+$body['members'][0]['age'] = null; unset($body['members'][0]['age']);
+check($gated->roster('tdm', VoiceLobbies::parseRoster($body)) === [] && $gated->token(VoiceLobbies::tokenId($keyA)) === null, 'losing the age confirmation revokes the key and ID');
 
 echo "voice lobby contracts: {$checks} checks passed\n";
