@@ -231,7 +231,12 @@ $i->raw = ['message' => ['components' => [['type' => 17, 'components' => [['type
 $router->handle($i);
 $posted = json_encode($i->calls[1][1] ?? []);
 check(str_contains($posted, 'Pong!') && ! str_contains($posted, 'Only you see this') && str_contains($posted, '-# Shared by <@1>'), 'a reposted card names who shared it');
-check(json_encode(json(Reply::v2([])->toMessage([Router::sharedBy('')]))) !== '' && str_contains(json_encode(json(Reply::v2([])->toMessage([Router::sharedBy('abc')]))), 'Shared from a private answer'), 'an unknown sharer still gets a plain credit line');
+check(str_contains(json_encode(json(Reply::v2([])->toMessage([Router::sharedBy('')]))), 'Shared from a private answer') && str_contains(json_encode(json(Reply::v2([])->toMessage([Router::sharedBy('abc')]))), 'Shared from a private answer'), 'an unknown sharer still gets a plain credit line');
+$full = Reply::v2([\Discord\Builders\Components\Container::new()->addComponent(\Discord\Builders\Components\TextDisplay::new(str_repeat('a', Reply::TEXT_LIMIT - 10)))]);
+[$first, $apart] = Router::credited($full, '123456789012345678');
+check(Router::textLength($first) <= Reply::TEXT_LIMIT && $apart !== null && str_contains(json_encode(json($apart)), 'Shared by <@123456789012345678>'), 'a full card keeps its text and the credit goes in its own message');
+[$first, $apart] = Router::credited(Reply::text('short'), '1');
+check($apart === null && str_contains(json_encode(json($first)), 'Shared by <@1>'), 'a short card carries the credit itself');
 check(Reply::error('x')->isError() && ! Reply::text('x')->isError(), 'errors are marked so a failed share carries no credit');
 $forged = $click('civ:f:whois', $player, true);
 $forged->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
