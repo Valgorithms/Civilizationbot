@@ -194,7 +194,16 @@ final class Router
         }
 
         return $interaction->acknowledgeWithResponse(false)
-            ->then(fn () => $interaction->updateOriginalResponse(Reply::v2([$container])->toMessage()));
+            ->then(fn () => $interaction->updateOriginalResponse(Reply::v2([$container])->toMessage([self::sharedBy($this->invocation(Invocation::SOURCE_SHARE, $interaction, [])->userId)])));
+    }
+
+    /**
+     * The line under every post a Share button puts in a channel, naming who
+     * pressed it. The mention shows the name and never pings (see Reply::toMessage).
+     */
+    public static function sharedBy(string $userId): TextDisplay
+    {
+        return TextDisplay::new(ctype_digit($userId) ? "-# Shared by <@$userId>" : '-# Shared from a private answer');
     }
 
     /**
@@ -295,7 +304,8 @@ final class Router
 
         return $interaction->acknowledgeWithResponse(false)
             ->then(fn () => $this->execute($action, new Invocation(Invocation::SOURCE_SHARE, $invocation->userId, $invocation->member, $invocation->args, $invocation->guildId, $invocation->channelId)))
-            ->then(fn (Reply $reply) => $this->sendRest($interaction, $reply, $interaction->updateOriginalResponse($reply->toMessage()), false));
+            // The first message names who shared it; an error stays as it is.
+            ->then(fn (Reply $reply) => $this->sendRest($interaction, $reply, $interaction->updateOriginalResponse($reply->toMessage($reply->isError() ? [] : [self::sharedBy($invocation->userId)])), false));
     }
 
     /** Runs a command from the hub and puts the result where the click came from. */

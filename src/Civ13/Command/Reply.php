@@ -33,6 +33,8 @@ final class Reply
     private array $files = [];
     /** @var list<self> Messages sent after this one, in order (a long answer in parts). */
     private array $more = [];
+    /** Whether this is an error message (Reply::error). */
+    private bool $error = false;
 
     private function __construct(
         private readonly array $components,
@@ -121,7 +123,15 @@ final class Reply
 
     public static function error(string $text): self
     {
-        return new self([Container::new()->setAccentColor(0xd83c3e)->addComponent(TextDisplay::new(self::clip($text, 1000)))]);
+        $reply = new self([Container::new()->setAccentColor(0xd83c3e)->addComponent(TextDisplay::new(self::clip($text, 1000)))]);
+        $reply->error = true;
+
+        return $reply;
+    }
+
+    public function isError(): bool
+    {
+        return $this->error;
     }
 
     /**
