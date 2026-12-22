@@ -320,8 +320,9 @@ final class Router
                 if ($reply->isLegacy()) {
                     return $interaction->sendFollowUpMessage($reply->toMessage(), true);
                 }
+                $message = $reply->toMessage($reply->more() ? [] : $this->hub->resultNavigation($action));
 
-                return $this->sendRest($interaction, $reply, $interaction->updateOriginalResponse($reply->toMessage($reply->more() ? [] : $this->hub->resultNavigation($action))), true);
+                return $this->sendRest($interaction, $reply, $inPlace && $reply->isUnder() ? $interaction->sendFollowUpMessage($message, true) : $interaction->updateOriginalResponse($message), true);
             });
     }
 

@@ -126,6 +126,14 @@ check(array_column($staff['options'], 'name') === ['whois'] && $staff['default_m
 check($staff['options'][0]['options'][0]['type'] === 6 && $staff['options'][0]['options'][0]['required'] === true, 'whois takes a required user option');
 check(Registry::schemaSize($civ) < Registry::SCHEMA_BUDGET, 'player schema within budget');
 
+final class UnderAction extends BaseAction
+{
+    public function path(): array { return ['under']; }
+    public function category(): string { return 'General'; }
+    public function label(): string { return 'Under'; }
+    public function description(): string { return 'A fixture command'; }
+    public function run(Invocation $invocation): PromiseInterface { return resolve(Reply::text('below')->under()); }
+}
 final class FixtureAction extends BaseAction
 {
     public function __construct(private array $path, private array $params = [], private string $label = 'Fixture', private Tier $tier = Tier::Everyone) {}
@@ -192,6 +200,13 @@ $router = $service->router;
 $i = $click('civ:r:ping', $player);
 $router->handle($i);
 check($i->calls[0] === ['ack'] && $i->calls[1][0] === 'edit' && str_contains(json_encode($i->calls[1][1]), 'Pong!') && str_contains(json_encode($i->calls[1][1]), 'civ:c:general:0'), 'private hub runs in place with a back button');
+$under = new CommandService($hasRank, []);
+$under->registry->add(new UnderAction());
+foreach ([true, false] as $private) {
+    $i = $click('civ:a:under:r1', $player, $private);
+    $under->router->handle($i);
+    check(array_column($i->calls, 0) === ($private ? ['ack', 'followup'] : ['ackResponse', 'edit']), 'an answer that goes under its card leaves the card as it is');
+}
 $i = $click('civ:r:ping', $player, false);
 $router->handle($i);
 check($i->calls[0] === ['ackResponse', true], 'public panel clicks open a private reply');
