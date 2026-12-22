@@ -33,6 +33,8 @@ final class Reply
     private array $files = [];
     /** @var list<self> Messages sent after this one, in order (a long answer in parts). */
     private array $more = [];
+    /** Whether a click's answer goes under the card it came from, which stays as it is. */
+    private bool $under = false;
 
     private function __construct(
         private readonly array $components,
@@ -56,6 +58,20 @@ final class Reply
         $copy->more = [...$this->more, ...array_values($replies)];
 
         return $copy;
+    }
+
+    /** A copy that never takes the place of the card a click came from: that card stays, with its files and buttons. */
+    public function under(): self
+    {
+        $copy = clone $this;
+        $copy->under = true;
+
+        return $copy;
+    }
+
+    public function isUnder(): bool
+    {
+        return $this->under;
     }
 
     /** @return list<self> */
