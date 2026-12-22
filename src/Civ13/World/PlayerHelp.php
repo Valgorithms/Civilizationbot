@@ -239,14 +239,14 @@ final class PlayerHelp
             }
             $plan = ['seed' => (string) $seed] + ($picked === null ? [] : ['room' => $picked]);
 
-            return $this->send($spool['path'], $spool['timeout'], $discordId, $words, more: ['room_plan' => $plan], read: fn (array $response) => self::plannedRoom($response, $spool['path']));
+            return $this->send($spool['path'], $spool['timeout'], $discordId, $words, more: ['room_plan' => $plan], read: fn (array $response, int $slot) => self::plannedRoom($response, $spool['path'], $slot));
         })->finally(function () use ($discordId) {
             unset($this->asking[$discordId]);
         });
     }
 
     /** The room in a worker response with its pictures read, or a user-facing error. */
-    private static function plannedRoom(array $response, string $path): array
+    private static function plannedRoom(array $response, string $path, int $slot): array
     {
         if (($response['status'] ?? null) !== 'ok') {
             self::answer($response); // throws the refusal in words
@@ -264,9 +264,9 @@ final class PlayerHelp
         }
         $pictures = [];
         foreach (array_slice((array) ($room['pictures'] ?? []), 0, 4) as $picture) {
-            $file = is_string($picture['file'] ?? null) && preg_match('/^[1-8]\.room-[1-4]\.png$/D', $picture['file']) ? $path.'/'.$picture['file'] : null;
+            $file = is_string($picture['file'] ?? null) && preg_match('/^'.$slot.'\.room-[1-4]\.png$/D', $picture['file']) ? $path.'/'.$picture['file'] : null;
             $bytes = $file !== null ? @file_get_contents($file, false, null, 0, self::PICTURE_BYTES + 1) : false;
-            if ($bytes === false || strlen($bytes) !== ($picture['bytes'] ?? null) || ! str_starts_with($bytes, "\x89PNG")) {
+            if ($bytes === false || strlen($bytes) > self::PICTURE_BYTES || strlen($bytes) !== ($picture['bytes'] ?? null) || ! str_starts_with($bytes, "\x89PNG")) {
                 throw new PlayerHelpError("The planner couldn't draw that right now. Try again later.");
             }
             $pictures[] = ['storey' => (int) $picture['storey'], 'purpose' => (string) $picture['purpose'], 'bytes' => $bytes];
@@ -321,7 +321,7 @@ final class PlayerHelp
             'question' => $question,
             'render_contract' => ['version' => 1, 'capabilities' => ['markdown-basic-v1']],
         ] + $more;
-        $read ??= self::answer(...);
+        $read ??= fn (array $response) => self::answer($response);
         if ($history) {
             $request['conversation'] = ['version' => 1, 'turns' => $history];
         }
@@ -360,7 +360,7 @@ final class PlayerHelp
             $this->release($files, $slot);
             $error === null ? $deferred->resolve($answer) : $deferred->reject($error);
         };
-        $timer = $this->loop->addPeriodicTimer($this->poll, function () use (&$reading, $files, $id, $deadline, $finish, $read) {
+        $timer = $this->loop->addPeriodicTimer($this->poll, function () use (&$reading, $files, $id, $slot, $deadline, $finish, $read) {
             if ($reading) {
                 return;
             }
@@ -370,13 +370,13 @@ final class PlayerHelp
                 return;
             }
             $reading = true;
-            FileReader::json($files['response'], 65536)->then(function ($response) use (&$reading, $id, $finish, $read) {
+            FileReader::json($files['response'], 65536)->then(function ($response) use (&$reading, $id, $slot, $finish, $read) {
                 $reading = false;
                 if (! is_array($response) || ($response['id'] ?? null) !== $id) {
                     return;
                 }
                 try {
-                    $finish($read($response), null);
+                    $finish($read($response, $slot), null);
                 } catch (PlayerHelpError $e) {
                     $finish(null, $e);
                 }

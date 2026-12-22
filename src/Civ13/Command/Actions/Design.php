@@ -36,8 +36,9 @@ use function React\Promise\resolve;
  * picture of each storey and the design code to build it from in game. The
  * Help worker plans it ({@see PlayerHelp::room()}). "Another layout" keeps the
  * room and moves the furniture, "Change it" adds to the request, and "Share in
- * this channel" posts the card as it is. Rooms live in memory for a few hours;
- * only the person who asked can use the buttons.
+ * this channel" posts the card as it is. Each version is a room and a card of its
+ * own, under the one it came from. Rooms live in memory for a few hours; only the
+ * person who asked can use the buttons.
  */
 final class Design extends BaseAction
 {
@@ -54,7 +55,7 @@ final class Design extends BaseAction
     private const SIDES = ['N' => 'north', 'S' => 'south', 'E' => 'east', 'W' => 'west'];
     private const FLOORS = ['Ground floor', 'Second floor', 'Third floor', 'Fourth floor'];
 
-    /** @var array<string, array{owner: string, words: string, seed: int, made: array, at: int}> */
+    /** @var array<string, array{owner: string, words: string, seed: int, next: int, made: array, at: int}> */
     private array $rooms = [];
     private \Closure $clock;
 
@@ -107,31 +108,43 @@ final class Design extends BaseAction
                 return resolve(self::card($kept['words'], $kept['made'], $id, $kept['seed'], $invocation->source));
             }
 
-            return $this->plan($invocation, $id, $kept['words'], $kept['seed'] + 1, $kept['made']);
+            return $this->plan($invocation, $kept['words'], $this->rooms[$id]['next']++, true, $kept['made']);
+        }
+        if ($kept === null && is_string($id) && $id !== '') {
+            return resolve(Reply::error("That room isn't kept any more. Use `/civ design` and describe the whole room again.")->under());
         }
         if ($kept !== null) {
             $words = $kept['words'].'. Change: '.$words;
             if (mb_strlen($words) > self::WORDS_CHARS) {
-                return resolve(Reply::error('That is a lot of changes. Use `/civ design` and describe the whole room again.'));
+                return resolve(Reply::error('That is a lot of changes. Use `/civ design` and describe the whole room again.')->under());
             }
         }
 
-        return $this->plan($invocation, $kept === null ? 'r'.bin2hex(random_bytes(5)) : $id, $words, 1);
+        return $this->plan($invocation, $words, 1, $kept !== null);
     }
 
-    /** @param null|array $before The room to lay out again: the same choices, no model. */
-    private function plan(Invocation $invocation, string $id, string $words, int $seed, ?array $before = null): PromiseInterface
+    /**
+     * @param bool       $under  Whether this comes from a room's card, which stays where it is.
+     * @param null|array $before The room to lay out again: the same choices, no model.
+     */
+    private function plan(Invocation $invocation, string $words, int $seed, bool $under, ?array $before = null): PromiseInterface
     {
         return $this->help->room($invocation->userId, $words, $seed, $before['room'] ?? null)->then(
-            function (array $made) use ($invocation, $id, $words, $seed, $before): Reply {
+            function (array $made) use ($invocation, $words, $seed, $under, $before): Reply {
                 $made['cannot'] = $before['cannot'] ?? $made['cannot'];
-                unset($this->rooms[$id]);
-                $this->rooms[$id] = ['owner' => $invocation->userId, 'words' => $words, 'seed' => $seed, 'made' => $made, 'at' => ($this->clock)()];
+                $id = 'r'.bin2hex(random_bytes(5));
+                $this->rooms[$id] = ['owner' => $invocation->userId, 'words' => $words, 'seed' => $seed, 'next' => $seed + 1, 'made' => $made, 'at' => ($this->clock)()];
                 $this->forget();
 
-                return self::card($words, $made, $id, $seed, $invocation->source);
+                $card = self::card($words, $made, $id, $seed, $invocation->source);
+
+                return $under ? $card->under() : $card;
             },
-            fn (\Throwable $e): Reply => Reply::error($e instanceof PlayerHelpError ? $e->getMessage() : "The planner couldn't draw that right now. Try again later.")
+            function (\Throwable $e) use ($under): Reply {
+                $error = Reply::error($e instanceof PlayerHelpError ? $e->getMessage() : "The planner couldn't draw that right now. Try again later.");
+
+                return $under ? $error->under() : $error;
+            }
         );
     }
 

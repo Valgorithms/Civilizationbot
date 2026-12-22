@@ -70,6 +70,8 @@ $made = finish($help->room($me, 'a stone smithy', 1));
 check(end($seen)['question'] === 'a stone smithy' && end($seen)['room_plan'] === ['seed' => '1'] && ! isset(end($seen)['discord_context']) && ! str_contains(json_encode(end($seen)), $me), 'words go to the worker with a seed, and nothing about the asker');
 check(array_column($made['pictures'], 'bytes') === [$png.'1', $png.'2'] && $made['code'] === 'C13HOUSE/1/x/1/', 'the room comes back with its pictures and code');
 check(glob("$spool/[0-9]*") === [], 'the slot and its pictures are removed once read');
+$first = $help->room($me, 'a stone smithy', 1);
+check(refusal($help->room($me, 'a barn', 1)) === 'Your last request is still being worked on.' && finish($first)['code'] === 'C13HOUSE/1/x/1/', 'a second request waits its turn, and the first still comes');
 $health([]);
 check(str_contains(refusal($help->room($me, 'x', 1)), 'not running'), 'a worker without the planner is not asked');
 check(finish($help->find()) !== null, 'and still answers questions');
@@ -82,10 +84,19 @@ $bad = function (array $change) use (&$reply, $answer, $help, $me): string {
 check(str_contains($bad(['room' => ['ok' => false, 'reason' => 'not-a-building']]), "doesn't read like a room"), 'a request that is no building says so');
 check(str_contains($bad(['room' => ['ok' => false, 'reason' => 'no-room']]), 'Try a bigger one'), 'a size with no layout says so');
 check(str_contains($bad(['status' => 'rate_limited', 'retry_seconds' => 4]), 'in 4 seconds'), 'the worker\'s limits are told');
-foreach (['../../secret.png', '1.room-9.png', 'x'] as $file) {
+file_put_contents("$spool/8.room-1.png", $png.'1');
+foreach (['../../secret.png', '1.room-9.png', '8.room-1.png', 'x'] as $file) {
     check(str_contains($bad(['room' => ['pictures' => [['file' => $file]]]]), "couldn't draw"), "a picture is never read from $file");
 }
 check(str_contains($bad(['room' => ['pictures' => [['bytes' => 5]]]]), "couldn't draw") && str_contains($bad(['room' => ['code' => 'C13SHIP/1/']]), "couldn't draw"), 'a cut picture or another kind of code is refused');
+$reply = function (array $r, string $s) use ($answer, $spool, $png): array {
+    $made = $answer($r, $s);
+    file_put_contents("$spool/$s.room-1.png", str_pad($png, 1048577, 'x'));
+    $made['room']['pictures'][0]['bytes'] = 1048577;
+
+    return $made;
+};
+check(str_contains(refusal($help->room($me, 'x', 1)), "couldn't draw"), 'a picture past the size limit is refused, whatever it says it is');
 $reply = $answer;
 
 // The card.
@@ -103,12 +114,24 @@ $shared = $run(Invocation::SOURCE_SHARE, $me, ['value' => $id]);
 check(count($seen) === $asked && $shared->files() === $card->files() && ! str_contains(text($shared), 'civ:'), 'sharing posts the kept card without asking again or buttons');
 $again = $run(Invocation::SOURCE_HUB, $me, ['value' => $id]);
 check(end($seen)['room_plan'] === ['seed' => '2', 'room' => $room] && str_contains(text($again), 'C13HOUSE/1/x/2/') && str_contains(text($again), 'a moat'), 'another layout keeps the choices and needs no model');
+preg_match('/civ:a:design:(r[0-9a-f]{10})/', text($again), $m);
+$second = $m[1] ?? '';
+check(! $card->isUnder() && $again->isUnder() && $second !== $id && $second !== '', 'each version is a card of its own, and the one it came from stays');
+$run(Invocation::SOURCE_HUB, $me, ['value' => $id]);
+check(end($seen)['room_plan']['seed'] === '3', 'the first card goes on to a layout not shown yet');
+$reply = fn (array $r, string $s) => ['status' => 'rate_limited', 'retry_seconds' => 4];
+$failed = $run(Invocation::SOURCE_HUB, $me, ['value' => $id]);
+$fresh = $run(Invocation::SOURCE_HUB, $me, ['request' => 'a barn']);
+$reply = $answer;
+check(str_contains(text($failed), 'in 4 seconds') && $failed->isUnder() && ! $fresh->isUnder(), 'a layout that fails leaves the card it came from');
 $changed = $run(Invocation::SOURCE_HUB, $me, ['value' => $id, 'request' => 'make it bigger']);
-check(end($seen)['question'] === 'a stone smithy. Change: make it bigger' && end($seen)['room_plan'] === ['seed' => '1'] && str_contains(text($changed), "civ:o:design:$id"), 'a change goes with the request it changes');
+check(end($seen)['question'] === 'a stone smithy. Change: make it bigger' && end($seen)['room_plan'] === ['seed' => '1'] && ! str_contains(text($changed), $id) && $changed->isUnder(), 'a change goes with the request it changes');
 check(str_contains(text($run(Invocation::SOURCE_HUB, $other, ['value' => $id])), 'Only the person who asked'), 'nobody else can change it');
 check(str_contains(text($run(Invocation::SOURCE_HUB, $me, ['value' => 'r0000000000'])), "isn't kept"), 'a forgotten room says so');
-$run(Invocation::SOURCE_HUB, $me, ['value' => $id, 'request' => str_repeat('b', 200)]);
-check(str_contains(text($run(Invocation::SOURCE_HUB, $me, ['value' => $id, 'request' => str_repeat('c', 200)])), 'lot of changes'), 'changes stay within what the planner reads');
+$asked = count($seen);
+check(str_contains(text($run(Invocation::SOURCE_HUB, $me, ['value' => 'r0000000000', 'request' => 'make it bigger'])), "isn't kept") && count($seen) === $asked, 'a change to a forgotten room is not read as a new request');
+preg_match('/civ:o:design:(r[0-9a-f]{10})/', text($run(Invocation::SOURCE_HUB, $me, ['value' => $id, 'request' => str_repeat('b', 200)])), $m);
+check(str_contains(text($run(Invocation::SOURCE_HUB, $me, ['value' => $m[1], 'request' => str_repeat('c', 200)])), 'lot of changes'), 'changes stay within what the planner reads');
 $long = Design::card(str_repeat('w', 400), ['code' => 'C13HOUSE/1/x/'.str_repeat('1', 9000).'/', 'cannot' => array_fill(0, 4, str_repeat('n', 60)), 'pictures' => []] + ['room' => $room], 'r1', 1, Invocation::SOURCE_PREFIX);
 check(array_keys($long->files()) === ['r1-1.txt'] && str_contains(text($long), 'attachment://r1-1.txt') && ! str_contains(text($long), 'civ:p:'), 'a long code goes along as a file, and a public reply has no share');
 $worst = Design::card(str_repeat('w', 400), ['code' => str_repeat('1', Design::CODE_CHARS), 'cannot' => array_fill(0, 4, str_repeat('n', 60)), 'pictures' => array_fill(0, 4, ['bytes' => 'x'])] + ['room' => ['storeys' => array_fill(0, 4, 'hall')] + $room], 'r1', 1, Invocation::SOURCE_SLASH);

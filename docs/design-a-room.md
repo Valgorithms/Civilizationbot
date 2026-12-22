@@ -2,7 +2,8 @@
 
 `/civ design <request>` (and `!civ design <request>`, and the hub's General
 page) turns plain words such as "a small stone smithy with a bedroom upstairs"
-into a furnished room. The answer is a private card with a picture of each
+into a furnished room. The answer is a card (private from the slash command and
+the hub, public in the channel from `!civ design`) with a picture of each
 storey, what the request asked for that a plan cannot hold, and the `C13HOUSE`
 design code, which a player imports on a design sheet in game and pegs out to
 build. A code of more than 2,600 characters goes along as a text file.
@@ -11,6 +12,9 @@ build. A code of more than 2,600 characters goes along as a text file.
 - **Change it** opens the form; the words are added to the request ("a stone
   smithy. Change: make it bigger") and the whole request is read again.
 - **Share in this channel** posts the card without its buttons.
+
+Each layout or change comes as a new card under the last one, which stays as it
+was with its own buttons. A failed one leaves only a note.
 
 Only the person who asked can use the buttons. Rooms are kept in memory for six
 hours, at most 100, and are gone after a bot restart.
