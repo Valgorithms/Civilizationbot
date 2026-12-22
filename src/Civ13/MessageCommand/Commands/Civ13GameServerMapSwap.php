@@ -36,9 +36,7 @@ class Civ13GameServerMapSwap extends Civ13GameServerMessageCommand
 
         return resolve(null)->then(fn () => $this->gameserver->MapSwap($map, $this->authorCkey($message) ?? $this->civ13->discord->username))->then(
             fn () => $message->react('👍')->then(fn () => $this->civ13->reply($message,
-                $this->gameserver->engine === 'opendream'
-                    ? "OpenDream map-swap process control completed for `{$this->gameserver->name}` and `{$map}`. Gameplay readiness has not been observed."
-                    : "Legacy map swap scheduled for `{$this->gameserver->name}` and `{$map}`. Completion and gameplay readiness have not been observed."
+                "Legacy map swap scheduled for `{$this->gameserver->name}` and `{$map}`. Completion and gameplay readiness have not been observed."
             )),
             fn (\Throwable $error) => $message->react($error instanceof FileNotFoundException ? '🔥' : '👎')->then(fn () => $this->civ13->reply($message, $error->getMessage()))
         );

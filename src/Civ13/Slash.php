@@ -663,7 +663,7 @@ class Slash
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("No gamserver found for `{$interaction->data->options['server']->value}`"));
             }
             $gameserver = &$this->civ13->enabled_gameservers[$interaction->data->options['server']->value];
-            if ($gameserver->engine === 'byond' && (PHP_OS_FAMILY === 'Windows' || getenv('CIVILIZATIONBOT_PROFILE'))) {
+            if (PHP_OS_FAMILY === 'Windows' || getenv('CIVILIZATIONBOT_PROFILE')) {
                 // Acknowledge within Discord's deadline; never equate a queued request with readiness.
                 return $interaction->acknowledgeWithResponse(true)->then(function () use ($interaction, $gameserver): PromiseInterface {
                     try { $request = $gameserver->Restart(); }
@@ -682,9 +682,7 @@ class Slash
             }
             return $interaction->acknowledgeWithResponse(true)->then(fn () => $gameserver->Restart())->then(
                 fn ($receipt) => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent(
-                    $gameserver->engine === 'opendream'
-                        ? "Restart request completed for `{$gameserver->name}`. Engine: opendream. Process control does not establish gameplay readiness."
-                        : "Legacy restart scheduled for `{$gameserver->name}`. Completion and gameplay readiness have not been observed."
+                    "Legacy restart scheduled for `{$gameserver->name}`. Completion and gameplay readiness have not been observed."
                 )),
                 fn (\Throwable $error) => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Restart failed: '.$error->getMessage()))
             );

@@ -187,8 +187,6 @@ class GameServer
     public array $rounds = [];
 
     public string $engine = 'byond';
-    private ?\Civ13\Local\OpenDreamControl $engineControl = null;
-    private bool $controlBusy = false;
 
     public string $bancheck_cache = '';
     private ?ServerHeartbeat $heartbeat = null;
@@ -258,17 +256,7 @@ class GameServer
         $this->loop = $civ13->loop;
         $this->resolveOptions($options);
         $this->engine = $options['engine'] ?? 'byond';
-        if (!in_array($this->engine, ['byond', 'opendream'], true)) { throw new \InvalidArgumentException('Unknown server engine'); }
-        if ($this->engine === 'opendream') {
-            $control = $options['control'] ?? [];
-            $executor = new \Civ13\Local\AsyncProcess($this->loop, $control['temporary_directory'] ?? sys_get_temp_dir());
-            $this->engineControl = new \Civ13\Local\OpenDreamControl(
-                ['engine' => 'opendream', 'host' => $options['ip'], 'runtime_dir' => $options['basedir'],
-                 'gameplay_port' => (int)$options['port'], 'topic_port' => $options['topic_port'] ?? null],
-                $control['python'] ?? '', $control['controller'] ?? '', $control['profile'] ?? '',
-                $executor, $control['enabled'] ?? false, $control['lifecycle_schema'] ?? null
-            );
-        }
+        if ($this->engine !== 'byond') { throw new \InvalidArgumentException('Unknown server engine'); }
 
         $this->basedir = $options['basedir'];
         $this->key = $options['key'];
@@ -1445,7 +1433,6 @@ class GameServer
     public function Host(?Message $message = null): PromiseInterface
     {
         if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use {$this->key}manage with its per-action confirmation; legacy lifecycle controls are disabled for managed regions.")); }
-        if ($this->engine === 'opendream') { return $this->requestEngineControl('start'); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost !== null) { return $this->gaiaHostRequest('start', $message); }
         if (PHP_OS_FAMILY === 'Windows' || getenv('CIVILIZATIONBOT_PROFILE')) { return $this->nativeRequest('start', $message); }
@@ -1473,7 +1460,6 @@ class GameServer
     public function Kill(?Message $message = null, bool $notify = true): PromiseInterface
     {
         if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use {$this->key}manage with its per-action confirmation; legacy lifecycle controls are disabled for managed regions.")); }
-        if ($this->engine === 'opendream') { return $this->requestEngineControl('stop'); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost instanceof \Civ13\Local\ShardRegionControl) {
             if ($notify) { $this->ownWorldOOC("Server is shutting down. To get notified when we go live again, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
@@ -1504,7 +1490,6 @@ class GameServer
     public function Restart(?Message $message = null, bool $notify = true): PromiseInterface
     {
         if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use {$this->key}manage with its per-action confirmation; legacy lifecycle controls are disabled for managed regions.")); }
-        if ($this->engine === 'opendream') { return $this->requestEngineControl('restart'); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost instanceof \Civ13\Local\ShardRegionControl) {
             if ($notify) { $this->ownWorldOOC("Server is now restarting. To share your feedback or experiences for this round, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
@@ -1608,7 +1593,6 @@ class GameServer
      */
     public function MapSwap(string $mapto, string $admin): PromiseInterface
     {
-        if ($this->engine === 'opendream') { return $this->requestEngineControl('mapswap', $mapto); }
         if (PHP_OS_FAMILY === 'Windows' || getenv('CIVILIZATIONBOT_PROFILE')) { return reject(new \RuntimeException('Native map control is unavailable on Windows')); }
         $mapto = strtoupper($mapto);
         if (! file_exists($fp = $this->civ13->gitdir.Civ13::maps) || ! $file = @fopen($fp, 'r')) {
@@ -1637,18 +1621,6 @@ class GameServer
         $this->loop->addTimer(10, fn () => OSFunctions::execInBackground("python3 {$this->basedir}".Civ13::mapswap." $mapto"));
 
         return resolve($msg);
-    }
-
-    /** All normal message/slash callers use this adapter, with no native fallback. */
-    private function requestEngineControl(string $action, ?string $map = null): PromiseInterface
-    {
-        if (!$this->enabled || !$this->engineControl) { return reject(new \LogicException('Server controls unavailable')); }
-        if ($this->controlBusy) { return reject(new \LogicException('Server operation already in progress')); }
-        $this->controlBusy = true;
-        try { $promise = $this->engineControl->request($action, $map); }
-        catch (\Throwable $error) { $this->controlBusy = false; return reject($error); }
-        return $promise->then(function ($result) { $this->controlBusy = false; return $result; },
-            function (\Throwable $error) { $this->controlBusy = false; throw $error; });
     }
 
     /** Trims the bans and player-log files via {@see __cleanupLog()}. */
@@ -2853,7 +2825,7 @@ class GameServer
     {
         return $this->civ13->createEmbed()
             ->setTitle($this->name)
-            ->addFieldValues($this->engine === 'opendream' ? 'OpenDream gameplay endpoint' : 'Server URL', $this->engine === 'opendream' ? "{$this->ip}:{$this->port}" : "byond://{$this->ip}:{$this->port}", false)
+            ->addFieldValues('Server URL', "byond://{$this->ip}:{$this->port}", false)
             ->addFieldValues('Host', $this->displayHost(), true)
             ->addFieldValues('Health', 'Unknown (no local heartbeat evidence)', true)
             ->addFieldValues('Players (cached, unverified)', empty($this->players) ? 'N/A' : implode(', ', $this->players), true);

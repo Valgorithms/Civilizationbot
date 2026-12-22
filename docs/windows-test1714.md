@@ -121,8 +121,8 @@ claiming success; the staff panel omits its Git/Composer buttons. Legacy HTTP
 explicit foreground supervisor and stop marker for local bot lifecycle. The shared OS
 helpers reject shell spawn, self-restart, process disown and port-based killing
 before touching processes. This does not restrict the explicit owned argv-based
-PHP supervisor or the separately configured local OpenDream adapter. Do code and
-dependency maintenance manually while the bot is stopped.
+PHP supervisor. Do code and dependency maintenance manually while the bot is
+stopped.
 
 ## Offline verification and activation boundary
 

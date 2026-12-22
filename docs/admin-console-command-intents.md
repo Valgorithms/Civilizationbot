@@ -6,10 +6,9 @@ The actor is supplied only by a future independently authenticated session
 boundary. No request header/IP/DTO grants identity. A policy may not reuse the
 read-status grant as permission to restart.
 
-The only supported intent is `restart`, corresponding to the existing fixed
-Local/ControlEndpoint action name. This does not connect to that endpoint or
-enable native/loopback controls. Save-only and arbitrary verbs are unsupported;
-the existing save_shutdown lifecycle operation must not be misrepresented as
+The only supported intent is `restart`, a fixed action name. It connects to no
+endpoint and enables no native/loopback controls. Save-only and arbitrary verbs
+are unsupported; the existing save_shutdown lifecycle operation must not be misrepresented as
 save-only. Future verbs require an explicit typed verb/argument allowlist.
 
 Input has exactly `target_id`, `action`, `request_id`. Request IDs are canonical

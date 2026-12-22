@@ -18,7 +18,7 @@ node scripts/docs/finalize.mjs
 node scripts/docs/verify.mjs EXACT_40_CHARACTER_SOURCE_COMMIT
 ```
 
-The output checker validates local generated links/assets, required useful search symbols, publication boundaries and a `source.json` manifest. Build from a clean exact commit for publication; a successful local build does not prove the public site. The docs workflow pins the same PHAR hash and publishes only `v5/`, preserving other Pages contents. After publication verify public `source.json`, index, GameServer/OpenDreamControl API pages and search JS against the exact build; inspect actual search behavior separately from index presence.
+The output checker validates local generated links/assets, required useful search symbols, publication boundaries and a `source.json` manifest. Build from a clean exact commit for publication; a successful local build does not prove the public site. The docs workflow pins the same PHAR hash and publishes only `v5/`, preserving other Pages contents. After publication verify public `source.json`, index, GameServer/AsyncProcess API pages and search JS against the exact build; inspect actual search behavior separately from index presence.
 
 Developer docs publication does not deploy the bot or game. The release ledger retains unfinished gameplay and service acceptance gates.
 

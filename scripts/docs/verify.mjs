@@ -42,7 +42,7 @@ for(const file of files){
 }
 if(broken.length) throw Error(`Broken local links (${broken.length}): ${broken.slice(0,12).join('; ')}`);
 const index=await fs.readFile(path.join(output,'js/searchIndex.js'),'utf8');
-for(const symbol of ['GameServer','AsyncProcess','OpenDreamControl','FileRelay']) if(!index.includes(symbol)) throw Error(`Search index missing ${symbol}`);
+for(const symbol of ['GameServer','AsyncProcess','FileRelay']) if(!index.includes(symbol)) throw Error(`Search index missing ${symbol}`);
 for(const file of files) if(/(?:^|\/)(?:vendor|data|SQL|\.env|token\.php)(?:\/|$)/.test(path.relative(output,file).replaceAll('\\','/'))) throw Error('Forbidden published path');
 const manifest={schema:'civilizationbot.api-docs.v1',source_commit:sha,phpdocumentor:'3.10.0',version,release_status:releaseStatus,publication_path:'v5/',files:files.length,local_links_checked:links,search_sha256:createHash('sha256').update(index).digest('hex')};
 await fs.writeFile(path.join(output,'source.json'),JSON.stringify(manifest,null,2)+'\n');

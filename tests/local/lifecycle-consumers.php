@@ -98,20 +98,19 @@ $interaction = static function () use ($member): LifecycleConsumerInteraction {
     $i = (new ReflectionClass(LifecycleConsumerInteraction::class))->newInstanceWithoutConstructor();
     $i->ack = new Deferred(); $i->fixtureMember = $member; return $i;
 };
-$reset = static function (string $mode, string $outcome) use ($server): void {
-    $server->engine = $mode === 'opendream' ? 'opendream' : 'byond';
+$reset = static function (string $outcome) use ($server): void {
     $server->operation = new Deferred(); $server->requests = []; $server->unavailable = $outcome === 'unavailable';
 };
 $finish = static function (string $mode, string $outcome, bool $map = false, bool $stop = false) use ($server): void {
     if ($outcome === 'unavailable') { return; }
     if ($outcome === 'rejected') { $server->operation->reject(new RuntimeException('Synthetic outcome unknown')); return; }
-    $server->operation->resolve($mode === 'opendream' ? ['ok' => true, 'running' => !$stop] : ($map ? 'Map change queued' : ($mode === 'legacy' ? ['accepted' => true, 'state' => 'legacy operation scheduled'] : ['outcome' => 'complete', 'ready' => !$stop])));
+    $server->operation->resolve($map ? 'Map change queued' : ($mode === 'legacy' ? ['accepted' => true, 'state' => 'legacy operation scheduled'] : ['outcome' => 'complete', 'ready' => !$stop]));
 };
 $action = new ReflectionMethod($panel, 'serverAction');
-foreach (['opendream', 'legacy', 'native'] as $mode) {
+foreach (['legacy', 'native'] as $mode) {
     foreach (['Host', 'Kill', 'Restart'] as $method) {
         foreach (['success', 'rejected', 'unavailable'] as $outcome) {
-            $reset($mode, $outcome); $i = $interaction(); $settled = false;
+            $reset($outcome); $i = $interaction(); $settled = false;
             $action->invoke($panel, $i, 'fixture', $method)->then(static function () use (&$settled) { $settled = true; });
             lifecycleConsumerCheck($server->requests === [] && $i->privateAcks === [true] && $i->replies === [], 'Panel controlled before private acknowledgement');
             $i->ack->resolve(null);
@@ -119,21 +118,21 @@ foreach (['opendream', 'legacy', 'native'] as $mode) {
             if ($outcome !== 'unavailable') { lifecycleConsumerCheck(!$settled && $i->replies === [], 'Panel acknowledged unsettled control'); }
             $finish($mode, $outcome, stop: $method === 'Kill');
             lifecycleConsumerCheck($settled && count($i->replies) === 1, 'Panel lost terminal control result');
-            $expected = $outcome !== 'success' ? 'failed or' : match ($mode) { 'opendream' => 'OpenDream process control completed; gameplay readiness has not been observed', 'legacy' => 'Legacy control scheduled; completion', default => 'local supervisor reports control completion' };
+            $expected = $outcome !== 'success' ? 'failed or' : match ($mode) { 'legacy' => 'Legacy control scheduled; completion', default => 'local supervisor reports control completion' };
             lifecycleConsumerCheck(str_contains($i->replies[0], $expected), 'Panel confused completion scope or rejection');
             if ($mode === 'native' && $method === 'Kill' && $outcome === 'success') { lifecycleConsumerCheck(!str_contains($i->replies[0], 'Bound readiness reported'), 'Stopped native process reported ready'); }
         }
     }
 }
 // Existing staff checks and expired acknowledgements must prevent effects.
-$reset('opendream', 'success'); $i = $interaction(); $i->fixtureMember = null;
+$reset('success'); $i = $interaction(); $i->fixtureMember = null;
 $action->invoke($panel, $i, 'fixture', 'Restart');
 lifecycleConsumerCheck($server->requests === [] && $i->privateAcks === [] && $i->initial[0][1] === true, 'Revoked staff member controlled a server');
 // Moderation permissions open the staff panel but do not start, stop or restart a server.
 $moderator = (new ReflectionClass(LifecycleConsumerModerator::class))->newInstanceWithoutConstructor();
 lifecycleConsumerCheck((new ReflectionMethod($panel, 'isStaff'))->invoke($panel, $moderator) === true, 'Moderator lost staff panel access');
 foreach (['Host', 'Kill', 'Restart'] as $method) {
-    $reset('native', 'success'); $i = $interaction(); $i->fixtureMember = $moderator;
+    $reset('success'); $i = $interaction(); $i->fixtureMember = $moderator;
     $action->invoke($panel, $i, 'fixture', $method);
     lifecycleConsumerCheck($server->requests === [] && $i->privateAcks === [] && $i->initial[0][1] === true, 'Moderator without a server role ran '.$method);
 }
@@ -153,37 +152,37 @@ try {
     $listener = (new ReflectionProperty($select, 'listener'))->getValue($select);
     // Capture the real panel callback retained by DiscordPHP's inert component.
     $mapAction = (new ReflectionFunction($listener))->getStaticVariables()['callback'];
-    foreach (['opendream', 'legacy'] as $mode) {
+    foreach (['legacy'] as $mode) {
         foreach (['success', 'rejected', 'unavailable'] as $outcome) {
-            $reset($mode, $outcome); $i = $interaction(); $settled = false;
+            $reset($outcome); $i = $interaction(); $settled = false;
             $mapAction($i)->then(static function () use (&$settled) { $settled = true; });
             lifecycleConsumerCheck($server->requests === [] && $i->privateAcks === [true], 'Map selection ran before private acknowledgement');
             $i->ack->resolve(null);
             if ($outcome !== 'unavailable') { lifecycleConsumerCheck(!$settled && $i->replies === [], 'Map selection acknowledged unsettled control'); }
             $finish($mode, $outcome, map: true);
             lifecycleConsumerCheck($settled && $server->requests === [['MapSwap', 'TEST']] && count($i->replies) === 1, 'Map selection lost its control result');
-            lifecycleConsumerCheck(str_contains($i->replies[0], $outcome === 'success' ? ($mode === 'opendream' ? 'process control completed' : 'Legacy map swap scheduled') : 'failed or'), 'Map selection upgraded failure or readiness');
+            lifecycleConsumerCheck(str_contains($i->replies[0], $outcome === 'success' ? 'Legacy map swap scheduled' : 'failed or'), 'Map selection upgraded failure or readiness');
         }
         foreach (['success', 'rejected', 'unavailable'] as $outcome) {
-            $reset($mode, $outcome); $bot->replies = []; $settled = false;
+            $reset($outcome); $bot->replies = []; $settled = false;
             $message = (new ReflectionClass(LifecycleConsumerMessage::class))->newInstanceWithoutConstructor();
             (new \Civ13\MessageCommand\Commands\Civ13GameServerMapSwap($bot, $server))($message, 'mapswap', ['message_content' => 'mapswap TEST'])->then(static function () use (&$settled) { $settled = true; });
             if ($outcome !== 'unavailable') { lifecycleConsumerCheck(!$settled && $message->reactions === [] && $bot->replies === [], 'Map command acknowledged unsettled control'); }
             $finish($mode, $outcome, map: true);
             lifecycleConsumerCheck($settled && $server->requests === [['MapSwap', 'TEST']] && count($bot->replies) === 1 && count($message->reactions) === 1, 'Map command lost typed result or rejection');
-            lifecycleConsumerCheck(str_contains($bot->replies[0], $outcome === 'success' ? ($mode === 'opendream' ? 'process control completed' : 'Legacy map swap scheduled') : 'Synthetic'), 'Map command confused response scope');
+            lifecycleConsumerCheck(str_contains($bot->replies[0], $outcome === 'success' ? 'Legacy map swap scheduled' : 'Synthetic'), 'Map command confused response scope');
         }
     }
     foreach ([null, []] as $denial) {
-        $reset('opendream', 'success'); $i = $interaction();
+        $reset('success'); $i = $interaction();
         if ($denial === null) { $i->fixtureMember = null; } else { $i->values = []; }
         $mapAction($i);
         lifecycleConsumerCheck($server->requests === [] && $i->privateAcks === [] && $i->initial[0][1] === true, 'Invalid or unauthorized map selection controlled a server');
     }
-    $reset('opendream', 'success'); $i = $interaction(); $failed = false;
+    $reset('success'); $i = $interaction(); $failed = false;
     $mapAction($i)->then(null, static function () use (&$failed) { $failed = true; });
     $i->ack->reject(new RuntimeException('Synthetic expired selection'));
     lifecycleConsumerCheck($failed && $server->requests === [] && $i->replies === [], 'Failed selection acknowledgement controlled a server');
 } finally { unlink($mapsPath); rmdir($temporary.'/code/__defines'); rmdir($temporary.'/code'); rmdir($temporary); }
 
-echo "PASS lifecycle consumers: private acknowledgement before effects, deferred completion, process/supervisor/scheduling scopes, rejections, unavailable controls, typed map replies and preserved staff gates\n";
+echo "PASS lifecycle consumers: private acknowledgement before effects, deferred completion, supervisor/scheduling scopes, rejections, unavailable controls, typed map replies and preserved staff gates\n";
