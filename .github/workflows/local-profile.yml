@@ -169,7 +169,7 @@ jobs:
       - run: php tests/local/mail.php vendor/autoload.php
       - run: php tests/local/ai-jobs.php vendor/autoload.php
       - run: php tests/local/player-help.php vendor/autoload.php
-      - run: php tests/local/room-design.php vendor/autoload.php
+      - run: php tests/local/design.php vendor/autoload.php
       - run: php tests/local/view-pictures.php vendor/autoload.php
       - run: php tests/local/world-cards.php vendor/autoload.php
       - run: php tests/local/adminlist-consumers.php vendor/autoload.php

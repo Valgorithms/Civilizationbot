@@ -57,7 +57,7 @@ final class PlayerHelp
     /** The worker refuses request files over 16 KiB. */
     public const REQUEST_BYTES = 16000;
 
-    /** The largest picture of a room the worker writes. */
+    /** The largest picture of a design the worker writes. */
     public const PICTURE_BYTES = 1048576;
 
     private \Closure $groupFiles;
@@ -144,11 +144,11 @@ final class PlayerHelp
 
     /**
      * The spool of the first group whose Help worker is answering, or null.
-     * With `$rooms`, only a worker that can plan rooms counts.
+     * With `$designs`, only a worker that can make designs counts.
      *
      * @return PromiseInterface<?array{path: string, timeout: int}>
      */
-    public function find(bool $rooms = false): PromiseInterface
+    public function find(bool $designs = false): PromiseInterface
     {
         $candidates = $this->spool !== null && $this->spool !== '' ? [resolve(rtrim($this->spool, '/\\'))] : [];
         foreach (array_values(array_unique(array_filter(($this->groupFiles)(), 'is_string'))) as $file) {
@@ -159,26 +159,26 @@ final class PlayerHelp
                 );
             }
         }
-        $next = function (int $i) use (&$next, $candidates, $rooms): PromiseInterface {
+        $next = function (int $i) use (&$next, $candidates, $designs): PromiseInterface {
             if (! isset($candidates[$i])) {
                 return resolve(null);
             }
 
-            return $candidates[$i]->then(fn (?string $path) => $path === null ? $next($i + 1) : $this->health($path, $rooms)->then(fn (?array $found) => $found ?? $next($i + 1)));
+            return $candidates[$i]->then(fn (?string $path) => $path === null ? $next($i + 1) : $this->health($path, $designs)->then(fn (?array $found) => $found ?? $next($i + 1)));
         };
 
         return $next(0);
     }
 
     /** @return PromiseInterface<?array{path: string, timeout: int}> */
-    private function health(string $path, bool $rooms = false): PromiseInterface
+    private function health(string $path, bool $designs = false): PromiseInterface
     {
         $file = $path.'/health.json';
 
-        return FileReader::json($file, 4096)->then(function ($health) use ($path, $file, $rooms) {
+        return FileReader::json($file, 4096)->then(function ($health) use ($path, $file, $designs) {
             clearstatcache(true, $file);
             $age = ($this->clock)() - (int) @filemtime($file);
-            if (! is_array($health) || ($health['enabled'] ?? null) !== true || $age > self::FRESH_SECONDS || ($rooms && ($health['room_planner'] ?? null) !== 1)) {
+            if (! is_array($health) || ($health['enabled'] ?? null) !== true || $age > self::FRESH_SECONDS || ($designs && ($health['design_planner'] ?? null) !== 1)) {
                 return null;
             }
             $timeout = $health['request_timeout_seconds'] ?? null;
@@ -219,60 +219,68 @@ final class PlayerHelp
     }
 
     /**
-     * A room for a Discord user, from their words or (`$picked`, no model) as already chosen; another `$seed` is
-     * another layout. Resolves to the worker's room with each picture's PNG `bytes`; rejects with a
-     * {@see PlayerHelpError} whose message can be shown to the user.
+     * A design for a Discord user: from their words, with the `$designer` they chose or the one the words name, or
+     * (`$picked`, no model) the next one with the same wishes; `$seed` counts them. Resolves to the worker's design
+     * with each picture's PNG `bytes`; rejects with a {@see PlayerHelpError} whose message can be shown to the user.
      *
-     * @param  null|array{storeys: list<string>, width: int, height: int, door: string, walls: string, wooden: bool} $picked
-     * @return PromiseInterface<array{room: array, cannot: list<string>, code: string, pictures: list<array{storey: int, purpose: string, bytes: string}>}>
+     * @param  null|array $picked The `picked` of an earlier design, as it came.
+     * @return PromiseInterface<array{designer: string, title: string, facts: list<string>, parts: string, built: string, left: list<string>, code: string, more: bool, picked: array, pictures: list<array{caption: string, bytes: string}>}>
      */
-    public function room(string $discordId, string $words, int $seed, ?array $picked = null): PromiseInterface
+    public function design(string $discordId, string $words, int $seed, ?string $designer = null, ?array $picked = null): PromiseInterface
     {
         if (isset($this->asking[$discordId])) {
             return reject(new PlayerHelpError('Your last request is still being worked on.'));
         }
         $this->asking[$discordId] = true;
 
-        return $this->find(true)->then(function (?array $spool) use ($discordId, $words, $seed, $picked) {
+        return $this->find(true)->then(function (?array $spool) use ($discordId, $words, $seed, $designer, $picked) {
             if ($spool === null) {
-                throw new PlayerHelpError('The room planner is not running right now. Try again later.');
+                throw new PlayerHelpError('The designer is not running right now. Try again later.');
             }
-            $plan = ['seed' => (string) $seed] + ($picked === null ? [] : ['room' => $picked]);
+            $plan = array_filter(['seed' => (string) $seed, 'designer' => $picked === null ? $designer : null, 'picked' => $picked], fn ($v): bool => $v !== null);
 
-            return $this->send($spool['path'], $spool['timeout'], $discordId, $words, more: ['room_plan' => $plan], read: fn (array $response, int $slot) => self::plannedRoom($response, $spool['path'], $slot));
+            return $this->send($spool['path'], $spool['timeout'], $discordId, $words, more: ['design_plan' => $plan], read: fn (array $response, int $slot) => self::readDesign($response, $spool['path'], $slot));
         })->finally(function () use ($discordId) {
             unset($this->asking[$discordId]);
         });
     }
 
-    /** The room in a worker response with its pictures read, or a user-facing error. */
-    private static function plannedRoom(array $response, string $path, int $slot): array
+    /** The design in a worker response with its pictures read, or a user-facing error. */
+    private static function readDesign(array $response, string $path, int $slot): array
     {
         if (($response['status'] ?? null) !== 'ok') {
             self::answer($response); // throws the refusal in words
         }
-        $room = $response['room'] ?? null;
-        if (is_array($room) && ($room['ok'] ?? null) === false) {
-            throw new PlayerHelpError(match ($room['reason'] ?? null) {
-                'not-a-building' => 'That doesn\'t read like a room or a building. Try something like "a small stone smithy with a bedroom upstairs".',
+        $design = $response['design'] ?? null;
+        if (is_array($design) && ($design['ok'] ?? null) === false) {
+            throw new PlayerHelpError(match ($design['reason'] ?? null) {
+                'not-a-design' => 'That doesn\'t read like something to build. Try something like "a small wooden sailing boat" or "a stone smithy with a bedroom upstairs".',
+                'not-a-building' => 'That doesn\'t read like a room or a building. Try something like "a small stone smithy with a bedroom upstairs", or choose another designer.',
                 'no-room' => 'No layout of that size passes the building rules. Try a bigger one, or fewer storeys.',
-                default => "The planner couldn't read that. Try saying it another way.",
+                default => "The designer couldn't read that. Try saying it another way.",
             });
         }
-        if (! is_array($room) || ! is_array($room['room'] ?? null) || ! is_string($room['code'] ?? null) || ! str_starts_with($room['code'], 'C13HOUSE/1/')) {
-            throw new PlayerHelpError("The planner couldn't draw that right now. Try again later.");
+        $broken = new PlayerHelpError("The designer couldn't draw that right now. Try again later.");
+        if (! is_array($design) || ! is_array($design['picked'] ?? null) || ! is_string($design['code'] ?? null) || ! preg_match('/^C13[A-Z]{2,8}\/\d+\//', $design['code'])) {
+            throw $broken;
         }
-        $pictures = [];
-        foreach (array_slice((array) ($room['pictures'] ?? []), 0, 4) as $picture) {
+        $made = ['code' => $design['code'], 'picked' => $design['picked'], 'more' => ($design['more'] ?? null) === true, 'pictures' => []];
+        foreach (['designer', 'title', 'parts', 'built'] as $key) {
+            $made[$key] = is_string($design[$key] ?? null) ? $design[$key] : '';
+        }
+        foreach (['facts', 'left'] as $key) {
+            $made[$key] = array_values(array_filter((array) ($design[$key] ?? []), 'is_string'));
+        }
+        foreach (array_slice((array) ($design['pictures'] ?? []), 0, 4) as $picture) {
             $file = is_string($picture['file'] ?? null) && preg_match('/^'.$slot.'\.room-[1-4]\.png$/D', $picture['file']) ? $path.'/'.$picture['file'] : null;
             $bytes = $file !== null ? @file_get_contents($file, false, null, 0, self::PICTURE_BYTES + 1) : false;
             if ($bytes === false || strlen($bytes) > self::PICTURE_BYTES || strlen($bytes) !== ($picture['bytes'] ?? null) || ! str_starts_with($bytes, "\x89PNG")) {
-                throw new PlayerHelpError("The planner couldn't draw that right now. Try again later.");
+                throw $broken;
             }
-            $pictures[] = ['storey' => (int) $picture['storey'], 'purpose' => (string) $picture['purpose'], 'bytes' => $bytes];
+            $made['pictures'][] = ['caption' => is_string($picture['caption'] ?? null) ? $picture['caption'] : '', 'bytes' => $bytes];
         }
 
-        return ['room' => $room['room'], 'cannot' => array_values(array_filter((array) ($room['cannot'] ?? []), 'is_string')), 'code' => $room['code'], 'pictures' => $pictures];
+        return $made;
     }
 
     /**

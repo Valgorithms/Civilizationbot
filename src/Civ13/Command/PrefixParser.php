@@ -16,7 +16,8 @@ namespace Civ13\Command;
 /**
  * Reads prefix commands such as `!civ server status` or
  * `!civstaff whois @someone`. Words after the command fill its parameters in
- * order; quotes keep spaces together and the last text parameter takes the rest.
+ * order; quotes keep spaces together and the last text parameter takes the rest,
+ * even with optional choices after it.
  */
 final class PrefixParser
 {
@@ -48,9 +49,11 @@ final class PrefixParser
         $raw = [];
         $params = $best->params();
         foreach ($params as $index => $param) {
-            if ($index === count($params) - 1 && $param->type === Param::STRING && ! $param->choices) {
+            // Free text takes the rest of the line. Choices that may be left out after it are for the slash command and the form.
+            $after = array_filter(array_slice($params, $index + 1), fn (Param $p): bool => $p->required || ! $p->choices);
+            if (! $after && $param->type === Param::STRING && ! $param->choices) {
                 $raw[$param->name] = $rest ? implode(' ', $rest) : null;
-                $rest = [];
+                $raw += array_fill_keys(array_map(fn (Param $p): string => $p->name, $params), null);
                 break;
             }
             $raw[$param->name] = $rest ? array_shift($rest) : null;

@@ -125,7 +125,7 @@ final class Hub
         $fields = [];
         foreach ($action->params() as $param) {
             if ($param->choices) {
-                $input = StringSelect::new($param->name);
+                $input = $param->required ? StringSelect::new($param->name) : OptionalSelect::new($param->name);
                 foreach ($param->choices as $label => $value) {
                     $input->addOption(SelectMenuOption::new((string) $label, (string) $value));
                 }
@@ -139,7 +139,7 @@ final class Hub
                 }
             }
             if ($input instanceof SelectMenu) {
-                // The library refuses a required select with no minimum; optional ones may stay empty.
+                // The library refuses a required select with no minimum; optional ones may stay empty (OptionalSelect).
                 $param->required ? $input->setRequired(true)->setMinValues(1)->setMaxValues(1) : $input->setMinValues(0)->setMaxValues(1);
             }
             $fields[] = Label::new(Reply::clip(ucfirst(str_replace('_', ' ', $param->name)), 45), $input, Reply::clip($param->description, 100));
