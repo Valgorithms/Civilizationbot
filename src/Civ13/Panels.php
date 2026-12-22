@@ -212,9 +212,7 @@ final class Panels
             return resolve(null)->then(fn () => $server->{$method}(null, true))->then(
                 function ($result) use ($i, $server, $key, $method): PromiseInterface {
                     $this->logger->info("[panels] {$method} {$key} by {$i->user->id}");
-                    if ($server->engine === 'opendream') {
-                        $status = 'OpenDream process control completed; gameplay readiness has not been observed.';
-                    } elseif (is_array($result) && ($result['outcome'] ?? null) === 'accepted') {
+                    if (is_array($result) && ($result['outcome'] ?? null) === 'accepted') {
                         $status = 'The host script accepted it and is working in the background. Use `'.$key.'hoststatus` to follow it.';
                     } elseif (is_array($result) && ($result['accepted'] ?? false) === true) {
                         $status = 'Legacy control scheduled; completion and gameplay readiness have not been observed.';
@@ -262,9 +260,7 @@ final class Panels
                 return $si->acknowledgeWithResponse(true)->then(function () use ($si, $server, $map): PromiseInterface {
                     return resolve(null)->then(fn () => $server->MapSwap($map, (string) ($si->user->username ?? $si->user->id)))->then(
                         fn () => $si->updateOriginalResponse($this->plain(
-                            $server->engine === 'opendream'
-                                ? "OpenDream map-swap process control completed on **{$server->name}** for `{$map}`. Gameplay readiness has not been observed."
-                                : "Legacy map swap scheduled on **{$server->name}** for `{$map}`. Completion and gameplay readiness have not been observed."
+                            "Legacy map swap scheduled on **{$server->name}** for `{$map}`. Completion and gameplay readiness have not been observed."
                         )),
                         function (\Throwable $error) use ($si): PromiseInterface {
                             $this->logger->warning('[panels] map swap failed: '.$error->getMessage());

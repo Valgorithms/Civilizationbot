@@ -15,7 +15,7 @@ resources are available. A cloud bot cannot reach a Windows launcher simply beca
 this class exists. Remote deployment requires a separately reviewed authenticated
 host-agent transport; do not mount privileged paths or add public listeners to improvise it.
 
-Legacy `gaia_host`, systemd, OpenDream and native supervisor paths are unchanged. This
+Legacy `gaia_host`, systemd and native supervisor paths are unchanged. This
 new facade supports **shard_group regions only**. Existing read-only hoststatus remains.
 
 ## Explicit configuration (operator action, not performed by this PR)
