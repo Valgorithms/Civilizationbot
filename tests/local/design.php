@@ -9,6 +9,8 @@ $loader->addPsr4('Civ13\\', __DIR__.'/../../src/Civ13/', true);
 
 use Civ13\Command\Actions\Design;
 use Civ13\Command\CommandService;
+use Civ13\Command\Gate;
+use Civ13\Command\Hub;
 use Civ13\Command\Invocation;
 use Civ13\Command\PrefixParser;
 use Civ13\Command\Registry;
@@ -158,6 +160,9 @@ check(end($seen)['design_plan']['designer'] === 'car', 'or takes another');
 $schema = (new CommandService(fn () => true, ['help' => $help]))->registry->schema(Registry::ROOT);
 $option = array_values(array_filter($schema['options'], fn (array $o) => $o['name'] === 'design'))[0] ?? null;
 check($option !== null && array_column($option['options'], 'name') === ['request', 'designer'] && ! $option['options'][1]['required'] && count($option['options'][1]['choices']) === 16 && Registry::schemaSize($schema) < Registry::SCHEMA_BUDGET, '/civ design takes the request and a designer, within the schema budget');
+$form = json_decode(json_encode((new Hub($registry = (new CommandService(fn () => true, ['help' => $help]))->registry, new Gate(fn () => true)))->form($registry->get('design'))), true);
+$select = $form[1]['component'] ?? [];
+check($select['custom_id'] === 'designer' && $select['required'] === false && $select['min_values'] === 0 && count($select['options']) === 16 && $form[0]['component']['required'] === true, 'the form may leave the designer empty, in the shape Discord takes');
 $parsed = (new PrefixParser((new CommandService(fn () => true, ['help' => $help]))->registry))->parse(Registry::ROOT, 'design a night train');
 check($parsed['raw'] === ['request' => 'a night train', 'designer' => null], '!civ design reads every word as the request');
 
