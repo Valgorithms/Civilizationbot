@@ -57,6 +57,9 @@ final class PlayerHelp
     /** The worker refuses request files over 16 KiB. */
     public const REQUEST_BYTES = 16000;
 
+    /** The largest picture of a room the worker writes. */
+    public const PICTURE_BYTES = 1048576;
+
     private \Closure $groupFiles;
     private ?\Closure $context = null;
     /** @var list<array{command: string, description: string}> */
@@ -141,10 +144,11 @@ final class PlayerHelp
 
     /**
      * The spool of the first group whose Help worker is answering, or null.
+     * With `$rooms`, only a worker that can plan rooms counts.
      *
      * @return PromiseInterface<?array{path: string, timeout: int}>
      */
-    public function find(): PromiseInterface
+    public function find(bool $rooms = false): PromiseInterface
     {
         $candidates = $this->spool !== null && $this->spool !== '' ? [resolve(rtrim($this->spool, '/\\'))] : [];
         foreach (array_values(array_unique(array_filter(($this->groupFiles)(), 'is_string'))) as $file) {
@@ -155,26 +159,26 @@ final class PlayerHelp
                 );
             }
         }
-        $next = function (int $i) use (&$next, $candidates): PromiseInterface {
+        $next = function (int $i) use (&$next, $candidates, $rooms): PromiseInterface {
             if (! isset($candidates[$i])) {
                 return resolve(null);
             }
 
-            return $candidates[$i]->then(fn (?string $path) => $path === null ? $next($i + 1) : $this->health($path)->then(fn (?array $found) => $found ?? $next($i + 1)));
+            return $candidates[$i]->then(fn (?string $path) => $path === null ? $next($i + 1) : $this->health($path, $rooms)->then(fn (?array $found) => $found ?? $next($i + 1)));
         };
 
         return $next(0);
     }
 
     /** @return PromiseInterface<?array{path: string, timeout: int}> */
-    private function health(string $path): PromiseInterface
+    private function health(string $path, bool $rooms = false): PromiseInterface
     {
         $file = $path.'/health.json';
 
-        return FileReader::json($file, 4096)->then(function ($health) use ($path, $file) {
+        return FileReader::json($file, 4096)->then(function ($health) use ($path, $file, $rooms) {
             clearstatcache(true, $file);
             $age = ($this->clock)() - (int) @filemtime($file);
-            if (! is_array($health) || ($health['enabled'] ?? null) !== true || $age > self::FRESH_SECONDS) {
+            if (! is_array($health) || ($health['enabled'] ?? null) !== true || $age > self::FRESH_SECONDS || ($rooms && ($health['room_planner'] ?? null) !== 1)) {
                 return null;
             }
             $timeout = $health['request_timeout_seconds'] ?? null;
@@ -215,6 +219,63 @@ final class PlayerHelp
     }
 
     /**
+     * A room for a Discord user, from their words or (`$picked`, no model) as already chosen; another `$seed` is
+     * another layout. Resolves to the worker's room with each picture's PNG `bytes`; rejects with a
+     * {@see PlayerHelpError} whose message can be shown to the user.
+     *
+     * @param  null|array{storeys: list<string>, width: int, height: int, door: string, walls: string, wooden: bool} $picked
+     * @return PromiseInterface<array{room: array, cannot: list<string>, code: string, pictures: list<array{storey: int, purpose: string, bytes: string}>}>
+     */
+    public function room(string $discordId, string $words, int $seed, ?array $picked = null): PromiseInterface
+    {
+        if (isset($this->asking[$discordId])) {
+            return reject(new PlayerHelpError('Your last request is still being worked on.'));
+        }
+        $this->asking[$discordId] = true;
+
+        return $this->find(true)->then(function (?array $spool) use ($discordId, $words, $seed, $picked) {
+            if ($spool === null) {
+                throw new PlayerHelpError('The room planner is not running right now. Try again later.');
+            }
+            $plan = ['seed' => (string) $seed] + ($picked === null ? [] : ['room' => $picked]);
+
+            return $this->send($spool['path'], $spool['timeout'], $discordId, $words, more: ['room_plan' => $plan], read: fn (array $response) => self::plannedRoom($response, $spool['path']));
+        })->finally(function () use ($discordId) {
+            unset($this->asking[$discordId]);
+        });
+    }
+
+    /** The room in a worker response with its pictures read, or a user-facing error. */
+    private static function plannedRoom(array $response, string $path): array
+    {
+        if (($response['status'] ?? null) !== 'ok') {
+            self::answer($response); // throws the refusal in words
+        }
+        $room = $response['room'] ?? null;
+        if (is_array($room) && ($room['ok'] ?? null) === false) {
+            throw new PlayerHelpError(match ($room['reason'] ?? null) {
+                'not-a-building' => 'That doesn\'t read like a room or a building. Try something like "a small stone smithy with a bedroom upstairs".',
+                'no-room' => 'No layout of that size passes the building rules. Try a bigger one, or fewer storeys.',
+                default => "The planner couldn't read that. Try saying it another way.",
+            });
+        }
+        if (! is_array($room) || ! is_array($room['room'] ?? null) || ! is_string($room['code'] ?? null) || ! str_starts_with($room['code'], 'C13HOUSE/1/')) {
+            throw new PlayerHelpError("The planner couldn't draw that right now. Try again later.");
+        }
+        $pictures = [];
+        foreach (array_slice((array) ($room['pictures'] ?? []), 0, 4) as $picture) {
+            $file = is_string($picture['file'] ?? null) && preg_match('/^[1-8]\.room-[1-4]\.png$/D', $picture['file']) ? $path.'/'.$picture['file'] : null;
+            $bytes = $file !== null ? @file_get_contents($file, false, null, 0, self::PICTURE_BYTES + 1) : false;
+            if ($bytes === false || strlen($bytes) !== ($picture['bytes'] ?? null) || ! str_starts_with($bytes, "\x89PNG")) {
+                throw new PlayerHelpError("The planner couldn't draw that right now. Try again later.");
+            }
+            $pictures[] = ['storey' => (int) $picture['storey'], 'purpose' => (string) $picture['purpose'], 'bytes' => $bytes];
+        }
+
+        return ['room' => $room['room'], 'cannot' => array_values(array_filter((array) ($room['cannot'] ?? []), 'is_string')), 'code' => $room['code'], 'pictures' => $pictures];
+    }
+
+    /**
      * The newest pairs that fit the worker's conversation limits, oldest
      * first; a long answer is cut to fit. Pure.
      *
@@ -241,7 +302,7 @@ final class PlayerHelp
         return $kept;
     }
 
-    private function send(string $path, int $timeout, string $discordId, string $question, array $history = [], array $context = [], bool $staff = false): PromiseInterface
+    private function send(string $path, int $timeout, string $discordId, string $question, array $history = [], array $context = [], bool $staff = false, array $more = [], ?\Closure $read = null): PromiseInterface
     {
         $slot = null;
         for ($i = 1; $i <= self::SLOTS; $i++) {
@@ -259,7 +320,8 @@ final class PlayerHelp
             'account' => md5($this->salt.':'.$discordId),
             'question' => $question,
             'render_contract' => ['version' => 1, 'capabilities' => ['markdown-basic-v1']],
-        ];
+        ] + $more;
+        $read ??= self::answer(...);
         if ($history) {
             $request['conversation'] = ['version' => 1, 'turns' => $history];
         }
@@ -291,14 +353,14 @@ final class PlayerHelp
         $deadline = ($this->clock)() + $timeout;
         $reading = false;
         $timer = null;
-        $finish = function (?string $answer, ?\Throwable $error) use (&$timer, $files, $slot, $deferred): void {
+        $finish = function (string|array|null $answer, ?\Throwable $error) use (&$timer, $files, $slot, $deferred): void {
             if ($timer instanceof TimerInterface) {
                 $this->loop->cancelTimer($timer);
             }
             $this->release($files, $slot);
             $error === null ? $deferred->resolve($answer) : $deferred->reject($error);
         };
-        $timer = $this->loop->addPeriodicTimer($this->poll, function () use (&$reading, $files, $id, $deadline, $finish) {
+        $timer = $this->loop->addPeriodicTimer($this->poll, function () use (&$reading, $files, $id, $deadline, $finish, $read) {
             if ($reading) {
                 return;
             }
@@ -308,13 +370,13 @@ final class PlayerHelp
                 return;
             }
             $reading = true;
-            FileReader::json($files['response'], 65536)->then(function ($response) use (&$reading, $id, $finish) {
+            FileReader::json($files['response'], 65536)->then(function ($response) use (&$reading, $id, $finish, $read) {
                 $reading = false;
                 if (! is_array($response) || ($response['id'] ?? null) !== $id) {
                     return;
                 }
                 try {
-                    $finish(self::answer($response), null);
+                    $finish($read($response), null);
                 } catch (PlayerHelpError $e) {
                     $finish(null, $e);
                 }
@@ -383,6 +445,9 @@ final class PlayerHelp
         // The ready marker goes first so the worker never picks up a half-removed slot.
         foreach ([$files['ready'], $files['request'], $files['response']] as $file) {
             @unlink($file);
+        }
+        foreach (glob(dirname($files['ready'])."/$slot.room-*.png") ?: [] as $picture) {
+            @unlink($picture);
         }
         unset($this->busy[$slot]);
     }
