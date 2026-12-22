@@ -55,6 +55,10 @@ class Verifier
     private const READ_ONLY_MESSAGE = 'Desktop uses the hosted Civilizationbot verification source. Complete verification with the primary bot.';
     public CollectionInterface $verified; // This probably needs a default value for Collection, maybe make it a Repository instead?
     public CollectionInterface $pending;
+    /** Seconds between two looks at a BYOND profile for one player of the page inside Discord. */
+    public const PAGE_CHECK_WAIT = 5;
+    /** @var array<string,int> Discord ID => when their BYOND profile was last looked at for the page */
+    private array $pageChecks = [];
     public CollectionInterface $provisional; // Allow provisional registration if the website is down, then try to verify when it comes back up
     public bool $ready = false;
     public InGameVerification $inGame; // single-use codes for verifying from inside the game
@@ -362,7 +366,8 @@ class Verifier
     public function generateToken(string $ckey, string $discord_id, string $charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', int $length = 50): string
     {
         if (isset($this->readOnly) && $this->readOnly) { throw new \LogicException(self::READ_ONLY_MESSAGE); }
-        if ($item = $this->pending->get('ss13', $ckey)) {
+        // Only this user's own token: one shared with whoever asked first would let them claim the ckey.
+        if (($item = $this->pending->get('discord', $discord_id)) && $item['ss13'] === $ckey) {
             return $item['token'];
         }
         $this->pending->pushItem(
@@ -423,17 +428,7 @@ class Verifier
             return $blocked;
         }
         if (! $this->pending->get('discord', $discord_id)) {
-            // Check if the player's account has played on the server before
-            $file_contents = array_reduce($this->civ13->enabled_gameservers, function ($carry, $gameserver) {
-                if (! file_exists($fp = $gameserver->basedir.Civ13::playerlogs) || ! $fc = @file_get_contents($fp)) {
-                    $this->logger->warning("Unable to open `$fp`");
-
-                    return $carry;
-                }
-
-                return $carry.$fc;
-            }, '');
-            if (! array_reduce(explode('|', $file_contents), fn ($carry, $line) => $carry || explode(';', trim($line))[0] === $ckey, false)) {
+            if (! $this->seen($ckey)) {
                 return "Byond account `$ckey` has never been seen on the server before! You'll need to join one of our servers at least once before verifying.";
             }
             if (($blocked = $this->ageCheck($ckey, $discord_id)) !== null) {
@@ -503,6 +498,74 @@ class Verifier
         }
 
         return ['ok' => false, 'message' => self::plainMessage($result['error'])];
+    }
+    /**
+     * Verification from the page inside Discord (Civ13 agent_discord_link.dm). Discord signed the
+     * player in there, and a token in the ckey's BYOND profile proves the ckey. Bans, account age
+     * and alt review apply once the token is found, so naming someone else's ckey does nothing to it.
+     *
+     * @param  bool                                           $check   look for the token, instead of giving one
+     * @param  bool                                           $vouched a bot that shares our secret knows the player, so the ckey need not have joined one of our servers
+     * @return array{ok: bool, message: string, token?: string}
+     */
+    public function linkFromPage(string $ckey, string $discord_id, bool $check, bool $vouched = false): array
+    {
+        $no = static fn (string $message): array => ['ok' => false, 'message' => $message];
+        if (isset($this->readOnly) && $this->readOnly) { return $no('The main Civ13 bot could not be reached. Try again later.'); }
+        if (! $ckey = Civ13::sanitizeInput($ckey)) {
+            return $no('That is not a BYOND name.');
+        }
+        if ($item = $this->get('discord', $discord_id)) {
+            return ['ok' => true, 'message' => "Your Discord account is already linked to {$item['ss13']}."];
+        }
+        if ($this->get('ss13', $ckey)) {
+            return $no("$ckey is already linked to another Discord account. If it is yours, ask staff for help.");
+        }
+        if (! $this->isMember($discord_id)) {
+            return $no('Join the Civ13 Discord server first.');
+        }
+        if (! $vouched && ! $this->seen($ckey)) {
+            return $no("$ckey has never been on our servers. Join the game with it once, then try again.");
+        }
+        $item = $this->pending->get('discord', $discord_id);
+        if (! $check || ! $item || $item['ss13'] !== $ckey) {
+            return ['ok' => false, 'message' => $check ? 'Your last code ran out. Use this one.' : '', 'token' => $this->generateToken($ckey, $discord_id)];
+        }
+        if (time() - ($this->pageChecks[$discord_id] ?? 0) < self::PAGE_CHECK_WAIT) {
+            return $no('Wait a few seconds before you check again.') + ['token' => $item['token']];
+        }
+        $this->pageChecks = array_filter($this->pageChecks, static fn (int $at): bool => time() - $at < self::PAGE_CHECK_WAIT);
+        $this->pageChecks[$discord_id] = time();
+        if (! $this->checkToken($discord_id)) {
+            return $no("The code isn't in $ckey's BYOND profile yet. Save it as the description there, then check again.") + ['token' => $item['token']];
+        }
+        $result = $this->processInGame($ckey, $discord_id);
+
+        return $result['success']
+            ? ['ok' => true, 'message' => "Verified! $ckey is now linked to your Discord account. The game learns this within a few minutes."]
+            : $no(self::plainMessage($result['error']));
+    }
+    /** Whether a ckey has been on one of this bot's servers. */
+    public function seen(string $ckey): bool
+    {
+        foreach ($this->civ13->enabled_gameservers as $gameserver) {
+            if (! file_exists($fp = $gameserver->basedir.Civ13::playerlogs) || ! $log = @file_get_contents($fp)) {
+                $this->logger->warning("Unable to open `$fp`");
+                continue;
+            }
+            foreach (explode('|', $log) as $line) {
+                if (explode(';', trim($line))[0] === $ckey) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+    /** Whether a user is in the Civ13 Discord server. */
+    protected function isMember(string $discord_id): bool
+    {
+        return (bool) $this->civ13->discord->guilds->get('id', $this->civ13->civ13_guild_id)?->members->get('id', $discord_id);
     }
     /** The Discord display name players recognise, for the in-game confirmation. */
     protected function discordName(string $discord_id): string

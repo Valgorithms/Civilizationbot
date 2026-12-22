@@ -58,6 +58,14 @@ final class FakeVerifier extends Verifier
     public array $result = ['success' => true, 'error' => ''];
     public function processInGame(string $ckey, string $discord_id): array { $this->processed[] = [$ckey, $discord_id]; return $this->result; }
     protected function discordName(string $discord_id): string { return 'Alice'; }
+    public array $members = [ALICE, BOB];
+    public array $seen = ['alice'];
+    public array $profiles = [];
+    protected function isMember(string $discord_id): bool { return in_array($discord_id, $this->members, true); }
+    public function seen(string $ckey): bool { return in_array($ckey, $this->seen, true); }
+    public function checkToken(string $discord_id): bool { $item = $this->pending->get('discord', $discord_id); return $item && $item['token'] === ($this->profiles[$item['ss13']] ?? null); }
+    public array $links = [];
+    public function get(string $discrim, $key): mixed { foreach ($this->links as $row) { if ($row[$discrim] === $key) { return $row; } } return null; }
 }
 function verifier(bool $readOnly): FakeVerifier
 {
@@ -65,6 +73,7 @@ function verifier(bool $readOnly): FakeVerifier
     setProp($v, 'readOnly', $readOnly, Verifier::class);
     setProp($v, 'verify_url', $readOnly ? 'http://civ13.com:55555/verified' : 'http://127.0.0.1:8080/verified/', Verifier::class);
     $v->inGame = new InGameVerification();
+    $v->pending = new Discord\Helpers\Collection([], 'discord');
     return $v;
 }
 $v = verifier(false);
@@ -158,6 +167,58 @@ $handler = inert(\Civ13\HttpHandler::class);
 setProp($handler, 'key', 'webhook-key');
 check($handler->__isWhitelisted(gameRequest(['X-Webhook-Key' => 'webhook-key'], $body), '203.0.113.9'), 'the router accepts the header key on webhook paths');
 check(! $handler->__isWhitelisted(gameRequest(['X-Webhook-Key' => 'nope'], $body), '203.0.113.9'), 'the router refuses a wrong header key');
+
+// The page inside Discord: a token in the BYOND profile proves the ckey.
+$v = verifier(false);
+$given = $v->linkFromPage('alice', ALICE, false);
+check($given['ok'] === false && preg_match('/^[A-Za-z0-9]{50}$/D', $given['token']) === 1 && $v->processed === [], 'the page gets a token first');
+check($v->linkFromPage('alice', ALICE, false)['token'] === $given['token'], 'asking again keeps the token');
+$other = $v->linkFromPage('alice', BOB, false)['token'];
+check($other !== $given['token'], 'two people never share a token for one ckey');
+$v->profiles['alice'] = $other;
+check($v->linkFromPage('alice', ALICE, true)['ok'] === false && $v->processed === [], "someone else's token does not link the ckey to me");
+$v = verifier(false);
+$token = $v->linkFromPage('alice', ALICE, false)['token'];
+$early = $v->linkFromPage('alice', ALICE, true);
+check($early['ok'] === false && $early['token'] === $token && $v->processed === [], 'no token in the profile, no link');
+$v->profiles['alice'] = $token;
+check(str_contains($v->linkFromPage('alice', ALICE, true)['message'], 'Wait'), 'the profile is not looked at again at once');
+setProp($v, 'pageChecks', [], Verifier::class);
+$done = $v->linkFromPage('alice', ALICE, true);
+check($done['ok'] === true && ! isset($done['token']) && $v->processed === [['alice', ALICE]], 'the token links the ckey through the same checks as in game');
+$v = verifier(false);
+$v->result = ['success' => false, 'error' => 'This account needs to appeal an existing ban first.'];
+$v->profiles['alice'] = $v->linkFromPage('alice', ALICE, false)['token'];
+check($v->linkFromPage('alice', ALICE, true) === ['ok' => false, 'message' => 'This account needs to appeal an existing ban first.'], 'bans still stop it');
+check(str_contains($v->linkFromPage('newkey', ALICE, false)['message'], 'never been on our servers') && isset($v->linkFromPage('newkey', ALICE, false, true)['token']), 'an unknown ckey needs a vouched player');
+$v->members = [];
+check(str_contains($v->linkFromPage('alice', ALICE, false)['message'], 'Join the Civ13 Discord'), 'only members');
+$v->links = [['ss13' => 'alice', 'discord' => BOB]];
+check($v->linkFromPage('alice', ALICE, false)['ok'] === false && $v->linkFromPage('zed', BOB, false)['ok'] === true, 'existing links are told');
+check(verifier(true)->linkFromPage('alice', ALICE, false)['ok'] === false, 'a read-only bot links nobody');
+foreach ([[], ['discord' => '12', 'ckey' => 'alice'], ['discord' => ALICE, 'ckey' => 'A B'], ['discord' => ALICE], 'x'] as $bad) {
+    check(HttpServiceManager::pageLinkRequest($bad) === null, 'bad page request: '.json_encode($bad));
+}
+$v = verifier(false);
+$m = manager($v, 'relay-secret');
+$page = json_encode(['discord' => ALICE, 'ckey' => 'alice', 'check' => 0, 'same_device' => []]);
+check($m->handleDiscordLinkWebhook(gameRequest(['X-Webhook-Key' => 'wrong'], $page), $gameserver)->getStatusCode() === 403, 'page request rejects a wrong key');
+check($m->handleDiscordLinkWebhook(gameRequest(['X-Webhook-Key' => 'webhook-key'], $page, 'GET'), $gameserver)->getStatusCode() === 405, 'page request is POST only');
+check($m->handleDiscordLinkWebhook(gameRequest(['X-Webhook-Key' => 'webhook-key'], '{"ckey":"alice"}'), $gameserver)->getStatusCode() === 400, 'page request is validated');
+check(isset(json_decode((string) $m->handleDiscordLinkWebhook(gameRequest(['X-Webhook-Key' => 'webhook-key'], $page), $gameserver)->getBody(), true)['token']), 'the game gets the token');
+foreach ([false, true] as $on) { // a ckey nobody has seen: only for someone who may play without one
+    $id = (string) (((time() - 100 * 86400) * 1000 - 1420070400000) << 22);
+    $m2 = manager($v2 = verifier(false), '');
+    $v2->members = [$id];
+    setProp((fn () => $this->civ13)->call($m2), 'discordEntry', new \Civ13\DiscordEntry(['enabled' => $on], fn (): bool => true, fn () => \React\Promise\resolve(['joined' => time() - 8 * 86400, 'banished' => false]), fn (): bool => false, fn () => null), Civ13::class);
+    $reply = json_decode((string) $m2->handleDiscordLinkWebhook(gameRequest(['X-Webhook-Key' => 'webhook-key'], json_encode(['discord' => $id, 'ckey' => 'newkey'])), $gameserver)->getBody(), true);
+    check(isset($reply['token']) === $on, 'the entry check vouches for a new ckey');
+}
+foreach ([[false, false], [true, true]] as [$vouched, $given]) {
+    $sealed = InGameVerification::seal('relay-secret', 'request', ['discord' => BOB, 'ckey' => 'newkey', 'check' => false, 'vouched' => $vouched]);
+    $reply = InGameVerification::open('relay-secret', 'response', (string) $m->handleInGameVerifyRelay(relayRequest($sealed))->getBody(), InGameVerification::nonceOf($sealed));
+    check(isset($reply['payload']['token']) === $given, 'the relay carries whether the desktop bot vouches');
+}
 
 // A desktop bot without a relay key answers the game without any network call.
 $relayed = null;
