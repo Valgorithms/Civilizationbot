@@ -23,25 +23,24 @@ characters). It remains stable even if the admission response is lost. The paylo
 fingerprint binds target/action; reusing a request ID for another target conflicts.
 The hashes/ID are not secrets, signed capabilities or authorization tokens.
 
-## Align with the existing lifecycle journal
+## Align with the controller's lifecycle journal
 
-At source f104515, `Local/OpenDreamControl::request` accepts the explicit operation
-ID for a versioned restart; `recover` issues a read-only operation-status query.
-Existing receipt validation binds operation ID, server/action/map and digest.
-Preserve this consumer and the controller's authoritative lifecycle journal rather
-than creating an admin copy of game execution state. The admission index only binds
-the authenticated logical request to that existing operation identity.
+This repository has no receipt-capable controller adapter. The controller that a
+future dispatcher uses must keep the authoritative lifecycle journal and bind
+operation ID, server/action/map and digest in its receipts. Do not create an admin
+copy of game execution state. The admission index only binds the authenticated
+logical request to that operation identity.
 
 **Concrete future integration:** a reviewed durable implementation of the reserve
 interface, followed by a separate dispatcher resolving the trusted adapter/target
 generation and rechecking action policy/readiness. Pass the retained operation ID
-to that versioned adapter. Reserve/write ordering alone cannot provide exactly-once
+to that adapter. Reserve/write ordering alone cannot provide exactly-once
 game execution. A crash/timeout after dispatch requires read-only reconciliation.
 
 All responses here have execution_enabled=false and retry_dispatch=false. An
 existing reservation says existing_requires_reconciliation, never “run again”.
-Existing consumer pending/not_found recovery results do not authorize mutation
-replay. A committed downstream receipt is not invented by this admission API.
+Pending or not_found recovery results never authorize mutation replay. A committed
+downstream receipt is not invented by this admission API.
 Save-only/arbitrary verbs remain unsupported. No existing UI capability is enabled.
 
 ## Verification limits

@@ -22,7 +22,7 @@ foreach ($bad as $candidate) {
     try { ServerPlayLink::fromConfig($candidate, 'pers', 'byond'); check(false, 'Invalid configuration accepted'); }
     catch (InvalidArgumentException) { check(true, 'Invalid config rejected'); }
 }
-try { ServerPlayLink::fromConfig($config, 'pers', 'opendream'); check(false, 'Unsupported engine accepted'); }
+try { ServerPlayLink::fromConfig($config, 'pers', 'other'); check(false, 'Unsupported engine accepted'); }
 catch (InvalidArgumentException) { check(true, 'Unsupported engine rejected'); }
 $server = (new ReflectionClass(Civ13\GameServer::class))->newInstanceWithoutConstructor();
 check($server->addPlayButton(MessageBuilder::new())->getComponents() === [], 'Unconfigured server adds no button');

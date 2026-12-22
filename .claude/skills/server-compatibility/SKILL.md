@@ -1,6 +1,6 @@
 ---
 name: server-compatibility
-description: Verify CivilizationBot native BYOND and OpenDream server controls, Topic and file relay contracts using isolated adapters.
+description: Verify CivilizationBot native BYOND server controls, Topic and file relay contracts using isolated adapters.
 ---
 
 The canonical copy of this skill is shared with other agents. Read
