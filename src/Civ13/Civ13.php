@@ -169,6 +169,7 @@ class Civ13
 
     public bool $ready = false;
     public ?\Civ13\Calendar\PublicCalendar $calendarSync = null;
+    private ?DiscordEntry $discordEntry = null;
     public array $options = [];
     
     public Byond $byond;
@@ -2091,10 +2092,10 @@ class Civ13
         }
         $array['ckey'] = self::sanitizeInput($array['ckey']);
         if (is_numeric($array['ckey'])) {
-            if (! isset($this->verifier) || ! ($item = $this->verifier->get('discord', $array['ckey'])) || ! isset($item['ss13'])) {
+            if (! $account = $this->banAccount($array['ckey'])) {
                 return "Unable to find a ckey for <@{$array['ckey']}>. Please use the ckey instead of the Discord ID.";
             }
-            $array['ckey'] = $item['ss13'];
+            $array['ckey'] = $account;
         }
         if ($this->canWriteDiscordRoles() && isset($this->verifier) && $member = $this->verifier->getVerifiedMember($array['ckey'])) {
             if (! $member->roles->has($this->role_ids['Banished'])) {
@@ -2118,6 +2119,26 @@ class Civ13
 
         return $return;
     }
+    /**
+     * The account a ban of this Discord ID goes on: the linked ckey, or the
+     * `d:<id>` account of someone who plays from Discord without a BYOND key.
+     */
+    public function banAccount(string $discordId): ?string
+    {
+        if (! isset($this->verifier)) {
+            return null;
+        }
+        $ckey = $this->verifier->get('discord', $discordId)['ss13'] ?? null;
+
+        return is_string($ckey) && $ckey !== '' ? $ckey : (DiscordEntry::validId($discordId) ? "d:$discordId" : null);
+    }
+
+    /** Who may play from Discord without a BYOND key. */
+    public function discordEntry(): DiscordEntry
+    {
+        return $this->discordEntry ??= DiscordEntry::forBot($this);
+    }
+
     /**
      * Unbans `$ckey` on one named server, or on every enabled server when `$gameserver` is null, and clears the Banished/Permabanished roles.
      *

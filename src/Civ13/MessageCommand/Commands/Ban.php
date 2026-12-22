@@ -34,7 +34,7 @@ class Ban extends Civ13MessageCommand
         if (! $split_message[0] = Civ13::sanitizeInput($split_message[0])) {
             return $this->civ13->reply($message, 'Missing ban ckey! Please use the format `ban ckey; duration; reason`');
         }
-        if (! isset($this->civ13->ages[$split_message[0]]) && ! Byond::isValidCkey($split_message[0])) {
+        if (! \Civ13\DiscordEntry::validId($split_message[0]) && ! isset($this->civ13->ages[$split_message[0]]) && ! Byond::isValidCkey($split_message[0])) {
             return $this->civ13->reply($message, "Byond username `{$split_message[0]}` does not exist.");
         }
         if (! isset($split_message[1]) || ! $split_message[1]) {

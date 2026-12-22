@@ -1056,6 +1056,33 @@ class HttpServiceManager
     }
 
     /**
+     * Whether a Discord user may play without a BYOND key (Civ13 agent_discord_entry.dm). Same key
+     * header as discord_verify; answers 200 JSON {state, message}, or 503 when Discord can't be asked.
+     */
+    public function handleDiscordEntryWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
+    {
+        $secret = $this->civ13->options['http_key'] ?? '';
+        $key = $request->getHeaderLine('X-Webhook-Key');
+        if (!is_string($secret) || $secret === '' || $key === '' || !hash_equals($secret, $key) || $gameserver->legacy_relay) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        if ($request->getMethod() !== 'POST') {
+            return new HttpResponse(HttpResponse::STATUS_METHOD_NOT_ALLOWED);
+        }
+        $body = (string) $request->getBody();
+        if (!$data = DiscordEntry::parse(strlen($body) <= 8192 ? json_decode($body, true, 4) : null)) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        try {
+            return HttpResponse::json(\React\Async\await($this->civ13->discordEntry()->answer($data['discord'], $data['ask'], $data['same_device'])));
+        } catch (\Throwable $e) {
+            $this->logger->warning('Discord entry check failed: '.$e->getMessage());
+
+            return new HttpResponse(HttpResponse::STATUS_SERVICE_UNAVAILABLE);
+        }
+    }
+
+    /**
      * Primary bot: in-game registrations relayed by a desktop bot that shares INGAME_VERIFY_TOKEN.
      * Request and answer are sealed with it ({@see InGameVerification::seal()}), so the code is
      * never readable on the wire even over plain HTTP, and the answer is bound to its request.
@@ -2490,6 +2517,11 @@ class HttpServiceManager
                 ->offsetSet(
                     $server_endpoint.'/discord_verify',
                     fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleDiscordVerifyWebhook($request, $gameserver),
+                    true
+                )
+                ->offsetSet(
+                    $server_endpoint.'/discord_entry',
+                    fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleDiscordEntryWebhook($request, $gameserver),
                     true
                 )
                 ->offsetSet(

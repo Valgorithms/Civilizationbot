@@ -88,7 +88,9 @@ try {
  foreach(['discord2ban','discord2unban'] as $property){(new ReflectionProperty($server,$property))->setValue($server,$root.'/SQL/'.$property);}
  $ban=$server->ban(['ckey'=>'player','duration'=>'2 minutes','reason'=>'synthetic reason'],'synthetic-admin');check(str_contains($ban,'banned'),'actual ban failed');
  check(file_get_contents($root.'/SQL/discord2ban')==="synthetic-admin:::player:::2 minutes:::synthetic reason\n",'actual ban framing');
+ $server->ban(['ckey'=>'d:100000000000000001','duration'=>'2 minutes','reason'=>'synthetic reason'],'synthetic-admin');check(str_ends_with(file_get_contents($root.'/SQL/discord2ban'),"synthetic-admin:::d:100000000000000001:::2 minutes:::synthetic reason\n"),'Discord account ban framing');
  $before=file_get_contents($root.'/SQL/discord2ban');
+ $server->ban(['ckey'=>'d:12','duration'=>'2 minutes','reason'=>'synthetic reason'],'synthetic-admin');check(file_get_contents($root.'/SQL/discord2ban')===$before,'malformed Discord account banned');
  foreach(["bad\nrecord",'bad:::field',"bad\0field",[]] as $bad){$server->ban(['ckey'=>'player','duration'=>'2 minutes','reason'=>$bad],'synthetic-admin');check(file_get_contents($root.'/SQL/discord2ban')===$before,'ban injection changed file');}
  $server->bancheck_cache='a;b;c;d;e;f;g;h;player';$unbanned=false;$server->unban('player','synthetic-admin')->then(function()use(&$unbanned){$unbanned=true;});
  check($unbanned&&file_get_contents($root.'/SQL/discord2unban')==="synthetic-admin:::player\n"&&$server->bancheck_cache==='','actual unban framing/cache');

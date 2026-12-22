@@ -31,12 +31,10 @@ class Civ13GameServerUnBan extends Civ13GameServerMessageCommand
             return $this->civ13->reply($message, 'Missing unban ckey! Please use the format `{server}unban ckey`');
         }
         if (is_numeric($ckey)) {
-            if (! $item = $this->civ13->verifier->getVerifiedItem($ckey)) {
+            if (! $account = $this->civ13->banAccount($ckey)) {
                 return $this->civ13->reply($message, "No data found for Discord ID `$ckey`.");
             }
-            if (! $ckey = $item['ss13'] ?? null) {
-                return $this->civ13->reply($message, "No ckey found for Discord ID `$ckey`.");
-            }
+            $ckey = $account;
         }
 
         $admin = $this->authorName($message);

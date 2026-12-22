@@ -32,7 +32,15 @@ class UnBan extends Civ13MessageCommand
         $item = null;
         if (is_numeric($ckey = Civ13::sanitizeInput($message_filtered['message_content_lower'] = substr($message_filtered['message_content_lower'], strlen(trim($command)))))) {
             if (! $item = $this->civ13->verifier->getVerifiedItem($ckey)) {
-                return $this->civ13->reply($message, "No data found for Discord ID `$ckey`.");
+                if (! $account = $this->civ13->banAccount($ckey)) {
+                    return $this->civ13->reply($message, "No data found for Discord ID `$ckey`.");
+                }
+                $admin = $this->authorName($message);
+
+                return $this->civ13->unban($account, $admin)->then(
+                    fn () => $this->civ13->reply($message, "`$admin` queued an unban for <@$ckey>, who has no BYOND key linked."),
+                    fn (\Throwable $error) => $this->civ13->reply($message, 'Unban failed; some destinations may already have queued the request.')
+                );
             }
         }
         $item ??= $this->civ13->verifier->getVerifiedItem($ckey);

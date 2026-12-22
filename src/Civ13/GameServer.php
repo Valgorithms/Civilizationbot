@@ -72,6 +72,8 @@ class GameServer
     public const GOD_PERMISSION = ['God' => ['God', '0']];
     /** Observation of a world its group keeps down. */
     public const NOT_RUNNING = 'Not running';
+    /** What a ban goes on: a ckey, or the account of someone who plays from Discord without one. */
+    private const BAN_ACCOUNT = '/^(?:[a-z0-9]{1,64}|d:[0-9]{17,20})$/D';
     /** Most servers listed one field each; more go in "Servers" fields, one line each, so the embed stays under Discord's 25 fields. */
     public const SERVER_FIELDS = 10;
 
@@ -1989,12 +1991,12 @@ class GameServer
         }
 
         if (is_numeric($array['ckey'] = Civ13::sanitizeInput($array['ckey']))) {
-            if (! isset($this->civ13->verifier) || ! $item = $this->civ13->verifier->get('discord', $array['ckey'])) {
+            if (! $account = $this->civ13->banAccount($array['ckey'])) {
                 return "Unable to find a ckey for <@{$array['ckey']}>. Please use the ckey instead of the Discord ID.";
             }
-            $array['ckey'] = $item['ss13'];
+            $array['ckey'] = $account;
         }
-        if (!preg_match('/^[a-z0-9]{1,64}$/D', $array['ckey'])) { return 'Invalid ban ckey.'; }
+        if (!preg_match(self::BAN_ACCOUNT, $array['ckey'])) { return 'Invalid ban ckey.'; }
         if (!$this->legacy) { return $this->sqlBan($array, $admin); }
         $result = $this->legacyBan($array, $admin);
         if (str_starts_with($result, 'Unable to open')) { return $result; }
@@ -2062,7 +2064,7 @@ class GameServer
     public function unban(string $ckey, ?string $admin = null): PromiseInterface
     {
         $admin ??= $this->discord->username;
-        if (!preg_match('/^[a-z0-9]{1,64}$/D', $ckey)) { return reject(new \InvalidArgumentException('Invalid unban ckey.')); }
+        if (!preg_match(self::BAN_ACCOUNT, $ckey)) { return reject(new \InvalidArgumentException('Invalid unban ckey.')); }
         if (!$this->legacy) { return reject(new \LogicException('SQL unban is not implemented.')); }
         return $this->legacyUnban($ckey, $admin)->then(function () use ($ckey, $admin): PromiseInterface {
             $roles = [];
