@@ -44,7 +44,7 @@ remoteCheck($directory->snapshot('valzargaming.com')['servers'] === [] && count(
 foreach (['ip' => '127.0.0.1', 'url' => 'https://example.invalid', 'basedir' => '/tmp', 'enabled' => true, 'token' => 'secret'] as $field => $value) {
     remoteThrows(static fn () => new Directory([], [], $probe, $clock, [$target + [$field => $value]]));
 }
-foreach (['host' => ['evil.invalid', 'localhost', '127.0.0.1', 'https://valzargaming.com', 'valzargaming.com:1714', 'VALZARGAMING.COM', 'valzargaming.com.', []], 'port' => [0, 65536, '24017', true, 24017.0], 'engine' => ['OpenDream', 'byond', ''], 'name' => ['', "bad\nname"], 'id' => ['', '../bad']] as $field => $values) {
+foreach (['host' => ['evil.invalid', 'localhost', '127.0.0.1', 'https://valzargaming.com', 'valzargaming.com:1714', 'VALZARGAMING.COM', 'valzargaming.com.', []], 'port' => [0, 65536, '24017', true, 24017.0], 'engine' => ['Other', 'byond', ''], 'name' => ['', "bad\nname"], 'id' => ['', '../bad']] as $field => $values) {
     foreach ($values as $value) {
         remoteThrows(static fn () => new Directory([], [], $probe, $clock, [array_replace($target, [$field => $value])]));
     }

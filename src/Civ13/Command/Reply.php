@@ -33,6 +33,10 @@ final class Reply
     private array $files = [];
     /** @var list<self> Messages sent after this one, in order (a long answer in parts). */
     private array $more = [];
+    /** Whether this is an error message (Reply::error). */
+    private bool $error = false;
+    /** Whether a click's answer goes under the card it came from, which stays as it is. */
+    private bool $under = false;
 
     private function __construct(
         private readonly array $components,
@@ -56,6 +60,20 @@ final class Reply
         $copy->more = [...$this->more, ...array_values($replies)];
 
         return $copy;
+    }
+
+    /** A copy that never takes the place of the card a click came from: that card stays, with its files and buttons. */
+    public function under(): self
+    {
+        $copy = clone $this;
+        $copy->under = true;
+
+        return $copy;
+    }
+
+    public function isUnder(): bool
+    {
+        return $this->under;
     }
 
     /** @return list<self> */
@@ -121,7 +139,15 @@ final class Reply
 
     public static function error(string $text): self
     {
-        return new self([Container::new()->setAccentColor(0xd83c3e)->addComponent(TextDisplay::new(self::clip($text, 1000)))]);
+        $reply = new self([Container::new()->setAccentColor(0xd83c3e)->addComponent(TextDisplay::new(self::clip($text, 1000)))]);
+        $reply->error = true;
+
+        return $reply;
+    }
+
+    public function isError(): bool
+    {
+        return $this->error;
     }
 
     /**

@@ -126,6 +126,14 @@ check(array_column($staff['options'], 'name') === ['whois'] && $staff['default_m
 check($staff['options'][0]['options'][0]['type'] === 6 && $staff['options'][0]['options'][0]['required'] === true, 'whois takes a required user option');
 check(Registry::schemaSize($civ) < Registry::SCHEMA_BUDGET, 'player schema within budget');
 
+final class UnderAction extends BaseAction
+{
+    public function path(): array { return ['under']; }
+    public function category(): string { return 'General'; }
+    public function label(): string { return 'Under'; }
+    public function description(): string { return 'A fixture command'; }
+    public function run(Invocation $invocation): PromiseInterface { return resolve(Reply::text('below')->under()); }
+}
 final class FixtureAction extends BaseAction
 {
     public function __construct(private array $path, private array $params = [], private string $label = 'Fixture', private Tier $tier = Tier::Everyone) {}
@@ -192,6 +200,13 @@ $router = $service->router;
 $i = $click('civ:r:ping', $player);
 $router->handle($i);
 check($i->calls[0] === ['ack'] && $i->calls[1][0] === 'edit' && str_contains(json_encode($i->calls[1][1]), 'Pong!') && str_contains(json_encode($i->calls[1][1]), 'civ:c:general:0'), 'private hub runs in place with a back button');
+$under = new CommandService($hasRank, []);
+$under->registry->add(new UnderAction());
+foreach ([true, false] as $private) {
+    $i = $click('civ:a:under:r1', $player, $private);
+    $under->router->handle($i);
+    check(array_column($i->calls, 0) === ($private ? ['ack', 'followup'] : ['ackResponse', 'edit']), 'an answer that goes under its card leaves the card as it is');
+}
 $i = $click('civ:r:ping', $player, false);
 $router->handle($i);
 check($i->calls[0] === ['ackResponse', true], 'public panel clicks open a private reply');
@@ -206,6 +221,23 @@ $submit->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUB
 $submit->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'user', 'values' => ['123456789012345678']]]];
 $router->handle($submit);
 check(str_contains(json_encode($submit->calls[1][1] ?? []), 'examplekey') && $lookups === ['123456789012345678'], 'form submit runs the command with the picked user');
+// Every Share names who pressed it on the public post, without pinging them.
+$i = $click('civ:p:ping:x', null);
+$router->handle($i);
+$posted = json_encode($i->calls[1][1] ?? []);
+check($i->calls[0] === ['ackResponse', false] && str_contains($posted, 'Pong!') && str_contains($posted, '-# Shared by <@1>') && str_contains($posted, '"parse":[]'), 'a shared result names who shared it and pings nobody');
+$i = $click('civ:x:ping', null);
+$i->raw = ['message' => ['components' => [['type' => 17, 'components' => [['type' => 10, 'content' => "Pong!\n-# Only you see this."]]]]]];
+$router->handle($i);
+$posted = json_encode($i->calls[1][1] ?? []);
+check(str_contains($posted, 'Pong!') && ! str_contains($posted, 'Only you see this') && str_contains($posted, '-# Shared by <@1>'), 'a reposted card names who shared it');
+check(str_contains(json_encode(json(Reply::v2([])->toMessage([Router::sharedBy('')]))), 'Shared from a private answer') && str_contains(json_encode(json(Reply::v2([])->toMessage([Router::sharedBy('abc')]))), 'Shared from a private answer'), 'an unknown sharer still gets a plain credit line');
+$full = Reply::v2([\Discord\Builders\Components\Container::new()->addComponent(\Discord\Builders\Components\TextDisplay::new(str_repeat('a', Reply::TEXT_LIMIT - 10)))]);
+[$first, $apart] = Router::credited($full, '123456789012345678');
+check(Router::textLength($first) <= Reply::TEXT_LIMIT && $apart !== null && str_contains(json_encode(json($apart)), 'Shared by <@123456789012345678>'), 'a full card keeps its text and the credit goes in its own message');
+[$first, $apart] = Router::credited(Reply::text('short'), '1');
+check($apart === null && str_contains(json_encode(json($first)), 'Shared by <@1>'), 'a short card carries the credit itself');
+check(Reply::error('x')->isError() && ! Reply::text('x')->isError(), 'errors are marked so a failed share carries no credit');
 $forged = $click('civ:f:whois', $player, true);
 $forged->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
 $forged->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'user', 'values' => ['123456789012345678']]]];

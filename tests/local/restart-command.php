@@ -64,13 +64,14 @@ $slash = (new ReflectionClass(\Civ13\Slash::class))->newInstanceWithoutConstruct
 $slash->civ13 = $bot; $slash->discord = $discord;
 (new ReflectionMethod($slash, '__declareListeners'))->invoke($slash);
 $previousProfile = getenv('CIVILIZATIONBOT_PROFILE');
-putenv('CIVILIZATIONBOT_PROFILE=offline-restart-command');
 try {
-    foreach (['byond', 'opendream'] as $engine) {
+    // Windows always takes the native supervisor route.
+    foreach (PHP_OS_FAMILY === 'Windows' ? ['native'] : ['native', 'legacy'] as $route) {
+        putenv($route === 'native' ? 'CIVILIZATIONBOT_PROFILE=offline-restart-command' : 'CIVILIZATIONBOT_PROFILE');
         foreach (['success', 'rejected', 'unavailable'] as $outcome) {
             $server = (new ReflectionClass(RestartServerFixture::class))->newInstanceWithoutConstructor();
             (new ReflectionProperty(\Civ13\GameServer::class, 'name'))->setValue($server, 'Fixture');
-            $server->engine = $engine; $server->operation = new Deferred(); $server->unavailable = $outcome === 'unavailable';
+            $server->operation = new Deferred(); $server->unavailable = $outcome === 'unavailable';
             $bot->enabled_gameservers = ['fixture' => $server];
             $interaction = (new ReflectionClass(RestartInteractionFixture::class))->newInstanceWithoutConstructor();
             $interaction->ack = new Deferred(); $settled = false;
@@ -83,10 +84,10 @@ try {
             if (!$settled || count($interaction->replies) !== 1) { throw new RuntimeException('Restart lost terminal control outcome'); }
             $reply = $interaction->replies[0];
             if ($outcome === 'success') {
-                $expected = $engine === 'byond' ? 'save-safe restart and readiness' : 'does not establish gameplay readiness';
-                if (!str_contains($reply, $expected)) { throw new RuntimeException('Restart confused native readiness and OpenDream process control'); }
-            } elseif (!str_contains(strtolower($reply), $outcome === 'unavailable' && $engine === 'byond' ? 'unavailable' : ($engine === 'byond' ? 'rejected' : 'failed'))) { throw new RuntimeException('Restart failure became a success reply'); }
+                $expected = $route === 'native' ? 'save-safe restart and readiness' : 'Completion and gameplay readiness have not been observed';
+                if (!str_contains($reply, $expected)) { throw new RuntimeException('Restart confused native readiness and legacy scheduling'); }
+            } elseif (!str_contains(strtolower($reply), $outcome === 'unavailable' && $route === 'native' ? 'unavailable' : ($route === 'native' ? 'rejected' : 'failed'))) { throw new RuntimeException('Restart failure became a success reply'); }
         }
     }
-    echo "PASS production restart slash route: private acknowledgement first, deferred completion, engine-specific readiness, rejection and unavailable adapters\n";
+    echo "PASS production restart slash route: private acknowledgement first, deferred completion, route-specific readiness, rejection and unavailable adapters\n";
 } finally { $previousProfile === false ? putenv('CIVILIZATIONBOT_PROFILE') : putenv('CIVILIZATIONBOT_PROFILE='.$previousProfile); }

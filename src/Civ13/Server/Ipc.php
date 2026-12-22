@@ -2,7 +2,7 @@
 declare(strict_types=1);
 namespace Civ13\Server;
 
-/** Native BYOND and OpenDream share these newline-delimited IPC records. */
+/** Newline-delimited IPC records shared with native BYOND servers. */
 final class Ipc
 {
     public static function append(string $path, array $fields): bool

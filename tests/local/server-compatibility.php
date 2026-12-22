@@ -43,13 +43,10 @@ try {
  $server->civ13=(new ReflectionClass(StatusCivFixture::class))->newInstanceWithoutConstructor();
  foreach (['name'=>'Fixture','ip'=>'127.0.0.1','port'=>'18452','host'=>'Local','basedir'=>$root.'/'] as $property=>$value) {(new ReflectionProperty($server,$property))->setValue($server,$value);}
  $server->players=['player'];
- foreach (['byond','opendream'] as $engine) {
-  $server->engine=$engine; $embed=json_decode(json_encode($server->toEmbed()),true);
-  $field=array_values($embed['fields'])[0];
-  check($field['value']===($engine==='byond'?'byond://127.0.0.1:18452':'127.0.0.1:18452'),'engine-specific gameplay endpoint');
-  check($field['name']===($engine==='byond'?'Server URL':'OpenDream gameplay endpoint'),'engine-specific endpoint label');
-  check(!str_contains($field['value'],'18462'),'Topic port exposed as gameplay');
- }
+ $embed=json_decode(json_encode($server->toEmbed()),true);
+ $field=array_values($embed['fields'])[0];
+ check($field['value']==='byond://127.0.0.1:18452','gameplay endpoint');
+ check($field['name']==='Server URL','endpoint label');
  $server->enabled=true; mkdir($root.'/SQL');
  check($server->OOCMessage('hello','admin'),'production OOC');
  check($server->AdminMessage('notice','admin') === true,'production admin');
@@ -107,6 +104,9 @@ try {
  $server->civ13->panic_bans=['player'=>true];$server->civ13->denySaves=true;$diagnosed=false;$server->civ13->__panicUnban('player');
  check($diagnosed&&isset($server->civ13->panic_bans['player']),'failed panic persistence cleared memory');$server->civ13->denySaves=false;
  $failed=false;$server->unban('player',"bad\nadmin")->then(null,function()use(&$failed){$failed=true;});check($failed,'unban frame injection accepted');
+ $engineOptions=['basedir'=>$root.'/','key'=>'engine','name'=>'Engine','ip'=>'127.0.0.1','port'=>'18452','host'=>'Local','engine'=>'other'];$rejected='';
+ try{@new \Civ13\GameServer($server->civ13,$engineOptions);}catch(InvalidArgumentException $error){$rejected=$error->getMessage();}
+ check($rejected==='Unknown server engine','unsupported engine accepted');
  // No loop is run; scheduled legacy callbacks cannot execute.
  $failing=(new ReflectionClass(FailingRoleServer::class))->newInstanceWithoutConstructor();
  $failing->enabled=true; $failing->civ13=$server->civ13; $failing->logger=new \Monolog\Logger('offline');
