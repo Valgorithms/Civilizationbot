@@ -58,7 +58,23 @@ final class WorkBoards
      */
     public function load(string $discordId, array $woken = []): PromiseInterface
     {
-        return $this->bridge->snapshot()->then(function ($snapshot) use ($discordId, $woken) {
+        return $this->ask('orders_list', $discordId, $woken, [self::class, 'collect']);
+    }
+
+    /**
+     * What waits for the caller's approval on their factions' boards (Civ13 `plans_list`).
+     *
+     * @return PromiseInterface<array{boards: list<array>, unreachable: list<string>, unsupported: list<string>, sleeping: list<array>}>
+     */
+    public function requests(string $discordId, array $woken = []): PromiseInterface
+    {
+        return $this->ask('plans_list', $discordId, $woken, [self::class, 'collectRequests']);
+    }
+
+    /** Asks every awake land the same thing and collects the answers, with the caller's sleeping lands. */
+    private function ask(string $action, string $discordId, array $woken, callable $collect): PromiseInterface
+    {
+        return $this->bridge->snapshot()->then(function ($snapshot) use ($action, $discordId, $woken, $collect) {
             $now = time();
             // A land just woken counts as awake before the next status snapshot says so.
             foreach ($this->woken as $id => $land) {
@@ -71,13 +87,13 @@ final class WorkBoards
             $regions = ($snapshot === null ? [] : AgentBridge::awake($snapshot, $now)) + $woken;
             $calls = [];
             foreach ($regions as $id => $region) {
-                $calls[$id] = $this->bridge->call($region['port'], 'orders_list', ['discord' => $discordId])
+                $calls[$id] = $this->bridge->call($region['port'], $action, ['discord' => $discordId])
                     ->then(fn ($result) => ['ok' => true, 'result' => $result], fn (\Throwable $e) => ['ok' => false, 'error' => $e]);
             }
             $sleeping = array_diff_key($snapshot === null ? [] : AgentBridge::sleeping($snapshot, $now), $regions);
 
             return all([all($calls), $this->homes($discordId, $sleeping)])
-                ->then(fn (array $both) => self::collect($regions, $both[0]) + ['sleeping' => $both[1]]);
+                ->then(fn (array $both) => $collect($regions, $both[0]) + ['sleeping' => $both[1]]);
         });
     }
 
@@ -239,6 +255,84 @@ final class WorkBoards
         }
 
         return ['boards' => $boards, 'unreachable' => $unreachable, 'meta' => $meta];
+    }
+
+    /**
+     * Pure: turns each land's `plans_list` reply into one row per board where the
+     * caller may approve. Two of their characters on one board are one row.
+     *
+     * @param array<string, array{name: string, port: int}> $regions
+     */
+    public static function collectRequests(array $regions, array $replies): array
+    {
+        $boards = [];
+        $unreachable = [];
+        $unsupported = [];
+        foreach ($replies as $id => $reply) {
+            if (! isset($regions[$id])) {
+                continue;
+            }
+            if (! $reply['ok'] && ($reply['error'] ?? null) instanceof AgentBridgeError && in_array($reply['error']->code_name, Mail::UNSUPPORTED, true)) {
+                $unsupported[] = $regions[$id]['name']; // the land answered but has no requests for Discord yet
+                continue;
+            }
+            if (! $reply['ok'] || ! is_array($reply['result'] ?? null)) {
+                $unreachable[] = $regions[$id]['name'];
+                continue;
+            }
+            foreach (is_array($reply['result']['characters'] ?? null) ? $reply['result']['characters'] : [] as $row) {
+                if (! is_array($row) || ! is_int($row['slot'] ?? null) || $row['slot'] < 1 || $row['slot'] > 4 || empty($row['officer']) || ! is_string($row['faction'] ?? null)) {
+                    continue;
+                }
+                $requests = [];
+                foreach (is_array($row['requests'] ?? null) ? $row['requests'] : [] as $request) {
+                    if (is_array($request) && is_string($request['id'] ?? null) && self::validTicket($request['id']) && is_string($request['name'] ?? null)) {
+                        $requests[] = [
+                            'id' => $request['id'],
+                            'name' => mb_substr($request['name'], 0, 80),
+                            'what' => is_string($request['what'] ?? null) ? mb_substr($request['what'], 0, 40) : '',
+                            'wanted' => is_int($request['wanted'] ?? null) ? $request['wanted'] : 1,
+                            'text' => is_string($request['text'] ?? null) ? mb_substr($request['text'], 0, 400) : '',
+                        ];
+                    }
+                }
+                $boards["$id|{$row['faction']}"] ??= [
+                    'region' => $id,
+                    'land' => $regions[$id]['name'],
+                    'port' => $regions[$id]['port'],
+                    'slot' => $row['slot'],
+                    'faction' => $row['faction'],
+                    'requests' => $requests,
+                    'more' => is_int($row['more'] ?? null) && $row['more'] > 0 ? $row['more'] : 0,
+                ];
+            }
+        }
+
+        return ['boards' => array_values($boards), 'unreachable' => $unreachable, 'unsupported' => $unsupported];
+    }
+
+    /** A request's short name from the game: eight hex digits. */
+    public static function validTicket(string $ticket): bool
+    {
+        return preg_match('/^[0-9a-f]{8}$/D', $ticket) === 1;
+    }
+
+    /** A button's value for one answer: `<a|d><slot><ticket><region>`, or null when it can't be one. */
+    public static function answerValue(string $answer, int $slot, string $ticket, string $region): ?string
+    {
+        $value = ($answer === 'approve' ? 'a' : 'd').$slot.$ticket.$region;
+
+        return \Civ13\Command\CustomId::validValue($value) && self::parseAnswerValue($value) === ['answer' => $answer, 'slot' => $slot, 'ticket' => $ticket, 'region' => $region] ? $value : null;
+    }
+
+    /** @return ?array{answer: string, slot: int, ticket: string, region: string} */
+    public static function parseAnswerValue(string $value): ?array
+    {
+        if (preg_match('/^([ad])([1-4])([0-9a-f]{8})([a-z0-9_-]{1,24})$/D', $value, $m) !== 1) {
+            return null;
+        }
+
+        return ['answer' => $m[1] === 'a' ? 'approve' : 'decline', 'slot' => (int) $m[2], 'ticket' => $m[3], 'region' => $m[4]];
     }
 
     /** The select value for one order: `<slot>-<order>-<region>`. */

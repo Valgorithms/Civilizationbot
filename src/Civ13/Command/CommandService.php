@@ -79,6 +79,7 @@ final class CommandService
                 new Actions\WorkOrders($services['boards']),
                 new Actions\WorkOrderPost($services['boards']),
                 new Actions\WorkOrderCancel($services['boards']),
+                new Actions\WorkRequests($services['boards']),
             );
         }
         if (isset($services['ai'])) {

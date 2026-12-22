@@ -208,7 +208,7 @@ final class WorkOrders extends BaseAction
      * @param  list<array{region: string, land: string, cold: bool}> $sleeping
      * @return array{0: ?string, 1: ?ActionRow}
      */
-    public static function sleepingLands(array $sleeping): array
+    public static function sleepingLands(array $sleeping, string $key = self::KEY): array
     {
         if (! $sleeping) {
             return [null, null];
@@ -223,7 +223,7 @@ final class WorkOrders extends BaseAction
             }
             $lines[] = "$name is asleep. Wake it to see your boards there.";
             if (CustomId::validValue('w-'.$land['region'])) {
-                $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(self::KEY, 'w-'.$land['region']))->setLabel(Reply::clip('Wake '.$land['land'], 80)));
+                $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act($key, 'w-'.$land['region']))->setLabel(Reply::clip('Wake '.$land['land'], 80)));
             }
         }
 

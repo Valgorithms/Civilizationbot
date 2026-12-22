@@ -165,6 +165,7 @@ jobs:
       - run: php tests/local/god-role.php vendor/autoload.php
       - run: php tests/local/work-orders.php vendor/autoload.php
       - run: php tests/local/work-orders-wake.php vendor/autoload.php
+      - run: php tests/local/work-requests.php vendor/autoload.php
       - run: php tests/local/mail.php vendor/autoload.php
       - run: php tests/local/ai-jobs.php vendor/autoload.php
       - run: php tests/local/player-help.php vendor/autoload.php

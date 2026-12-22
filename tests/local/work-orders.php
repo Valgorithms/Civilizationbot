@@ -179,7 +179,7 @@ check(WorkBoards::orderValue($long, 1000000000) === null && CustomId::validPick(
 $service = new CommandService(fn () => true, ['status' => fn () => null, 'lookup' => fn () => null, 'characters' => fn () => resolve([]), 'world' => fn () => resolve(null), 'boards' => $boards]);
 $schema = $service->registry->schema(Registry::ROOT);
 $orders = array_values(array_filter($schema['options'], fn (array $o) => $o['name'] === 'orders'))[0] ?? null;
-check($orders !== null && $orders['type'] === 2 && array_column($orders['options'], 'name') === ['view', 'post', 'cancel'], '/civ orders is a group with view, post and cancel');
+check($orders !== null && $orders['type'] === 2 && array_column($orders['options'], 'name') === ['view', 'post', 'cancel', 'requests'], '/civ orders is a group with view, post, cancel and requests');
 check(Registry::schemaSize($schema) < Registry::SCHEMA_BUDGET, 'the /civ schema stays within budget');
 
 array_map('unlink', glob("$root/*"));

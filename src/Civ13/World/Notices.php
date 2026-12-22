@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Civ13\World;
 
+use Civ13\Command\Actions\WorkRequests;
 use Civ13\Command\Reply;
 use Discord\Builders\Components\Container;
 use Discord\Builders\Components\TextDisplay;
@@ -41,6 +42,7 @@ final class Notices
         'order_filled' => ['My work order was filled', 'Work order filled'],
         'ai_job' => ['My AI job ended', 'AI job ended'],
         'letter' => ['A letter arrived for me', 'A letter arrived'],
+        'plan_waiting' => ['A request needs my approval', 'A request needs your approval'],
     ];
     public const FILE = 'notify_prefs.json';
     public const PER_HOUR = 6;
@@ -207,7 +209,7 @@ final class Notices
     /**
      * A notice with every field checked, or null.
      *
-     * @return array{ckey: string, kind: string, text: string, land: ?string, character: ?string}|null
+     * @return array{ckey: string, kind: string, text: string, land: ?string, character: ?string, request: ?array{slot: int, ticket: string, region: string}}|null
      */
     public static function validate(array $notice): ?array
     {
@@ -222,8 +224,15 @@ final class Notices
         }
         $land = is_string($notice['land'] ?? null) ? self::plain($notice['land'], 80) : '';
         $region = is_string($notice['region_name'] ?? null) ? self::plain($notice['region_name'], 80) : '';
+        // What a waiting request's buttons answer. The game checks who presses them.
+        $request = null;
+        $slot = $notice['slot'] ?? null;
+        $ticket = $notice['plan'] ?? null;
+        if ($kind === 'plan_waiting' && is_int($slot) && is_string($ticket) && is_string($notice['region'] ?? null) && WorkBoards::answerValue('approve', $slot, $ticket, $notice['region']) !== null) {
+            $request = ['slot' => $slot, 'ticket' => $ticket, 'region' => $notice['region']];
+        }
 
-        return ['ckey' => $ckey, 'kind' => $kind, 'text' => mb_substr($text, 0, self::TEXT), 'land' => ($land !== '' ? $land : ($region !== '' ? $region : null)), 'character' => null];
+        return ['ckey' => $ckey, 'kind' => $kind, 'text' => mb_substr($text, 0, self::TEXT), 'land' => ($land !== '' ? $land : ($region !== '' ? $region : null)), 'character' => null, 'request' => $request];
     }
 
     /** The notice card, posted in the person's own private thread; it pings only them. */
@@ -238,7 +247,12 @@ final class Notices
         $container->addComponent(TextDisplay::new("### $heading$where\n".self::escape($notice['text'])))
             ->addComponent(TextDisplay::new('-# You get this because you turned it on. Change it with `/civ notify settings`.'));
 
-        return Reply::v2([$container])->toMessage()
+        $components = [$container];
+        if ($notice['kind'] === 'plan_waiting') {
+            $components[] = WorkRequests::noticeButtons($notice['request'] ?? null);
+        }
+
+        return Reply::v2($components)->toMessage()
             ->setAllowedMentions(['parse' => [], 'users' => $mention !== null && self::validId($mention) ? [$mention] : []]);
     }
 
