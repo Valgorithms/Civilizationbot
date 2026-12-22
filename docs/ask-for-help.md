@@ -10,6 +10,9 @@ Components V2 card with two buttons:
   for six hours and start afresh after a bot restart.
 - **Share in this channel** posts the private card in the channel as it is,
   without asking again. Buttons and `-# ` notes are left out of the copy.
+  The public post ends with "Shared by @name" for whoever pressed the button
+  (the mention shows the name but doesn't ping). Every Share button in the bot
+  does this, through the command router.
 
 ## Where the answers come from
 

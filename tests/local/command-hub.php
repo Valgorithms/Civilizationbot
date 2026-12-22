@@ -221,6 +221,18 @@ $submit->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUB
 $submit->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'user', 'values' => ['123456789012345678']]]];
 $router->handle($submit);
 check(str_contains(json_encode($submit->calls[1][1] ?? []), 'examplekey') && $lookups === ['123456789012345678'], 'form submit runs the command with the picked user');
+// Every Share names who pressed it on the public post, without pinging them.
+$i = $click('civ:p:ping:x', null);
+$router->handle($i);
+$posted = json_encode($i->calls[1][1] ?? []);
+check($i->calls[0] === ['ackResponse', false] && str_contains($posted, 'Pong!') && str_contains($posted, '-# Shared by <@1>') && str_contains($posted, '"parse":[]'), 'a shared result names who shared it and pings nobody');
+$i = $click('civ:x:ping', null);
+$i->raw = ['message' => ['components' => [['type' => 17, 'components' => [['type' => 10, 'content' => "Pong!\n-# Only you see this."]]]]]];
+$router->handle($i);
+$posted = json_encode($i->calls[1][1] ?? []);
+check(str_contains($posted, 'Pong!') && ! str_contains($posted, 'Only you see this') && str_contains($posted, '-# Shared by <@1>'), 'a reposted card names who shared it');
+check(json_encode(json(Reply::v2([])->toMessage([Router::sharedBy('')]))) !== '' && str_contains(json_encode(json(Reply::v2([])->toMessage([Router::sharedBy('abc')]))), 'Shared from a private answer'), 'an unknown sharer still gets a plain credit line');
+check(Reply::error('x')->isError() && ! Reply::text('x')->isError(), 'errors are marked so a failed share carries no credit');
 $forged = $click('civ:f:whois', $player, true);
 $forged->props['type'] = \Discord\Parts\Interactions\Interaction::TYPE_MODAL_SUBMIT;
 $forged->props['data']->components = [(object) ['component' => (object) ['custom_id' => 'user', 'values' => ['123456789012345678']]]];
