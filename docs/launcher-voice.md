@@ -5,8 +5,16 @@ is Civ13 `code/modules/voice/voice_chat.dm`, and the design is in Civ13
 `docs/launcher-voice-plan.md`. The code is `src/Civ13/VoiceLobbies.php`.
 
 - `POST /webhook/<server>/voice_roster` (whitelisted; `X-Webhook-Key`): the
-  game's `{v: 1, members: [{ckey, key, team}]}`. The answer is
+  game's `{v: 1, members: [{ckey, key, team, age}]}`. The answer is
   `{ids: {ckey: Discord user ID}}` for every ckey that has an account so far.
+- Age gate: Discord offers its social features only to users who meet the
+  minimum age (13, or higher where their country requires it). The launcher
+  asks the player to confirm it and the game sends `"age": 1` for that
+  member. A member without it is treated as not in the roster: no account is
+  minted, its launcher key gets no token, it joins no lobby and gets no ID.
+  Any other `age` value makes the roster malformed (400); one unconfirmed
+  member does not reject the rest. A world that does not report `age` gets no
+  voice for anyone (needs the Civ13 game change and launcher 2.18.0).
   A host that runs several worlds behind one server (Pocket Stronghold's lobby
   and fortress slots all post to `fortress`) adds `world` (lowercase letters,
   digits, `_` and `-`, up to 40), and each world gets its own lobbies under
@@ -44,7 +52,13 @@ player writes in a team lobby (`LOBBY_MESSAGE_CREATE`) is written to the world's
 player is still a living member of that team. Team lines never go to a Discord
 channel. TeamChat spends at most 40 lobby messages per two hours from the app's
 development limit, and the bot gives SocialLobbies the other 60; past that, lines stay
-in game. A launcher line Discord delivers twice reaches the game once. Team OOC needs a
+in game. Lines launcher players post into a team lobby count against the same 40,
+because Discord counts them against the application too. When a game line is held
+back for the budget, TeamChat writes one notice per server and team (at most every
+15 minutes) to `SQL/discord2team.txt` as `ckey:::team:::message:::notice`
+("Team chat to the launcher is paused for a few minutes (Discord message limit). Team
+OOC still works in game."). The game reads only three-field records today, so it skips
+this line until `team_ooc_from_discord()` learns the notice record. A launcher line Discord delivers twice reaches the game once. Team OOC needs a
 whole server's roster: worlds behind one bot server (`<server>/<world>`) have none.
 
 Test: `php tests/local/team-chat.php vendor/autoload.php`.

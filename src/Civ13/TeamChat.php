@@ -27,6 +27,12 @@ use React\Promise\PromiseInterface;
  *
  * There is no relay: team lines never go to a Discord channel. When the message budget is
  * spent, or the speaker is not a lobby member yet, the line simply stays in game.
+ *
+ * Budget: Discord counts every message in the application's lobbies, including the lines
+ * launcher players post themselves, so inbound team lines are counted in the same window
+ * as the lines this service posts. When a game line is held back because the budget is
+ * spent, the team gets one in-game notice (per server and team, at most once per
+ * NOTICE_INTERVAL) through the optional notice effect.
  */
 final class TeamChat
 {
@@ -38,17 +44,27 @@ final class TeamChat
     public const LIMIT = 40;
     public const MAX_TEXT = 1024;
     public const ORIGIN = 'civ13_origin';
+    /** Seconds between two budget notices to the same server and team. */
+    public const NOTICE_INTERVAL = 900;
+    public const NOTICE = 'Team chat to the launcher is paused for a few minutes (Discord message limit). Team OOC still works in game.';
 
-    /** @var list<int> send times inside the window */
+    /** @var list<int> times of lobby messages inside the window (sent and received) */
     private array $spent = [];
     /** @var array<string,true> message IDs this service sent */
     private array $sent = [];
     /** @var array<string,true> lobby message IDs already handed to the game (Discord retries events) */
     private array $received = [];
+    /** @var array<string,true> inbound message IDs already counted against the budget */
+    private array $counted = [];
+    /** @var array<string,int> "server\0team" => when the last budget notice went to the game */
+    private array $noticed = [];
     /** @var \Closure():int */
     private \Closure $clock;
 
     /**
+     * $notice (optional) takes the same arguments as $toGame and tells the team in game that
+     * its lines are held back for the budget.
+     *
      * @param \Closure(): ?VoiceLobbies                                               $voice  the voice service, if running
      * @param \Closure(string $token, string $lobby, string $text, array $metadata): PromiseInterface $sendAs resolves the new message's ID
      * @param \Closure(string $server, string $ckey, string $team, string $text): bool $toGame
@@ -58,6 +74,7 @@ final class TeamChat
         private \Closure $sendAs,
         private \Closure $toGame,
         ?\Closure $clock = null,
+        private ?\Closure $notice = null,
     ) {
         $this->clock = $clock ?? static fn (): int => time();
     }
@@ -82,7 +99,12 @@ final class TeamChat
             return 'game';
         }
         $line = ($this->voice)()?->teamLine($server, $ckey, $team);
-        if ($line === null || $this->remaining() <= 0) {
+        if ($line === null) {
+            return 'game';
+        }
+        if ($this->remaining() <= 0) {
+            $this->noticeBudget($server, $ckey, $team);
+
             return 'game';
         }
         $this->spent[] = ($this->clock)();
@@ -121,6 +143,16 @@ final class TeamChat
         if ($from === null) {
             return null;
         }
+        if ($id === '' || !isset($this->counted[$id])) {
+            // Discord counted this message against the app's lobby budget when it was posted.
+            $this->spent[] = ($this->clock)();
+            if ($id !== '') {
+                $this->counted[$id] = true;
+                if (count($this->counted) > 500) {
+                    $this->counted = array_slice($this->counted, -250, null, true);
+                }
+            }
+        }
         // One line, no record separators: the game splits records on ":::" and newlines.
         $text = trim(str_replace([':::', "\r", "\n"], [': ', ' ', ' '], mb_substr($text, 0, self::MAX_TEXT)));
 
@@ -136,6 +168,22 @@ final class TeamChat
         }
 
         return $from['team'];
+    }
+
+    /** One notice per server and team per NOTICE_INTERVAL that team lines are held back. */
+    private function noticeBudget(string $server, string $ckey, string $team): void
+    {
+        if ($this->notice === null) {
+            return;
+        }
+        $key = $server."\0".$team;
+        $now = ($this->clock)();
+        if (isset($this->noticed[$key]) && $this->noticed[$key] > $now - self::NOTICE_INTERVAL) {
+            return;
+        }
+        if (($this->notice)($server, $ckey, $team, self::NOTICE)) {
+            $this->noticed[$key] = $now;
+        }
     }
 
     private function prune(): void

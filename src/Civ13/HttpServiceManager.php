@@ -921,6 +921,11 @@ class HttpServiceManager
 
                 return $gameserver !== null && $gameserver->TeamMessage($ckey, $team, $text);
             },
+            notice: function (string $server, string $ckey, string $team, string $text): bool {
+                $gameserver = str_contains($server, '/') ? null : ($this->civ13->enabled_gameservers[$server] ?? null);
+
+                return $gameserver !== null && $gameserver->TeamNotice($ckey, $team, $text);
+            },
         );
     }
 
