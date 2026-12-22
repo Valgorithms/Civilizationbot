@@ -17,6 +17,19 @@ alt/multi-Discord staff review still apply (`Verifier::processInGame`). The "see
 check is skipped because the player is on a server right now. Five wrong codes lock that ckey
 out of in-game verification for ten minutes. Codes are kept in memory only.
 
+## From the page inside Discord
+
+Someone playing on the page inside Discord ([discord-play.md](discord-play.md)) links their BYOND
+account there. Discord has already said who they are, so only the ckey needs proof: the page shows a
+token, they save it as the description of their BYOND profile, and press Check.
+
+The game POSTs `{"discord", "ckey", "check": 0 or 1, "same_device": [...]}` to
+`/webhook/<server>/discord_link` (same key header) and gets `{ok, message, token?}`
+(`Verifier::linkFromPage`). Bans, the account age rule and the alt review run once the token is found,
+so typing someone else's ckey does nothing to it. A ckey that was never on our servers is accepted only
+from someone the no-ckey entry check says "yes" to; otherwise they join with it once first.
+A desktop bot relays the request like the one above, with `vouched` for that last rule.
+
 ## Primary and desktop bots
 
 - **CivilizationBot** (primary, writes the verified list) redeems the code itself.

@@ -1083,6 +1083,43 @@ class HttpServiceManager
     }
 
     /**
+     * Verification from the page inside Discord (Civ13 agent_discord_link.dm). Same key header as
+     * discord_verify; {discord, ckey, check, same_device} is answered with 200 JSON {ok, message, token?}.
+     * A ckey that never joined our servers is taken only from someone who may play without one, so
+     * linking is no way around the checks of {@see DiscordEntry}.
+     */
+    public function handleDiscordLinkWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
+    {
+        $secret = $this->civ13->options['http_key'] ?? '';
+        $key = $request->getHeaderLine('X-Webhook-Key');
+        if (!is_string($secret) || $secret === '' || $key === '' || !hash_equals($secret, $key) || $gameserver->legacy_relay) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        if ($request->getMethod() !== 'POST') {
+            return new HttpResponse(HttpResponse::STATUS_METHOD_NOT_ALLOWED);
+        }
+        $body = (string) $request->getBody();
+        $raw = strlen($body) <= 8192 ? json_decode($body, true, 4) : null;
+        $who = DiscordEntry::parse($raw);
+        if (!$who || !$data = self::pageLinkRequest($raw)) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        $verifier = $this->civ13->verifier;
+        $vouched = $verifier->seen($data['ckey']);
+        if (!$vouched) {
+            try {
+                $vouched = \React\Async\await($this->civ13->discordEntry()->answer($who['discord'], false, $who['same_device']))['state'] === 'yes';
+            } catch (\Throwable $e) {
+                $this->logger->warning('Discord entry check failed: '.$e->getMessage());
+            }
+        }
+
+        return HttpResponse::json($verifier->readOnly
+            ? \React\Async\await($this->relayVerification($data + ['vouched' => $vouched]))
+            : $verifier->linkFromPage($data['ckey'], $data['discord'], $data['check'], $vouched));
+    }
+
+    /**
      * Primary bot: in-game registrations relayed by a desktop bot that shares INGAME_VERIFY_TOKEN.
      * Request and answer are sealed with it ({@see InGameVerification::seal()}), so the code is
      * never readable on the wire even over plain HTTP, and the answer is bound to its request.
@@ -1100,10 +1137,13 @@ class HttpServiceManager
         if ($opened === null) {
             return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
         }
-        if (!$data = self::inGameVerifyRequest($opened['payload'])) {
+        if ($data = self::pageLinkRequest($opened['payload'])) {
+            $answer = $this->civ13->verifier->linkFromPage($data['ckey'], $data['discord'], $data['check'], ($opened['payload']['vouched'] ?? null) === true);
+        } elseif ($data = self::inGameVerifyRequest($opened['payload'])) {
+            $answer = $this->civ13->verifier->redeemInGame($data['ckey'], $data['code']);
+        } else {
             return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
         }
-        $answer = $this->civ13->verifier->redeemInGame($data['ckey'], $data['code']);
 
         return HttpResponse::plaintext(InGameVerification::seal($secret, 'response', $answer, $opened['nonce']))
             ->withHeader('Content-Type', 'application/json');
@@ -1178,15 +1218,21 @@ class HttpServiceManager
     /** Desktop bot: forwards to the primary bot, sealed both ways. Resolves {ok, message}; never rejects. */
     public function relayInGameVerification(string $ckey, string $code): PromiseInterface
     {
+        return $this->relayVerification(['ckey' => $ckey, 'code' => $code]);
+    }
+
+    /** Sends one sealed verification request to the primary bot. Resolves its {ok, message, token?}; never rejects. */
+    private function relayVerification(array $payload): PromiseInterface
+    {
         $url = InGameVerification::relayUrl($this->civ13->verifier->verify_url);
         $key = $this->civ13->options['ingame_verify_key'] ?? '';
         if ($url === null || !is_string($key) || $key === '') {
             return \React\Promise\resolve(['ok' => false, 'message' => 'Verifying from this server is not set up yet. Use /approveme in Discord instead.']);
         }
-        $body = InGameVerification::seal($key, 'request', ['ckey' => $ckey, 'code' => $code]);
+        $body = InGameVerification::seal($key, 'request', $payload);
         $nonce = InGameVerification::nonceOf($body);
 
-        return $this->civ13->browser->withTimeout(10.0)->withRejectErrorResponse(false)->post(
+        return $this->civ13->browser->withTimeout(isset($payload['discord']) ? 20.0 : 10.0)->withRejectErrorResponse(false)->post(
             $url,
             ['Content-Type' => 'application/json'],
             $body
@@ -1194,7 +1240,10 @@ class HttpServiceManager
             $opened = $response->getStatusCode() === 200 ? InGameVerification::open($key, 'response', (string) $response->getBody(), $nonce) : null;
             $answer = $opened['payload'] ?? null;
             if (is_array($answer) && is_bool($answer['ok'] ?? null) && is_string($answer['message'] ?? null)) {
-                return ['ok' => $answer['ok'], 'message' => mb_substr($answer['message'], 0, 400)];
+                $token = $answer['token'] ?? null;
+
+                return ['ok' => $answer['ok'], 'message' => mb_substr($answer['message'], 0, 400)]
+                    + (is_string($token) && preg_match('/^[A-Za-z0-9]{1,64}$/D', $token) === 1 ? ['token' => $token] : []);
             }
             $this->logger->warning('In-game verification relay refused', ['status' => $response->getStatusCode()]);
 
@@ -1215,6 +1264,17 @@ class HttpServiceManager
         }
 
         return ['ckey' => $data['ckey'], 'code' => $data['code']];
+    }
+
+    /** @return array{discord:string,ckey:string,check:bool}|null a request of the page inside Discord, or null */
+    public static function pageLinkRequest(mixed $data): ?array
+    {
+        if (!is_array($data) || !is_string($data['discord'] ?? null) || !DiscordEntry::validId($data['discord'])
+            || !is_string($data['ckey'] ?? null) || preg_match('/^[a-z0-9]{1,32}$/D', $data['ckey']) !== 1) {
+            return null;
+        }
+
+        return ['discord' => $data['discord'], 'ckey' => $data['ckey'], 'check' => !empty($data['check'])];
     }
 
     /** "2 minutes", "1 minute 30 seconds", "45 seconds". */
@@ -2522,6 +2582,11 @@ class HttpServiceManager
                 ->offsetSet(
                     $server_endpoint.'/discord_entry',
                     fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleDiscordEntryWebhook($request, $gameserver),
+                    true
+                )
+                ->offsetSet(
+                    $server_endpoint.'/discord_link',
+                    fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleDiscordLinkWebhook($request, $gameserver),
                     true
                 )
                 ->offsetSet(
