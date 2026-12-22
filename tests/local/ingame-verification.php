@@ -74,6 +74,8 @@ function verifier(bool $readOnly): FakeVerifier
     setProp($v, 'verify_url', $readOnly ? 'http://civ13.com:55555/verified' : 'http://127.0.0.1:8080/verified/', Verifier::class);
     $v->inGame = new InGameVerification();
     $v->pending = new Discord\Helpers\Collection([], 'discord');
+    $v->provisional = new Discord\Helpers\Collection([], 'discord');
+    $v->verified = new Discord\Helpers\Collection([], 'discord');
     return $v;
 }
 $v = verifier(false);
@@ -195,6 +197,14 @@ $v->members = [];
 check(str_contains($v->linkFromPage('alice', ALICE, false)['message'], 'Join the Civ13 Discord'), 'only members');
 $v->links = [['ss13' => 'alice', 'discord' => BOB]];
 check($v->linkFromPage('alice', ALICE, false)['ok'] === false && $v->linkFromPage('zed', BOB, false)['ok'] === true, 'existing links are told');
+$v = verifier(false);
+$v->links = [['ss13' => 'alice', 'discord' => ALICE]];
+$v->provisional->pushItem($v->links[0]);
+check($v->linkFromPage('alice', ALICE, false)['ok'] === false, 'a link still waiting for the website is not called linked');
+// /approveme redeems a page token through the age check too.
+$source = file_get_contents(__DIR__.'/../../src/Civ13/Verifier.php');
+$new = substr($source, strpos($source, 'public function new('), 1600);
+check(strpos($new, 'ageCheck(') !== false && strpos($new, 'ageCheck(') < strpos($new, '$this->verify('), 'the age check runs before /approveme links');
 check(verifier(true)->linkFromPage('alice', ALICE, false)['ok'] === false, 'a read-only bot links nobody');
 foreach ([[], ['discord' => '12', 'ckey' => 'alice'], ['discord' => ALICE, 'ckey' => 'A B'], ['discord' => ALICE], 'x'] as $bad) {
     check(HttpServiceManager::pageLinkRequest($bad) === null, 'bad page request: '.json_encode($bad));

@@ -515,7 +515,11 @@ class Verifier
         if (! $ckey = Civ13::sanitizeInput($ckey)) {
             return $no('That is not a BYOND name.');
         }
-        if ($item = $this->get('discord', $discord_id)) {
+        $item = $this->get('discord', $discord_id);
+        if ($item && $this->provisional->get('discord', $discord_id) && ! $this->verified->get('discord', $discord_id)) {
+            return $no("{$item['ss13']} is waiting to be linked, because the website that keeps the links can't be reached. Try again later.");
+        }
+        if ($item) {
             return ['ok' => true, 'message' => "Your Discord account is already linked to {$item['ss13']}."];
         }
         if ($this->get('ss13', $ckey)) {
@@ -690,6 +694,10 @@ class Verifier
         }
         if (! $this->checkToken($discord_id)) {
             return ['success' => false, 'error' => "You have not set your description yet! It needs to be set to `{$item['token']}`"];
+        }
+        // A token of the page inside Discord was given before the account's age was looked at.
+        if (($blocked = $this->ageCheck($item['ss13'], $discord_id)) !== null) {
+            return ['success' => false, 'error' => $blocked];
         }
         if (($blocked = $this->reviewCheck($item['ss13'])) !== null) {
             return ['success' => false, 'error' => $blocked];
