@@ -72,6 +72,8 @@ class GameServer
     public const GOD_PERMISSION = ['God' => ['God', '0']];
     /** Observation of a world its group keeps down. */
     public const NOT_RUNNING = 'Not running';
+    /** What a ban goes on: a ckey, or the account of someone who plays from Discord without one. */
+    private const BAN_ACCOUNT = '/^(?:[a-z0-9]{1,64}|d:[0-9]{17,20})$/D';
     /** Most servers listed one field each; more go in "Servers" fields, one line each, so the embed stays under Discord's 25 fields. */
     public const SERVER_FIELDS = 10;
 
@@ -1989,12 +1991,12 @@ class GameServer
         }
 
         if (is_numeric($array['ckey'] = Civ13::sanitizeInput($array['ckey']))) {
-            if (! isset($this->civ13->verifier) || ! $item = $this->civ13->verifier->get('discord', $array['ckey'])) {
+            if (! $account = $this->civ13->banAccount($array['ckey'])) {
                 return "Unable to find a ckey for <@{$array['ckey']}>. Please use the ckey instead of the Discord ID.";
             }
-            $array['ckey'] = $item['ss13'];
+            $array['ckey'] = $account;
         }
-        if (!preg_match('/^[a-z0-9]{1,64}$/D', $array['ckey'])) { return 'Invalid ban ckey.'; }
+        if (!preg_match(self::BAN_ACCOUNT, $array['ckey'])) { return 'Invalid ban ckey.'; }
         if (!$this->legacy) { return $this->sqlBan($array, $admin); }
         $result = $this->legacyBan($array, $admin);
         if (str_starts_with($result, 'Unable to open')) { return $result; }
@@ -2062,17 +2064,23 @@ class GameServer
     public function unban(string $ckey, ?string $admin = null): PromiseInterface
     {
         $admin ??= $this->discord->username;
-        if (!preg_match('/^[a-z0-9]{1,64}$/D', $ckey)) { return reject(new \InvalidArgumentException('Invalid unban ckey.')); }
+        if (!preg_match(self::BAN_ACCOUNT, $ckey)) { return reject(new \InvalidArgumentException('Invalid unban ckey.')); }
         if (!$this->legacy) { return reject(new \LogicException('SQL unban is not implemented.')); }
         return $this->legacyUnban($ckey, $admin)->then(function () use ($ckey, $admin): PromiseInterface {
             $roles = [];
-            if ($this->civ13->canWriteDiscordRoles() && isset($this->civ13->verifier) && $member = $this->civ13->verifier->getVerifiedMember($ckey)) {
+            $unlinked = str_starts_with($ckey, 'd:'); // a Discord account without a key never gets the Verified role
+            $member = match (true) {
+                ! $this->civ13->canWriteDiscordRoles() => null,
+                $unlinked => $this->discord->guilds->get('id', $this->civ13->civ13_guild_id)?->members->get('id', substr($ckey, 2)),
+                default => isset($this->civ13->verifier) ? $this->civ13->verifier->getVerifiedMember($ckey) : null,
+            };
+            if ($member) {
                 if ($member->roles->has($this->civ13->role_ids['Banished'])) {
                     $roles[] = $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Banished'], "Unbanned by $admin");
                 }
                 if ($member->roles->has($this->civ13->role_ids['Permabanished'])) {
-                    $roles[] = $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Permabanished'], "Unbanned by $admin")->then(function () use (&$member, $admin) {
-                        return $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Verified'], "Unbanned by $admin");
+                    $roles[] = $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Permabanished'], "Unbanned by $admin")->then(function () use ($member, $admin, $unlinked) {
+                        return $unlinked ? $member : $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Verified'], "Unbanned by $admin");
                     });
                 }
             }
