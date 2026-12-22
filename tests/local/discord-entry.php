@@ -28,10 +28,10 @@ function settle(PromiseInterface $promise): mixed
 
 $day = 86400; $now = 1798000000;
 $made = static fn (int $days, int $n = 1): string => (string) ((((($now - $days * $day) * 1000) - 1420070400000) << 22) + $n);
-$saved = null; $members = []; $linked = []; $cards = []; $fail = false; $down = false;
-$make = function (?array $state = null) use (&$saved, &$members, &$linked, &$cards, &$fail, &$down, &$now): DiscordEntry {
+$full = false; $saved = null; $members = []; $linked = []; $cards = []; $fail = false; $down = false;
+$make = function (?array $state = null) use (&$full, &$saved, &$members, &$linked, &$cards, &$fail, &$down, &$now): DiscordEntry {
     return new DiscordEntry($state,
-        function (array $s) use (&$saved) { $saved = json_decode(json_encode($s), true); },
+        function (array $s) use (&$saved, &$full): bool { if ($full) { return false; } $saved = json_decode(json_encode($s), true); return true; },
         function (string $id) use (&$members, &$down): PromiseInterface { return $down ? reject(new RuntimeException('down')) : resolve($members[$id] ?? null); },
         function (string $id) use (&$linked): bool { return isset($linked[$id]); },
         function (string $id, $card) use (&$cards, &$fail): PromiseInterface { if ($fail) { return reject(new RuntimeException('no')); } $cards[] = [$id, json_encode($card)]; return resolve(null); },
@@ -99,6 +99,39 @@ $down = true;
 try { settle($entry->answer($old)); check(false, 'Discord down must reject'); } catch (RuntimeException $e) { check($e->getMessage() === 'down', 'Discord down is not an answer'); }
 $down = false;
 
+// Staff's word while Discord is still being asked counts.
+$slow = new React\Promise\Deferred();
+$waits = new DiscordEntry(['enabled' => true], fn () => true, fn () => $slow->promise(), fn () => false, fn () => resolve(null), fn () => $now);
+$got = null;
+$waits->answer($old)->then(function (array $r) use (&$got) { $got = $r['state']; });
+$waits->decide($old, false, '9');
+$slow->resolve($in(100));
+check($got === 'no', 'refused while the account was looked up');
+
+// Someone who got in by the checks no longer waits for staff.
+$ages = $make(['enabled' => true, 'accounts' => [$old => ['state' => 'in']], 'asked' => [$old => $now, $fresh => $now]]);
+$members[$fresh] = $in(7);
+check($state($ages, $old) === 'yes' && $state($ages, $fresh) === 'yes' && $ages->waiting() === [] && $saved['asked'] === [], 'waiting entry cleared');
+
+// A request counts once staff have it: a missing channel throws at once, and a slow one is not posted twice.
+$throws = new DiscordEntry(['enabled' => true], fn () => true, fn () => resolve($in(1)), fn () => false, fn () => throw new RuntimeException('no channel'), fn () => $now);
+check($state($throws, $old, true) === 'review' && $state($throws, $old) === 'review' && $throws->waiting() === [], 'no staff channel');
+$sent = 0; $slow = new React\Promise\Deferred();
+$posts = new DiscordEntry(['enabled' => true], fn () => true, fn () => resolve($in(1)), fn () => false, function () use (&$sent, $slow) { $sent++; return $slow->promise(); }, fn () => $now);
+$posts->answer($old, true);
+check(settle($posts->answer($old, true))['message'] === 'Staff are being asked to let you in. Try again later.' && $sent === 1 && $posts->waiting() === [], 'one post under way');
+$slow->resolve(null);
+check($posts->waiting() === [$old], 'waiting once posted');
+
+// What can't be saved doesn't happen.
+$full = true;
+$stuck = $make(['enabled' => true, 'accounts' => [$twin => ['state' => 'allowed', 'by' => '9', 'at' => 1]]]);
+$stuckRun = static fn (array $args): string => json_encode(settle((new DiscordPlay($stuck))->run(new Invocation(Invocation::SOURCE_SLASH, '9', null, $args)))->toMessage());
+check(str_contains($stuckRun(['do' => 'off']), 'nothing changed') && $stuck->enabled(), 'switch not saved');
+check(str_contains($stuckRun(['value' => "r-$twin"]), 'nothing changed') && $stuck->account($twin)['state'] === 'allowed', 'decision not saved');
+try { settle($stuck->answer($old)); check(false, 'unsaved admission must reject'); } catch (RuntimeException) { check($stuck->account($old) === null, 'admission not saved'); }
+$full = false;
+
 // The staff command and the card's buttons.
 $action = new DiscordPlay($entry);
 $run = static fn (array $args): string => json_encode(settle($action->run(new Invocation(Invocation::SOURCE_SLASH, '100000000000000009', null, $args)))->toMessage());
@@ -138,5 +171,46 @@ check($response->getStatusCode() === 200 && json_decode((string) $response->getB
 $down = true;
 check($post($body)->getStatusCode() === 503, 'no answer while Discord is down');
 check($bot->banAccount('100000000000000001') === 'alice' && $bot->banAccount($old) === "d:$old" && $bot->banAccount('12') === null, 'a ban goes on the key, or on the Discord account without one');
+
+// A file that can't be read is never replaced.
+$dir = sys_get_temp_dir().'/discord-entry-'.bin2hex(random_bytes(6)).'/';
+mkdir($dir);
+$set($bot, \Civ13\Civ13::class, 'filecache_path', $dir);
+$bot->logger = $web->logger;
+file_put_contents($dir.DiscordEntry::FILE, '{"enabled":tr');
+try { DiscordEntry::forBot($bot)->turn(true); check(false, 'a broken file must not be replaced'); } catch (RuntimeException) { check(file_get_contents($dir.DiscordEntry::FILE) === '{"enabled":tr', 'the broken file is kept'); }
+unlink($dir.DiscordEntry::FILE);
+DiscordEntry::forBot($bot)->turn(true);
+check(DiscordEntry::forBot($bot)->enabled(), 'a new file is made');
+unlink($dir.DiscordEntry::FILE);
+rmdir($dir);
+
+// Unbanning a Discord account without a key takes its ban roles off and never adds Verified.
+final class EntryRoles { public function has(string $id): bool { return $id === '71' || $id === '72'; } }
+final class EntryMember extends \Discord\Parts\User\Member {
+    public array $did = [];
+    public function __get(string $key) { return $key === 'roles' ? new EntryRoles() : null; }
+    public function removeRole($role, ?string $reason = null): PromiseInterface { $this->did[] = "-$role"; return resolve($this); }
+    public function addRole($role, ?string $reason = null): PromiseInterface { $this->did[] = "+$role"; return resolve($this); }
+}
+final class EntryDiscord extends \Discord\Discord {
+    public array $found = [];
+    public function __get(string $name) { return $name === 'guilds' ? new class($this->found) { public function __construct(private array $found) {} public function get(string $key, $value): object { return (object) ['members' => new class($this->found) { public function __construct(private array $found) {} public function get(string $key, $value): ?object { return $this->found[$value] ?? null; } }]; } } : null; }
+}
+$banned = $inert(EntryMember::class);
+$discord = $inert(EntryDiscord::class);
+$discord->found = [$old => $banned];
+$bot->discord = $discord;
+$bot->civ13_guild_id = '1';
+$bot->role_ids = ['Banished' => '71', 'Permabanished' => '72', 'Verified' => '73'];
+$world->civ13 = $bot;
+$world->discord = $discord;
+$world->logger = $web->logger;
+$world->legacy = true;
+$world->bancheck_cache = '';
+$set($world, \Civ13\GameServer::class, 'discord2unban', $file = tempnam(sys_get_temp_dir(), 'unban'));
+settle($world->unban("d:$old", 'staff'));
+unlink($file);
+check($banned->did === ['-71', '-72'], 'unban clears the ban roles only');
 
 echo "discord-entry: $checks checks passed\n";

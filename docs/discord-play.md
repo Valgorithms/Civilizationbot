@@ -40,7 +40,8 @@ and nobody new gets in.
 Ban commands take a Discord ID or mention of someone with no linked key; the ban goes on
 their `d:<Discord ID>` account.
 
-State is kept in `discord_entry.json` in the bot's file cache folder.
+State is kept in `discord_entry.json` in the bot's file cache folder. If that file can't be read, playing without a
+key stays off and nothing is written over it: repair or remove the file, then restart the bot.
 
 ## The game's request
 

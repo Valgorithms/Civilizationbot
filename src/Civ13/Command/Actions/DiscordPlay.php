@@ -30,6 +30,8 @@ use function React\Promise\resolve;
  */
 final class DiscordPlay extends BaseAction
 {
+    private const UNSAVED = "That couldn't be saved, so nothing changed. Check the bot's log.";
+
     public function __construct(private DiscordEntry $entry)
     {
     }
@@ -78,7 +80,11 @@ final class DiscordPlay extends BaseAction
             [$do, $user] = [$m[1] === 'a' ? 'allow' : 'refuse', $m[2]];
         }
         if ($do === 'on' || $do === 'off') {
-            $this->entry->turn($do === 'on');
+            try {
+                $this->entry->turn($do === 'on');
+            } catch (\RuntimeException) {
+                return resolve(Reply::error(self::UNSAVED));
+            }
 
             return resolve(Reply::text($do === 'on'
                 ? 'People without a BYOND key can now play from Discord.'
@@ -88,7 +94,11 @@ final class DiscordPlay extends BaseAction
             if (! is_string($user) || ! DiscordEntry::validId($user)) {
                 return resolve(Reply::error('Say which Discord user.'));
             }
-            $this->entry->decide($user, $do === 'allow', $invocation->userId);
+            try {
+                $this->entry->decide($user, $do === 'allow', $invocation->userId);
+            } catch (\RuntimeException) {
+                return resolve(Reply::error(self::UNSAVED));
+            }
 
             return resolve(Reply::text($do === 'allow'
                 ? "<@$user> may play without a BYOND key. They still need to be in the Civ13 Discord server and not banned."

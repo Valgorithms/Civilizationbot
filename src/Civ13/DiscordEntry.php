@@ -59,10 +59,12 @@ final class DiscordEntry
     private array $accounts = [];
     /** @var array<string,int> Discord ID => when staff were asked */
     private array $asked = [];
+    /** @var array<string,true> Discord ID => their request is being posted to staff */
+    private array $asking = [];
 
     /**
      * @param ?array                                                                      $saved  what $save was last given
-     * @param \Closure(array): mixed                                                      $save
+     * @param \Closure(array): mixed                                                      $save   returns false when the state wasn't saved
      * @param \Closure(string $id): PromiseInterface<?array{joined:int,banished:bool}>    $member the user in the Civ13 server, or null when they aren't in it; rejects when unknown
      * @param \Closure(string $id): bool                                                  $linked whether the user is linked to a BYOND key
      * @param \Closure(string $id, MessageBuilder $card): PromiseInterface                $review shows staff a request
@@ -92,17 +94,20 @@ final class DiscordEntry
     /** The service for a running bot. */
     public static function forBot(Civ13 $civ13): self
     {
+        $exists = is_file($civ13->filecache_path.self::FILE);
         try {
-            $saved = is_file($civ13->filecache_path.self::FILE) ? $civ13->VarLoad(self::FILE) : null;
+            $saved = $exists ? $civ13->VarLoad(self::FILE) : null;
         } catch (\Throwable) {
-            $saved = null; // never blocks booting: it stays off until staff turn it on
+            $saved = null; // never blocks booting: it stays off
         }
+        // An unreadable file still holds staff's decisions, so nothing may replace it until it is repaired or removed.
+        $unreadable = $exists && $saved === null;
         $http = fn () => $civ13->discord->getHttpClient();
         $post = fn (string $channel, MessageBuilder $card): PromiseInterface => $http()->post(Endpoint::bind(Endpoint::CHANNEL_MESSAGES, $channel), $card);
 
         return new self(
             $saved,
-            fn (array $state) => $civ13->VarSave(self::FILE, $state),
+            fn (array $state): bool => ! $unreadable && $civ13->VarSave(self::FILE, $state),
             fn (string $id): PromiseInterface => $http()->get(Endpoint::bind(Endpoint::GUILD_MEMBER, $civ13->civ13_guild_id, $id))->then(
                 function ($member) use ($civ13): array {
                     $member = json_decode(json_encode($member), true);
@@ -166,17 +171,27 @@ final class DiscordEntry
     public function answer(string $id, bool $ask = false, array $sameDevice = []): PromiseInterface
     {
         $say = static fn (string $state, string $message = ''): array => ['state' => $state, 'message' => $message];
-        if (! $this->enabled) {
-            return resolve($say('no', 'Playing without a BYOND key is turned off right now.'));
-        }
-        if (($this->linked)($id)) {
-            return resolve($say('no', 'Your Discord account is linked to a BYOND key now. The game learns this within a few minutes. Try again then.'));
-        }
-        if (($this->accounts[$id]['state'] ?? null) === 'refused') {
-            return resolve($say('no', "Staff decided that this Discord account can't play without a BYOND key."));
+        $closed = function () use ($id, $say): ?array {
+            if (! $this->enabled) {
+                return $say('no', 'Playing without a BYOND key is turned off right now.');
+            }
+            if (($this->linked)($id)) {
+                return $say('no', 'Your Discord account is linked to a BYOND key now. The game learns this within a few minutes. Try again then.');
+            }
+            if (($this->accounts[$id]['state'] ?? null) === 'refused') {
+                return $say('no', "Staff decided that this Discord account can't play without a BYOND key.");
+            }
+
+            return null;
+        };
+        if ($no = $closed()) {
+            return resolve($no);
         }
 
-        return ($this->member)($id)->then(function (?array $member) use ($id, $ask, $sameDevice, $say): array|PromiseInterface {
+        return ($this->member)($id)->then(function (?array $member) use ($id, $ask, $sameDevice, $say, $closed): array|PromiseInterface {
+            if ($no = $closed()) { // staff may have decided while Discord was asked
+                return $no;
+            }
             if ($member === null) {
                 return $say('no', 'Join the Civ13 Discord server first.');
             }
@@ -189,9 +204,13 @@ final class DiscordEntry
             }
             $young = $this->age($id) < self::MIN_AGE_DAYS || $this->days($member['joined']) < self::MIN_MEMBER_DAYS;
             if (! $young && ($state === 'in' || ! $sameDevice)) {
-                if ($state === null) {
-                    $this->accounts[$id] = ['state' => 'in', 'by' => '', 'at' => $this->now()];
-                    $this->persist();
+                if ($state === null || isset($this->asked[$id])) {
+                    $this->change(function () use ($id, $state): void {
+                        unset($this->asked[$id]);
+                        if ($state === null) {
+                            $this->accounts[$id] = ['state' => 'in', 'by' => '', 'at' => $this->now()];
+                        }
+                    });
                 }
 
                 return $say('yes');
@@ -200,19 +219,32 @@ final class DiscordEntry
             if ($this->now() - ($this->asked[$id] ?? 0) < self::ASK_AGAIN) {
                 return $say('asked', $asked);
             }
+            if (isset($this->asking[$id])) {
+                return $say('asked', 'Staff are being asked to let you in. Try again later.');
+            }
             if (! $ask) {
                 return $say('review', $young
                     ? 'Without a BYOND key, your Discord account must be at least '.self::MIN_AGE_DAYS.' days old and in the Civ13 Discord server for '.self::MIN_MEMBER_DAYS.' days. Staff can let you in sooner.'
                     : 'Staff must let you in before you can play without a BYOND key.');
             }
-            $this->asked[$id] = $this->now();
-            $this->persist();
+            $this->asking[$id] = true;
 
-            return ($this->review)($id, $this->card($id, $member['joined'], $sameDevice))->then(
-                fn () => $say('asked', $asked),
+            return resolve(null)->then(fn () => ($this->review)($id, $this->card($id, $member['joined'], $sameDevice)))->then(
+                function () use ($id, $say, $asked): array {
+                    unset($this->asking[$id]);
+                    if (! in_array($this->accounts[$id]['state'] ?? null, ['allowed', 'refused'], true)) { // not decided already
+                        $this->asked[$id] = $this->now();
+                        try {
+                            $this->persist();
+                        } catch (\Throwable) {
+                            // Staff have the card; only a restart of the bot forgets that they were asked.
+                        }
+                    }
+
+                    return $say('asked', $asked);
+                },
                 function () use ($id, $say): array {
-                    unset($this->asked[$id]);
-                    $this->persist();
+                    unset($this->asking[$id]);
 
                     return $say('review', "Staff couldn't be asked right now. Try again in a few minutes.");
                 }
@@ -220,19 +252,29 @@ final class DiscordEntry
         });
     }
 
-    /** Staff let a user in or keep them out. */
+    /**
+     * Staff let a user in or keep them out.
+     *
+     * @throws \RuntimeException when it couldn't be saved; then nothing changed
+     */
     public function decide(string $id, bool $allow, string $by): void
     {
-        unset($this->asked[$id]);
-        $this->accounts[$id] = ['state' => $allow ? 'allowed' : 'refused', 'by' => $by, 'at' => $this->now()];
-        $this->persist();
+        $this->change(function () use ($id, $allow, $by): void {
+            unset($this->asked[$id]);
+            $this->accounts[$id] = ['state' => $allow ? 'allowed' : 'refused', 'by' => $by, 'at' => $this->now()];
+        });
     }
 
-    /** Turns playing without a BYOND key on or off, for every land. */
+    /**
+     * Turns playing without a BYOND key on or off, for every land.
+     *
+     * @throws \RuntimeException when it couldn't be saved; then nothing changed
+     */
     public function turn(bool $on): void
     {
-        $this->enabled = $on;
-        $this->persist();
+        $this->change(function () use ($on): void {
+            $this->enabled = $on;
+        });
     }
 
     public function enabled(): bool
@@ -301,8 +343,23 @@ final class DiscordEntry
         return $this->now !== null ? ($this->now)() : time();
     }
 
+    /** Makes a change and saves it, or puts everything back and throws. */
+    private function change(\Closure $change): void
+    {
+        $before = [$this->enabled, $this->accounts, $this->asked];
+        try {
+            $change();
+            $this->persist();
+        } catch (\Throwable $e) {
+            [$this->enabled, $this->accounts, $this->asked] = $before;
+            throw $e;
+        }
+    }
+
     private function persist(): void
     {
-        ($this->save)(['enabled' => $this->enabled, 'accounts' => $this->accounts, 'asked' => $this->asked]);
+        if (($this->save)(['enabled' => $this->enabled, 'accounts' => $this->accounts, 'asked' => $this->asked]) === false) {
+            throw new \RuntimeException('Who may play from Discord could not be saved.');
+        }
     }
 }

@@ -2068,13 +2068,19 @@ class GameServer
         if (!$this->legacy) { return reject(new \LogicException('SQL unban is not implemented.')); }
         return $this->legacyUnban($ckey, $admin)->then(function () use ($ckey, $admin): PromiseInterface {
             $roles = [];
-            if ($this->civ13->canWriteDiscordRoles() && isset($this->civ13->verifier) && $member = $this->civ13->verifier->getVerifiedMember($ckey)) {
+            $unlinked = str_starts_with($ckey, 'd:'); // a Discord account without a key never gets the Verified role
+            $member = match (true) {
+                ! $this->civ13->canWriteDiscordRoles() => null,
+                $unlinked => $this->discord->guilds->get('id', $this->civ13->civ13_guild_id)?->members->get('id', substr($ckey, 2)),
+                default => isset($this->civ13->verifier) ? $this->civ13->verifier->getVerifiedMember($ckey) : null,
+            };
+            if ($member) {
                 if ($member->roles->has($this->civ13->role_ids['Banished'])) {
                     $roles[] = $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Banished'], "Unbanned by $admin");
                 }
                 if ($member->roles->has($this->civ13->role_ids['Permabanished'])) {
-                    $roles[] = $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Permabanished'], "Unbanned by $admin")->then(function () use (&$member, $admin) {
-                        return $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Verified'], "Unbanned by $admin");
+                    $roles[] = $this->civ13->removeDiscordRole($member, $this->civ13->role_ids['Permabanished'], "Unbanned by $admin")->then(function () use ($member, $admin, $unlinked) {
+                        return $unlinked ? $member : $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Verified'], "Unbanned by $admin");
                     });
                 }
             }
