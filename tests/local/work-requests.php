@@ -43,23 +43,23 @@ $connector->ports[41001] = function (array $q) use (&$waiting, &$answers, $leade
         $row = ['slot' => $own ? 1 : 2, 'name' => 'Ada', 'faction' => 'Eagles', 'board' => 1, 'officer' => $own ? 1 : 0, 'requests' => $own ? array_values($waiting) : [], 'more' => 0];
 
         // The leader's second character leads the same faction: one board, not two.
-        return json_encode(['ok' => true, 'result' => ['characters' => $own ? [$row, ['slot' => 3] + $row] : [$row]]]);
+        return json_encode(['ok' => 1, 'result' => ['characters' => $own ? [$row, ['slot' => 3] + $row] : [$row]]]);
     }
     check($q['action'] === 'plans_answer', 'only the two request actions are sent');
     $answers[] = $q['args'];
     if (! $own) {
-        return json_encode(['ok' => false, 'error' => 'refused', 'detail' => 'Only the faction leader or an officer who keeps the plans can answer requests.']);
+        return json_encode(['ok' => 0, 'error' => 'refused', 'detail' => 'Only the faction leader or an officer who keeps the plans can answer requests.']);
     }
     if (! isset($waiting[$q['args']['plan']])) {
-        return json_encode(['ok' => false, 'error' => 'not_found', 'detail' => 'That request is no longer on the board.']);
+        return json_encode(['ok' => 0, 'error' => 'not_found', 'detail' => 'That request is no longer on the board.']);
     }
     $name = $waiting[$q['args']['plan']]['name'];
     unset($waiting[$q['args']['plan']]);
 
-    return json_encode(['ok' => true, 'result' => ['name' => $name, 'answer' => $q['args']['answer']]]);
+    return json_encode(['ok' => 1, 'result' => ['name' => $name, 'answer' => $q['args']['answer']]]);
 };
-$connector->ports[41002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => []]]);
-$connector->ports[41003] = fn (array $q) => json_encode(['ok' => false, 'error' => 'unknown_action', 'detail' => 'x']); // not updated yet
+$connector->ports[41002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => []]]);
+$connector->ports[41003] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'unknown_action', 'detail' => 'x']); // not updated yet
 // Europe never answers: its port is missing from the double.
 $bridge = new AgentBridge(Loop::get(), $connector, fn () => resolve($root), 1.0);
 $boards = new WorkBoards($bridge, fn () => resolve(['slots' => [['summary' => ['region' => 'oceania']]]]));

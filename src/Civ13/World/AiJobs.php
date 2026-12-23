@@ -111,7 +111,7 @@ final class AiJobs
                 if (! is_array($result) || ! is_array($result['slots'] ?? null)) {
                     throw new AgentBridgeError('no_reply', "That land didn't answer.");
                 }
-                $found = ['slots' => self::rows($result['slots']), 'jobs' => ($result['jobs'] ?? false) === true, 'starts' => ($result['starts'] ?? false) === true, 'port' => $port];
+                $found = ['slots' => self::rows($result['slots']), 'jobs' => (bool) ($result['jobs'] ?? false), 'starts' => (bool) ($result['starts'] ?? false), 'port' => $port];
 
                 // A later land wins only if it can start jobs, or reach jobs when this one can't.
                 // Its errors never hide this land's good answer.
@@ -131,7 +131,7 @@ final class AiJobs
         $rows = [];
         foreach ($slots as $row) {
             if (is_array($row) && is_int($row['slot'] ?? null) && $row['slot'] >= 1 && $row['slot'] <= 4) {
-                $rows[] = ['slot' => $row['slot'], 'name' => is_string($row['name'] ?? null) && $row['name'] !== '' ? $row['name'] : null, 'active' => ($row['active'] ?? false) === true, 'return_wait' => is_int($row['return_wait'] ?? null) ? max(0, $row['return_wait']) : 0];
+                $rows[] = ['slot' => $row['slot'], 'name' => is_string($row['name'] ?? null) && $row['name'] !== '' ? $row['name'] : null, 'active' => (bool) ($row['active'] ?? false), 'return_wait' => is_int($row['return_wait'] ?? null) ? max(0, $row['return_wait']) : 0];
             }
         }
 
@@ -145,7 +145,7 @@ final class AiJobs
         if (! is_string($id) && ! is_int($id)) {
             return reject(new AgentBridgeError('no_reply', "That land didn't answer."));
         }
-        if (($job['done'] ?? false) === true) {
+        if ($job['done'] ?? false) {
             return resolve(self::outcome($job));
         }
         $deferred = new Deferred();
@@ -170,7 +170,7 @@ final class AiJobs
                 return;
             }
             $this->bridge->call($port, 'ai_result', ['job' => (string) $id])->then(function ($report) use (&$tick, &$settled, &$timer, $finish, $loop, $deadline) {
-                if (is_array($report) && ($report['done'] ?? false) === true) {
+                if (is_array($report) && ($report['done'] ?? false)) {
                     $loop->cancelTimer($deadline);
                     $finish(self::outcome($report));
                 } elseif (! $settled) {

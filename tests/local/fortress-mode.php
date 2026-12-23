@@ -164,7 +164,7 @@ try {
     check(Civ13\FortressDirectory::describe(Civ13\FortressDirectory::read($fortRoot.'/lobby')) === 'No fortresses yet. Found one from the Fortress lobby: press Ready and choose Embark.', 'Empty list wrong');
     $record = fn (string $id, string $name, string $state, int $queue, bool $public = true, array $extra = []): array => [
         'id' => $id, 'name' => $name, 'owner' => 'urist', 'members' => ['urist', 'zon'], 'whitelist' => ['secretfriend'], 'requests' => ['asker' => 'x'],
-        'public' => $public, 'state' => $state, 'slot' => 0, 'queue_number' => $queue, 'created' => '2026-12-19 10:00'] + $extra;
+        'public' => $public ? 1 : 0, 'state' => $state, 'slot' => 0, 'queue_number' => $queue, 'created' => '2026-12-19 10:00'] + $extra; // DM json_encode writes TRUE/FALSE as 1/0
     foreach ([
         $record('00000001', 'Zinc Hall', 'parked', 1),
         $record('00000002', 'Boatmurdered', 'running', 2),
@@ -181,14 +181,17 @@ try {
     file_put_contents($store.'/notanid/fortress.json', json_encode($record('notanid', 'Bad', 'running', 1)));
     mkdir($store.'/00000007');
     file_put_contents($store.'/00000007/fortress.json', json_encode($record('00000008', 'Wrong folder', 'running', 1)));
-    file_put_contents($store.'/hosting.json', json_encode(['max_running' => 1, 'allow_private' => true]));
+    file_put_contents($store.'/hosting.json', json_encode(['max_running' => 1, 'allow_private' => 1]));
     $list = Civ13\FortressDirectory::read($fortRoot.'/lobby');
+    check($list['allow_private'] === true && $list['fortresses'][1]['public'] === true && $list['fortresses'][3]['public'] === false, 'BYOND 1/0 booleans are read as public and allow_private flags');
     check(array_column($list['fortresses'], 'name') === ['Boatmurdered', 'Starting', 'First In Line', 'Second In Line', 'Zinc Hall'], 'Fortress order wrong: '.json_encode(array_column($list['fortresses'], 'name')));
     $text = Civ13\FortressDirectory::describe($list);
     check(str_starts_with($text, '5 fortresses, 1 running (the host runs up to 1 at once):'), 'List heading wrong: '.$text);
     check(str_contains($text, '**First In Line**: waiting for a slot (1st in line)') && str_contains($text, '**Second In Line**: waiting for a slot (2nd in line), led by urist, 2 members, private'), 'Queue places wrong: '.$text);
     check(! str_contains($text, 'secretfriend') && ! str_contains($text, 'asker'), 'The list showed a whitelist or join request');
     check(mb_strlen(Civ13\FortressDirectory::describe($list, 200)) <= 200 && str_contains(Civ13\FortressDirectory::describe($list, 200), 'more.'), 'A long list was not cut');
+    file_put_contents($store.'/hosting.json', json_encode(['max_running' => 1, 'allow_private' => 0]));
+    check(Civ13\FortressDirectory::read($fortRoot.'/lobby')['allow_private'] === false, 'BYOND 0 for allow_private is read as false');
 } finally {
     $remove = function (string $dir) use (&$remove): void {
         foreach (scandir($dir) ?: [] as $entry) {

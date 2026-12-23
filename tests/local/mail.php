@@ -36,21 +36,21 @@ file_put_contents("$root/".WorldStatus::FILE, json_encode(['schema' => 1, 'sampl
 
 $me = '111111111111111111';
 $sent = [];
-$gaiaRow = ['slot' => 1, 'name' => 'Ada <b>Reeve</b>', 'faction' => 'Eagles', 'board' => true, 'members' => ['Bo Tanner', 'Cy *Smith*'],
+$gaiaRow = ['slot' => 1, 'name' => 'Ada <b>Reeve</b>', 'faction' => 'Eagles', 'board' => 1, 'members' => ['Bo Tanner', 'Cy *Smith*'],
     'letters' => [['id' => 4, 'from' => 'Bo Tanner', 'text' => "Meet at the mill.\nBring **axes** @everyone"]], 'on_the_way' => 2];
 $connector = new FakeConnector();
 $connector->ports[42001] = function (array $q) use ($me, &$gaiaRow, &$sent) {
     if ($q['action'] === 'mail_send') {
         if ($q['args']['to'] === 'Nobody') {
-            return json_encode(['ok' => false, 'error' => 'refused', 'detail' => 'No member of Eagles by that name lives in this land.']);
+            return json_encode(['ok' => 0, 'error' => 'refused', 'detail' => 'No member of Eagles by that name lives in this land.']);
         }
         $sent[] = $q['args'];
-        return json_encode(['ok' => true, 'result' => ['to' => 'Bo Tanner', 'minutes' => 30]]);
+        return json_encode(['ok' => 1, 'result' => ['to' => 'Bo Tanner', 'minutes' => 30]]);
     }
-    return json_encode(['ok' => true, 'result' => ['delay' => 30, 'characters' => $q['args']['discord'] === $me ? [$gaiaRow, ['slot' => 3, 'board' => false, 'faction' => null]] : []]]);
+    return json_encode(['ok' => 1, 'result' => ['delay' => 30, 'characters' => $q['args']['discord'] === $me ? [$gaiaRow, ['slot' => 3, 'board' => 0, 'faction' => null]] : []]]);
 };
-$connector->ports[42002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['delay' => 30, 'characters' => $q['args']['discord'] === $me
-    ? [['slot' => 2, 'name' => 'Dee', 'faction' => 'Wolves', 'board' => true, 'members' => ['Eve Finch'], 'letters' => [], 'on_the_way' => 0]] : []]]);
+$connector->ports[42002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['delay' => 30, 'characters' => $q['args']['discord'] === $me
+    ? [['slot' => 2, 'name' => 'Dee', 'faction' => 'Wolves', 'board' => 1, 'members' => ['Eve Finch'], 'letters' => [], 'on_the_way' => 0]] : []]]);
 // Asia never answers: its port is missing from the double.
 $bridge = new AgentBridge(Loop::get(), $connector, fn () => resolve($root), 1.0);
 $mail = new Mail($bridge);
@@ -59,8 +59,9 @@ $mail = new Mail($bridge);
 $found = settle($mail->load($me));
 check(array_column($found['writers'], 'slot') === [1, 2] && $found['writers'][0]['land'] === 'Gaia' && $found['delay'] === 30, 'writers come from every awake land with a board');
 check($found['unreachable'] === ['Asia'], 'a silent land is named');
-$junk = Mail::collect(['gaia' => ['name' => 'Gaia', 'port' => 1]], ['gaia' => ['ok' => true, 'result' => ['characters' => [
-    ['slot' => 7, 'board' => true, 'faction' => 'X'], ['slot' => 1, 'board' => true, 'faction' => 'X', 'members' => [5, '', 'Ok'], 'letters' => [['id' => '1', 'from' => 'x', 'text' => 'y']], 'on_the_way' => -3],
+$junk = Mail::collect(['gaia' => ['name' => 'Gaia', 'port' => 1]], ['gaia' => ['ok' => 1, 'result' => ['characters' => [
+    ['slot' => 7, 'board' => 1, 'faction' => 'X'], ['slot' => 1, 'board' => 1, 'faction' => 'X', 'members' => [5, '', 'Ok'], 'letters' => [['id' => '1', 'from' => 'x', 'text' => 'y']], 'on_the_way' => -3],
+    ['slot' => 2, 'board' => 0, 'faction' => 'Y'],
 ]]]]);
 check(count($junk['writers']) === 1 && $junk['writers'][0]['members'] === ['Ok'] && $junk['writers'][0]['letters'] === [] && $junk['writers'][0]['on_the_way'] === 0, 'malformed rows, names and letters are dropped');
 
@@ -106,7 +107,7 @@ check(str_contains($silentLand, "Couldn't read letters from Asia") && str_contai
 // Failed sends never claim success.
 $gaiaAnswer = $connector->ports[42001];
 foreach (['forbidden' => "can't take letters from Discord yet", 'unknown_action' => "can't take letters from Discord yet", 'unauthorized' => "can't take letters from Discord yet"] as $code => $expected) {
-    $connector->ports[42001] = fn (array $q) => $q['action'] === 'mail_send' ? json_encode(['ok' => false, 'error' => $code, 'detail' => 'x']) : $gaiaAnswer($q);
+    $connector->ports[42001] = fn (array $q) => $q['action'] === 'mail_send' ? json_encode(['ok' => 0, 'error' => $code, 'detail' => 'x']) : $gaiaAnswer($q);
     $reply = text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' => 'Hi', 'from' => 1]))));
     check(str_contains($reply, $expected) && ! str_contains($reply, 'sent a letter'), "a $code send says the land can't take letters");
 }
@@ -117,21 +118,21 @@ $connector->ports[42001] = $gaiaAnswer;
 check(count($sent) === 1, 'no failed send was recorded as sent');
 
 // A land without Discord letters yet is not a silent land.
-$connector->ports[42003] = fn (array $q) => json_encode(['ok' => false, 'error' => 'unknown_action', 'detail' => 'Use the discover action for the catalog.']);
+$connector->ports[42003] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'unknown_action', 'detail' => 'Use the discover action for the catalog.']);
 $found = settle($mail->load($me));
 check($found['unreachable'] === [] && $found['unsupported'] === ['Asia'], 'an older land is told apart from a silent one');
 $card = text(settle($view->run($slash())));
 check(str_contains($card, "Letters from Discord aren't available in Asia yet") && ! str_contains($card, "Couldn't read letters from Asia"), 'the card says letters are not available there yet');
-$connector->ports[42003] = fn (array $q) => json_encode(['ok' => false, 'error' => 'failed', 'detail' => 'runtime error']);
+$connector->ports[42003] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'failed', 'detail' => 'runtime error']);
 $failed = settle($mail->load($me));
 check($failed['unreachable'] === ['Asia'] && $failed['unsupported'] === [] && str_contains(text(settle($view->run($slash()))), "Couldn't read letters from Asia"), 'a land that answers with an error is named as unreadable, not as silent');
-$unconfigured = Mail::collect(['asia' => ['name' => 'Asia', 'port' => 1]], ['asia' => ['ok' => false, 'error' => new Civ13\World\AgentBridgeError('unconfigured', 'x')]]);
+$unconfigured = Mail::collect(['asia' => ['name' => 'Asia', 'port' => 1]], ['asia' => ['ok' => 0, 'error' => new Civ13\World\AgentBridgeError('unconfigured', 'x')]]);
 check($unconfigured['unsupported'] === ['Asia'], 'a bot without the bridge set up lists the land as not having Discord letters');
-$connector->ports[42003] = fn (array $q) => json_encode(['ok' => false, 'error' => 'unknown_action', 'detail' => 'x']);
+$connector->ports[42003] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'unknown_action', 'detail' => 'x']);
 $long = implode("\n", array_map(fn ($i) => "Line $i", range(1, 25)));
 $gaiaRow['letters'] = [['id' => 5, 'from' => 'Bo Tanner', 'text' => $long]];
 check(str_contains(text(settle($view->run($slash()))), '> Line 25'), 'a letter with many short lines is shown whole');
-$connector->ports[42002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => [['slot' => 2, 'name' => 'Dee', 'faction' => 'Wolves', 'board' => true, 'members' => ['Bo Tanner']]]]]);
+$connector->ports[42002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => [['slot' => 2, 'name' => 'Dee', 'faction' => 'Wolves', 'board' => 1, 'members' => ['Bo Tanner']]]]]);
 check(str_contains(text(settle($send->run($slash(['to' => 'Bo Tanner', 'letter' => 'Hi'])))), 'Choose which one') && count($sent) === 1, 'an ambiguous writer is asked for');
 
 // Autocomplete.

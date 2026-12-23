@@ -48,19 +48,19 @@ $views = 0;
 $land = function (array $q) use (&$views, $pieces, $me) {
     $args = $q['args'];
     if (($args['ckey'] ?? null) === 'someone' && $args['discord'] === $me) {
-        return json_encode(['ok' => false, 'error' => 'refused', 'detail' => 'You can only view your own characters.']);
+        return json_encode(['ok' => 0, 'error' => 'refused', 'detail' => 'You can only view your own characters.']);
     }
     $part = $args['part'] ?? 1;
     if ($part === 1) {
         ++$views;
     } elseif (($args['view'] ?? null) !== $views) {
-        return json_encode(['ok' => false, 'error' => 'view_gone', 'detail' => 'That view was replaced; start again with part 1.']);
+        return json_encode(['ok' => 0, 'error' => 'view_gone', 'detail' => 'That view was replaced; start again with part 1.']);
     }
 
-    return json_encode(['ok' => true, 'result' => ['view' => $views, 'part' => $part, 'parts' => count($pieces), 'chars' => mb_strlen(implode('', $pieces)), 'text' => $pieces[$part - 1]]
+    return json_encode(['ok' => 1, 'result' => ['view' => $views, 'part' => $part, 'parts' => count($pieces), 'chars' => mb_strlen(implode('', $pieces)), 'text' => $pieces[$part - 1]]
         + ($part === 1 ? ['name' => 'Ada @everyone'] : [])]);
 };
-$absent = fn (array $q) => json_encode(['ok' => false, 'error' => 'absent', 'detail' => 'No character is being played in this land now.']);
+$absent = fn (array $q) => json_encode(['ok' => 0, 'error' => 'absent', 'detail' => 'No character is being played in this land now.']);
 $connector = new FakeConnector();
 $connector->ports[42001] = $absent;
 $connector->ports[42002] = $land;
@@ -106,7 +106,7 @@ $connector->ports[42001] = $land;
 $connector->requests = [];
 rejected($pictures->view($me, null, 'someone'));
 check(count($connector->requests) === 1, 'a refusal stops at the first land');
-$connector->ports[42001] = fn (array $q) => json_encode(['ok' => false, 'error' => 'not_found', 'detail' => 'No BYOND key is verified to this Discord account. Use Verify Discord in game first.']);
+$connector->ports[42001] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'not_found', 'detail' => 'No BYOND key is verified to this Discord account. Use Verify Discord in game first.']);
 $connector->requests = [];
 $unverified = rejected($pictures->view('222222222222222222'));
 check($unverified instanceof AgentBridgeError && str_contains($unverified->getMessage(), 'Verify Discord') && count($connector->requests) === 1, 'an unverified account stops at the first land');
@@ -138,7 +138,7 @@ $both = \React\Promise\all([$pictures->view($me, 1), $pictures->view($me, 2)]);
 $results = settle($both);
 $order = array_map(fn ($r) => ($r['args']['slot'] ?? '-').':'.($r['args']['part'] ?? 1), array_values(array_filter($connector->requests, fn ($r) => $r['port'] === 42002)));
 check($order === ['1:1', '-:2', '-:3', '2:1', '-:2', '-:3'] && count($results) === 2, 'two views never interleave their parts: '.implode(',', $order));
-$connector->ports[42002] = fn (array $q) => json_encode(['ok' => false, 'error' => 'refused', 'detail' => 'no']);
+$connector->ports[42002] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'refused', 'detail' => 'no']);
 rejected($pictures->view($me));
 $connector->ports[42002] = $land;
 check(settle($pictures->view($me))['png'] === $png, 'a failed view never blocks the next one');
@@ -163,7 +163,7 @@ foreach ([Invocation::SOURCE_PREFIX, Invocation::SOURCE_SHARE] as $source) {
 }
 $connector->ports[42002] = $absent;
 check(str_contains(text(settle($look->run($slash()))), "Your character isn't in a land"), "the card explains when the character isn't in an awake land");
-$connector->ports[42002] = fn (array $q) => json_encode(['ok' => false, 'error' => 'runtime_error', 'detail' => '/datum/agent_control at line 40']);
+$connector->ports[42002] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'runtime_error', 'detail' => '/datum/agent_control at line 40']);
 check(str_contains(text(settle($look->run($slash()))), "didn't answer") && ! str_contains(text(settle($look->run($slash()))), 'line 40'), 'an unexpected game error is not shown');
 $connector->ports[42002] = $land;
 

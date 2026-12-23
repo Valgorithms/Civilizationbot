@@ -85,7 +85,7 @@ final class Mail
                 $delay = $result['delay'];
             }
             foreach (is_array($result['characters'] ?? null) ? $result['characters'] : [] as $row) {
-                if (! is_array($row) || ! is_int($row['slot'] ?? null) || $row['slot'] < 1 || $row['slot'] > 4 || ($row['board'] ?? false) !== true || ! is_string($row['faction'] ?? null)) {
+                if (! is_array($row) || ! is_int($row['slot'] ?? null) || $row['slot'] < 1 || $row['slot'] > 4 || ! ($row['board'] ?? false) || ! is_string($row['faction'] ?? null)) {
                     continue;
                 }
                 $members = array_values(array_filter(is_array($row['members'] ?? null) ? $row['members'] : [], fn ($name) => is_string($name) && $name !== '' && mb_strlen($name) <= 80));

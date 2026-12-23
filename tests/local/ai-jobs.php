@@ -37,16 +37,18 @@ file_put_contents("$root/".WorldStatus::FILE, json_encode(['schema' => 1, 'sampl
 
 $me = '111111111111111111';
 $slots = [['slot' => 1, 'name' => 'Ada <i>', 'active' => true, 'return_wait' => 0], ['slot' => 2, 'name' => 'Bo', 'active' => false, 'return_wait' => 1500], ['slot' => 3, 'name' => null, 'active' => false, 'return_wait' => 0]];
+// BYOND's json_encode writes DM TRUE/FALSE as 1/0, not JSON booleans.
+$byondSlots = array_map(fn (array $row): array => ['active' => $row['active'] ? 1 : 0] + $row, $slots);
 $gaia = ['starts' => true, 'polls' => 0, 'done_after' => 2, 'outcome' => ['state' => 'ASSIGNED', 'message' => 'The character\'s home accepted the AI job.']];
 $connector = new FakeConnector();
-$connector->ports[42001] = function (array $q) use (&$gaia, $slots, $me) {
+$connector->ports[42001] = function (array $q) use (&$gaia, $byondSlots, $me) {
     return match ($q['action']) {
-        'ai_slots' => $q['args']['discord'] === $me ? json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => $gaia['starts']]]) : json_encode(['ok' => false, 'error' => 'not_found', 'detail' => 'No BYOND key is verified to this Discord account. Use Verify Discord in game first.']),
-        'ai_request' => $q['args']['slot'] === 1 ? json_encode(['ok' => false, 'error' => 'refused', 'detail' => 'That is the character you play now. AI jobs are for your other characters.']) : json_encode(['ok' => true, 'result' => ['job' => '7', 'label' => 'ai:'.$q['args']['job'], 'done' => false]]),
-        'ai_result' => ++$gaia['polls'] >= $gaia['done_after'] ? json_encode(['ok' => true, 'result' => ['job' => '7', 'done' => true, 'result' => $gaia['outcome']]]) : json_encode(['ok' => true, 'result' => ['job' => '7', 'done' => false]]),
+        'ai_slots' => $q['args']['discord'] === $me ? json_encode(['ok' => 1, 'result' => ['slots' => $byondSlots, 'jobs' => 1, 'starts' => $gaia['starts'] ? 1 : 0]]) : json_encode(['ok' => 0, 'error' => 'not_found', 'detail' => 'No BYOND key is verified to this Discord account. Use Verify Discord in game first.']),
+        'ai_request' => $q['args']['slot'] === 1 ? json_encode(['ok' => 0, 'error' => 'refused', 'detail' => 'That is the character you play now. AI jobs are for your other characters.']) : json_encode(['ok' => 1, 'result' => ['job' => '7', 'label' => 'ai:'.$q['args']['job'], 'done' => 0]]),
+        'ai_result' => ++$gaia['polls'] >= $gaia['done_after'] ? json_encode(['ok' => 1, 'result' => ['job' => '7', 'done' => 1, 'result' => $gaia['outcome']]]) : json_encode(['ok' => 1, 'result' => ['job' => '7', 'done' => 0]]),
     };
 };
-$connector->ports[42002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => true]]);
+$connector->ports[42002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['slots' => $byondSlots, 'jobs' => 1, 'starts' => 1]]);
 $bridge = new AgentBridge(Loop::get(), $connector, fn () => resolve($root), 1.0);
 $jobs = new AiJobs($bridge, 0.01, 0.5);
 $slash = fn (array $args = []) => new Invocation(Invocation::SOURCE_SLASH, $me, null, $args);
@@ -55,7 +57,11 @@ $slash = fn (array $args = []) => new Invocation(Invocation::SOURCE_SLASH, $me, 
 check(array_keys(AiJobs::ordered(['europe' => 1, 'gaia' => 2, 'asia' => 3])) === ['gaia', 'europe', 'asia'], 'Gaia is asked first');
 $found = settle($jobs->slots($me));
 check($found['port'] === 42001 && $found['starts'] && count($found['slots']) === 3 && $connector->requests[0]['port'] === 42001, 'slots come from Gaia when it can start jobs');
-check(AiJobs::rows([['slot' => 9], 'x', ['slot' => 2, 'name' => '', 'active' => 1]]) === [['slot' => 2, 'name' => null, 'active' => false, 'return_wait' => 0]], 'malformed slot rows are dropped and loose values never pass as true');
+check(AiJobs::rows([['slot' => 9], 'x', ['slot' => 2, 'name' => '', 'active' => 0], ['slot' => 3, 'active' => 1, 'return_wait' => 5], ['slot' => 4, 'active' => true]]) === [
+    ['slot' => 2, 'name' => null, 'active' => false, 'return_wait' => 0],
+    ['slot' => 3, 'name' => null, 'active' => true, 'return_wait' => 5],
+    ['slot' => 4, 'name' => null, 'active' => true, 'return_wait' => 0],
+], 'malformed slot rows are dropped and BYOND 1/0 booleans are read as flags');
 $gaia['starts'] = false;
 check(settle($jobs->slots($me))['port'] === 42002, 'a land that can start jobs is preferred when Gaia cannot');
 $gaia['starts'] = true;
@@ -66,11 +72,11 @@ unset($connector->ports[42001]);
 check(settle($jobs->slots($me))['port'] === 42002, 'a silent Gaia passes to the next land');
 
 // Restore Gaia.
-$connector->ports[42001] = function (array $q) use (&$gaia, $slots, $me) {
+$connector->ports[42001] = function (array $q) use (&$gaia, $byondSlots, $me) {
     return match ($q['action']) {
-        'ai_slots' => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => $gaia['starts']]]),
-        'ai_request' => $q['args']['slot'] === 1 ? json_encode(['ok' => false, 'error' => 'refused', 'detail' => 'That is the character you play now. AI jobs are for your other characters.']) : json_encode(['ok' => true, 'result' => ['job' => '7', 'label' => 'ai:'.$q['args']['job'], 'done' => false]]),
-        'ai_result' => ++$gaia['polls'] >= $gaia['done_after'] ? json_encode(['ok' => true, 'result' => ['job' => '7', 'done' => true, 'result' => $gaia['outcome']]]) : json_encode(['ok' => true, 'result' => ['job' => '7', 'done' => false]]),
+        'ai_slots' => json_encode(['ok' => 1, 'result' => ['slots' => $byondSlots, 'jobs' => 1, 'starts' => $gaia['starts'] ? 1 : 0]]),
+        'ai_request' => $q['args']['slot'] === 1 ? json_encode(['ok' => 0, 'error' => 'refused', 'detail' => 'That is the character you play now. AI jobs are for your other characters.']) : json_encode(['ok' => 1, 'result' => ['job' => '7', 'label' => 'ai:'.$q['args']['job'], 'done' => 0]]),
+        'ai_result' => ++$gaia['polls'] >= $gaia['done_after'] ? json_encode(['ok' => 1, 'result' => ['job' => '7', 'done' => 1, 'result' => $gaia['outcome']]]) : json_encode(['ok' => 1, 'result' => ['job' => '7', 'done' => 0]]),
     };
 };
 
@@ -100,9 +106,9 @@ foreach ([Invocation::SOURCE_PREFIX, Invocation::SOURCE_SHARE] as $source) {
     $before = count($connector->requests);
     check(str_contains(text(settle($view->run(new Invocation($source, $me, null)))), 'private') && count($connector->requests) === $before, "a $source reply never reads AI jobs");
 }
-$noStart = AiView::card(['slots' => $slots, 'jobs' => true, 'starts' => false]);
+$noStart = AiView::card(['slots' => $byondSlots, 'jobs' => 1, 'starts' => 0]);
 check(! str_contains(text($noStart), '"study-2"') && str_contains(text($noStart), '"reclaim-2"') && ! str_contains(text($noStart), CustomId::run(AiOrder::KEY)), 'without a land that can start jobs only check and reclaim are offered');
-check(str_contains(text(AiView::card(['slots' => [$slots[0]], 'jobs' => true, 'starts' => true])), 'no other unlocked characters'), 'one character gets an explanation');
+check(str_contains(text(AiView::card(['slots' => [$byondSlots[0]], 'jobs' => 1, 'starts' => 1])), 'no other unlocked characters'), 'one character gets an explanation');
 
 // Running from the menu and from the slash form.
 $run = new AiRun($jobs);
@@ -126,22 +132,22 @@ check(str_contains(text(settle((new AiView($down))->run($slash()))), "didn't ans
 // Review follow-ups: one menu per card, route choice, and uncertain outcomes.
 check(substr_count($card, CustomId::pick(AiRun::KEY)) === 1, 'every character shares one job menu, so custom ids stay unique');
 $route = new FakeConnector();
-$route->ports[42001] = fn (array $q) => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => false]]);
-$route->ports[42002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => false, 'starts' => false]]);
+$route->ports[42001] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['slots' => $byondSlots, 'jobs' => 1, 'starts' => 0]]);
+$route->ports[42002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['slots' => $byondSlots, 'jobs' => 0, 'starts' => 0]]);
 $routed = new AiJobs(new AgentBridge(Loop::get(), $route, fn () => resolve($root), 0.5), 0.01, 0.3);
 check(settle($routed->slots($me))['port'] === 42001, "a later land without job access never replaces Gaia's usable route");
-$route->ports[42001] = fn (array $q) => $q['action'] === 'ai_slots' ? json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => true]]) : null;
+$route->ports[42001] = fn (array $q) => $q['action'] === 'ai_slots' ? json_encode(['ok' => 1, 'result' => ['slots' => $byondSlots, 'jobs' => 1, 'starts' => 1]]) : null;
 $lost = settle($routed->request($me, 2, 'study'));
 check($lost['state'] === 'UNCONFIRMED' && str_contains($lost['message'], 'Check the AI job'), 'a lost reply to the request is unconfirmed, never a retry prompt');
 $route->ports[42001] = fn (array $q) => match ($q['action']) {
-    'ai_slots' => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => true]]),
-    'ai_request' => json_encode(['ok' => true, 'result' => ['job' => '9', 'done' => false]]),
-    'ai_result' => json_encode(['ok' => false, 'error' => 'not_found', 'detail' => 'no such job']),
+    'ai_slots' => json_encode(['ok' => 1, 'result' => ['slots' => $byondSlots, 'jobs' => 1, 'starts' => 1]]),
+    'ai_request' => json_encode(['ok' => 1, 'result' => ['job' => '9', 'done' => 0]]),
+    'ai_result' => json_encode(['ok' => 0, 'error' => 'not_found', 'detail' => 'no such job']),
 };
 check(settle($routed->request($me, 2, 'study'))['state'] === 'UNCONFIRMED', 'an accepted job that cannot be watched stays unconfirmed');
 $route->ports[42001] = fn (array $q) => match ($q['action']) {
-    'ai_slots' => json_encode(['ok' => true, 'result' => ['slots' => $slots, 'jobs' => true, 'starts' => true]]),
-    'ai_request' => json_encode(['ok' => true, 'result' => ['job' => '9', 'done' => false]]),
+    'ai_slots' => json_encode(['ok' => 1, 'result' => ['slots' => $byondSlots, 'jobs' => 1, 'starts' => 1]]),
+    'ai_request' => json_encode(['ok' => 1, 'result' => ['job' => '9', 'done' => 0]]),
     'ai_result' => null, // every poll hangs until the bridge times out
 };
 $started = microtime(true);

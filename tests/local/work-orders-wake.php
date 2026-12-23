@@ -73,9 +73,9 @@ $connector->ports[$doorman] = function (array $q) use (&$hosts, &$colds, &$woke)
     return null;
 };
 $meta = ['commodities' => ['logs' => 'Logs'], 'currencies' => ['copper' => 'Copper coins'], 'limits' => []];
-$row = fn (string $faction) => ['slot' => 1, 'name' => 'Ada', 'faction' => $faction, 'board' => true, 'officer' => false, 'orders' => []];
-$connector->ports[41001] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => [$row('Eagles')]] + $meta]);
-$connector->ports[41002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => [$row('Wolves')]] + $meta]);
+$row = fn (string $faction) => ['slot' => 1, 'name' => 'Ada', 'faction' => $faction, 'board' => 1, 'officer' => 0, 'orders' => []];
+$connector->ports[41001] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => [$row('Eagles')]] + $meta]);
+$connector->ports[41002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => [$row('Wolves')]] + $meta]);
 $bridge = new AgentBridge(Loop::get(), $connector, fn () => resolve($root), 1.0);
 $characters = fn (string $id) => resolve($id === '111111111111111111' ? ['ckey' => 'ada', 'slots' => [1 => ['summary' => ['region' => 'europe']], 2 => ['summary' => ['region' => 'asia']], 3 => ['summary' => ['region' => 'oceania']]]] : ['ckey' => 'bo', 'slots' => []]);
 $boards = new WorkBoards($bridge, $characters, 0.5, 0.05);
@@ -127,7 +127,7 @@ $slash = fn (array $args = []) => new Invocation(Invocation::SOURCE_SLASH, '1111
 $card = text(settle($view->run($slash())));
 check(str_contains($card, 'Oceania is asleep') && str_contains($card, 'Asia is shut down'), 'the orders card lists sleeping homes');
 $hosts['41006'] = 'asleep';
-$connector->ports[41006] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => [$row('Owls')]] + $meta]);
+$connector->ports[41006] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => [$row('Owls')]] + $meta]);
 $hosts['41006'] = 'asleep';
 $connector->ports[$doorman] = (function ($old) use (&$hosts) {
     return function (array $q) use ($old, &$hosts) {
