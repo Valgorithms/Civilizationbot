@@ -56,7 +56,7 @@ final class FortressDirectory
                 'name' => trim($record['name']),
                 'owner' => $record['owner'],
                 'state' => $record['state'],
-                'public' => ($record['public'] ?? true) !== false,
+                'public' => (bool) ($record['public'] ?? true),
                 'members' => is_array($record['members'] ?? null) ? count($record['members']) : 0,
                 'created' => is_string($record['created'] ?? null) ? $record['created'] : null,
                 'queue_number' => is_int($record['queue_number'] ?? null) ? $record['queue_number'] : 0,
@@ -75,7 +75,7 @@ final class FortressDirectory
         return [
             'fortresses' => $fortresses,
             'max_running' => is_int($hosting['max_running'] ?? null) ? $hosting['max_running'] : null,
-            'allow_private' => is_bool($hosting['allow_private'] ?? null) ? $hosting['allow_private'] : null,
+            'allow_private' => isset($hosting['allow_private']) ? (bool) $hosting['allow_private'] : null,
         ];
     }
 

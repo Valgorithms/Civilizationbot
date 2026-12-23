@@ -114,7 +114,7 @@ final class AgentBridge
         return $this->doorman($regionId, 'host_status=1')->then(function (array $reply) use ($port) {
             foreach (is_array($reply['instances'] ?? null) ? $reply['instances'] : [] as $instance) {
                 if (is_array($instance) && ($instance['port'] ?? null) === $port && is_string($instance['state'] ?? null)) {
-                    return ['state' => $instance['state'], 'cold' => ($instance['cold'] ?? false) === true];
+                    return ['state' => $instance['state'], 'cold' => (bool) ($instance['cold'] ?? false)];
                 }
             }
 
@@ -131,7 +131,7 @@ final class AgentBridge
     public function wake(string $regionId, int $port): PromiseInterface
     {
         return $this->doorman($regionId, 'wake=1&port='.$port)->then(function (array $reply) {
-            if (($reply['ok'] ?? false) !== true) {
+            if (! ($reply['ok'] ?? false)) {
                 throw new AgentBridgeError('refused', match ($reply['error'] ?? null) {
                     'low memory' => "The host doesn't have the memory to wake that land right now.",
                     'byond signed out' => "The host can't wake lands right now.",
@@ -225,7 +225,7 @@ final class AgentBridge
                 if (! is_array($decoded)) {
                     throw new AgentBridgeError('no_reply', "That land didn't answer.");
                 }
-                if (($decoded['ok'] ?? false) !== true) {
+                if (! ($decoded['ok'] ?? false)) {
                     if (($decoded['error'] ?? null) === 'unauthorized') {
                         $this->token = null; // the launcher may have made a new one
                     }

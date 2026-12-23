@@ -228,7 +228,7 @@ final class WorkBoards
                 $meta = ['commodities' => $result['commodities'], 'currencies' => is_array($result['currencies'] ?? null) ? $result['currencies'] : [], 'limits' => is_array($result['limits'] ?? null) ? $result['limits'] : []];
             }
             foreach (is_array($result['characters'] ?? null) ? $result['characters'] : [] as $row) {
-                if (! is_array($row) || ! is_int($row['slot'] ?? null) || $row['slot'] < 1 || $row['slot'] > 4 || ($row['board'] ?? false) !== true || ! is_string($row['faction'] ?? null)) {
+                if (! is_array($row) || ! is_int($row['slot'] ?? null) || $row['slot'] < 1 || $row['slot'] > 4 || ! ($row['board'] ?? false) || ! is_string($row['faction'] ?? null)) {
                     continue;
                 }
                 $orders = [];
@@ -247,7 +247,7 @@ final class WorkBoards
                     'slot' => $row['slot'],
                     'name' => is_string($row['name'] ?? null) ? $row['name'] : "Character {$row['slot']}",
                     'faction' => $row['faction'],
-                    'officer' => ($row['officer'] ?? false) === true,
+                    'officer' => (bool) ($row['officer'] ?? false),
                     'treasury' => ($row['treasury'] ?? null) === 'ready',
                     'orders' => $orders,
                 ];

@@ -45,27 +45,27 @@ check(rejected(resolve(null)->then(fn () => AgentBridge::decode("HTTP/1.1"))) in
 check(array_keys(AgentBridge::awake(json_decode(file_get_contents("$root/".WorldStatus::FILE), true), time())) === ['gaia', 'europe', 'atlantic'], 'only awake regions with a valid port are asked');
 check(AgentBridge::awake(['schema' => 1, 'sampled_at' => time() - 600, 'status' => ['regions' => ['gaia' => $region('Gaia', 'awake', 41001)]]], time()) === [], 'a stale snapshot asks no region');
 
-$officerRow = ['slot' => 1, 'name' => 'Ada <b>Reeve</b>', 'faction' => 'Eagles', 'board' => true, 'officer' => true, 'treasury' => 'ready',
+$officerRow = ['slot' => 1, 'name' => 'Ada <b>Reeve</b>', 'faction' => 'Eagles', 'board' => 1, 'officer' => 1, 'treasury' => 'ready',
     'orders' => [['id' => 3, 'item' => 'logs', 'remaining' => 5, 'pay' => 2, 'coin' => 'copper', 'urgent' => true], ['id' => 4, 'item' => 'iron_ingots', 'remaining' => 2, 'pay' => 1, 'coin' => 'credit', 'urgent' => false]]];
-$memberRow = ['slot' => 2, 'name' => 'Bo', 'faction' => 'Wolves', 'board' => true, 'officer' => false, 'orders' => []];
+$memberRow = ['slot' => 2, 'name' => 'Bo', 'faction' => 'Wolves', 'board' => 1, 'officer' => 0, 'orders' => []];
 $meta = ['commodities' => ['logs' => 'Logs'], 'currencies' => ['copper' => 'Copper coins'], 'limits' => ['orders' => 8, 'units' => 100, 'unit_pay' => 50]];
 $connector = new FakeConnector();
 $posted = [];
 $connector->ports[41001] = function (array $q) use (&$officerRow, $meta, &$posted, $token) {
     check($q['agent_control'] === '1' && $q['agent'] === AgentBridge::AGENT && $q['token'] === $token, 'the bridge sends its own agent name and token');
     return match ($q['action']) {
-        'orders_list' => json_encode(['ok' => true, 'result' => ['characters' => $q['args']['discord'] === '111111111111111111' ? [$officerRow, ['slot' => 3, 'board' => false, 'faction' => null]] : []] + $meta]),
+        'orders_list' => json_encode(['ok' => 1, 'result' => ['characters' => $q['args']['discord'] === '111111111111111111' ? [$officerRow, ['slot' => 3, 'board' => 0, 'faction' => null]] : []] + $meta]),
         'orders_post' => (function () use ($q, &$posted) {
             if ($q['args']['quantity'] === 100) {
-                return json_encode(['ok' => false, 'error' => 'refused', 'detail' => 'The strongbox does not hold 5000 copper coins.']);
+                return json_encode(['ok' => 0, 'error' => 'refused', 'detail' => 'The strongbox does not hold 5000 copper coins.']);
             }
             $posted[] = $q['args'];
-            return json_encode(['ok' => true, 'result' => ['id' => 9, 'orders' => []]]);
+            return json_encode(['ok' => 1, 'result' => ['id' => 9, 'orders' => []]]);
         })(),
-        'orders_cancel' => json_encode(['ok' => true, 'result' => ['orders' => []]]),
+        'orders_cancel' => json_encode(['ok' => 1, 'result' => ['orders' => []]]),
     };
 };
-$connector->ports[41002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => $q['args']['discord'] === '111111111111111111' ? [$memberRow] : []] + $meta]);
+$connector->ports[41002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => $q['args']['discord'] === '111111111111111111' ? [$memberRow] : []] + $meta]);
 // Atlantic never answers in time: its port is missing from the double, so the connect is refused.
 $bridge = new AgentBridge(Loop::get(), $connector, fn () => resolve($root), 1.0);
 
@@ -78,13 +78,13 @@ check($refused instanceof AgentBridgeError && $refused->code_name === 'refused' 
 check(rejected($bridge->call(41009, 'orders_list', ['discord' => '1'])) instanceof AgentBridgeError, 'an unreachable land is a bridge error');
 
 // Unauthorized drops the cached token, so a rotated token file is read again.
-$connector->ports[41005] = fn (array $q) => json_encode(['ok' => false, 'error' => 'unauthorized']);
+$connector->ports[41005] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'unauthorized']);
 check(rejected($bridge->call(41005, 'orders_list', ['discord' => '1']))?->code_name === 'unauthorized', 'unauthorized is reported');
 file_put_contents("$root/".AgentBridge::TOKEN_FILE, str_repeat('cd', 24));
 settle($bridge->call(41002, 'orders_list', ['discord' => '1']));
 check(end($connector->requests)['token'] === str_repeat('cd', 24), 'a rotated token is reread after unauthorized');
 file_put_contents("$root/".AgentBridge::TOKEN_FILE, "$token\n");
-$connector->ports[41005] = fn (array $q) => json_encode(['ok' => false, 'error' => 'unauthorized']);
+$connector->ports[41005] = fn (array $q) => json_encode(['ok' => 0, 'error' => 'unauthorized']);
 rejected($bridge->call(41005, 'orders_list', ['discord' => '1']));
 $noToken = new AgentBridge(Loop::get(), $connector, fn () => resolve(sys_get_temp_dir().'/civ-no-such-root-'.bin2hex(random_bytes(3))), 1.0);
 check(rejected($noToken->call(41001, 'orders_list', ['discord' => '1']))?->code_name === 'unconfigured', 'a missing token file is not sent');
@@ -96,7 +96,7 @@ check(count($found['boards']) === 2 && $found['boards'][0]['region'] === 'gaia' 
 check($found['unreachable'] === ['Atlantic Ocean'] && $found['meta']['limits']['units'] === 100, 'a land that does not answer is named, and the form limits are kept');
 check(WorkBoards::parseOrderValue(WorkBoards::orderValue($found['boards'][0], 3)) === ['slot' => 1, 'order' => 3, 'region' => 'gaia'], 'cancel values round-trip');
 check(WorkBoards::parseOrderValue('5-3-gaia') === null && WorkBoards::parseOrderValue('1-0-gaia') === null && WorkBoards::parseOrderValue('1-3-Gaia!') === null, 'bad cancel values are refused');
-$junk = WorkBoards::collect(['gaia' => ['name' => 'Gaia', 'port' => 1]], ['gaia' => ['ok' => true, 'result' => ['characters' => [['slot' => 9, 'board' => true, 'faction' => 'X'], ['slot' => 1, 'board' => true, 'faction' => 'X', 'orders' => [['id' => '1']]]]]]]);
+$junk = WorkBoards::collect(['gaia' => ['name' => 'Gaia', 'port' => 1]], ['gaia' => ['ok' => 1, 'result' => ['characters' => [['slot' => 9, 'board' => 1, 'faction' => 'X'], ['slot' => 1, 'board' => 1, 'faction' => 'X', 'orders' => [['id' => '1']]], ['slot' => 2, 'board' => 0, 'faction' => 'Y']]]]]);
 check(count($junk['boards']) === 1 && $junk['boards'][0]['orders'] === [], 'malformed rows and orders are dropped');
 
 // Cards and privacy.
@@ -121,7 +121,7 @@ check(count($post->params()) <= 5, 'the post form fits one modal');
 $before = count($connector->requests);
 check(str_contains(text(settle($post->run($slash(['good' => 'logs', 'quantity' => 4, 'pay' => 3, 'payment' => 'copper'])))), 'No answer from Atlantic Ocean') && $posted === [], 'a post never picks a board while a land is silent');
 check(str_contains(text(settle((new WorkOrderCancel($boards))->run($slash(['order' => 3])))), 'No answer from Atlantic Ocean') && ! in_array('orders_cancel', array_column($connector->requests, 'action'), true), 'a typed cancel never guesses while a land is silent');
-$connector->ports[41004] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => []] + $meta]);
+$connector->ports[41004] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => []] + $meta]);
 $done = text(settle($post->run($slash(['good' => 'logs', 'quantity' => 4, 'pay' => 3, 'payment' => 'copper', 'priority' => 'urgent']))));
 check($posted === [['discord' => '111111111111111111', 'slot' => 1, 'commodity' => 'logs', 'quantity' => 4, 'denomination' => 'copper', 'pay' => 3, 'urgent' => true]], 'the post goes to the officer board with exact arguments');
 check(str_contains($done, 'Posted order #9') && str_contains($done, 'Eagles board'), 'a posted order is confirmed on a refreshed card');
@@ -129,7 +129,7 @@ check(str_contains(text(settle($post->run($slash(['good' => 'logs', 'quantity' =
 check(str_contains(text(settle($post->run($slash(['good' => 'gold', 'quantity' => 4, 'pay' => 3, 'payment' => 'copper'])))), 'Choose a good') && count($posted) === 1, 'bad input never reaches the game');
 check(str_contains(text(settle($post->run(new Invocation(Invocation::SOURCE_SLASH, '222222222222222222', null, ['good' => 'logs', 'quantity' => 1, 'pay' => 1, 'payment' => 'copper'])))), 'leader or treasurer'), 'a non-officer is told why');
 $officerRow2 = $officerRow; // a second officer board in Europe makes posting ambiguous
-$connector->ports[41002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => [['faction' => 'Wolves'] + $officerRow2]] + $meta]);
+$connector->ports[41002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => [['faction' => 'Wolves'] + $officerRow2]] + $meta]);
 check(str_contains(text(settle($post->run($slash(['good' => 'logs', 'quantity' => 1, 'pay' => 1, 'payment' => 'copper'])))), 'more than one board') && count($posted) === 1, 'two officer boards are never guessed between');
 
 // Cancelling.
@@ -143,8 +143,8 @@ check(str_contains(text(settle($cancel->run($slash(['order' => 3])))), 'More tha
 check(str_contains(text(settle($cancel->run(new Invocation(Invocation::SOURCE_HUB, '111111111111111111', null, ['value' => '2-3-europe'])))), "isn't open"), 'a picked value must match a board you are an officer on');
 
 // A lost reply is not reported as a refusal: the order may exist.
-$connector->ports[41001] = fn (array $q) => $q['action'] === 'orders_list' ? json_encode(['ok' => true, 'result' => ['characters' => [$officerRow]] + $meta]) : null;
-$connector->ports[41002] = fn (array $q) => json_encode(['ok' => true, 'result' => ['characters' => []] + $meta]);
+$connector->ports[41001] = fn (array $q) => $q['action'] === 'orders_list' ? json_encode(['ok' => 1, 'result' => ['characters' => [$officerRow]] + $meta]) : null;
+$connector->ports[41002] = fn (array $q) => json_encode(['ok' => 1, 'result' => ['characters' => []] + $meta]);
 $lost = text(settle($post->run($slash(['good' => 'logs', 'quantity' => 4, 'pay' => 3, 'payment' => 'copper']))));
 check(str_contains($lost, 'may or may not have gone through') && ! str_contains($lost, 'refused'), 'an unanswered post asks the player to refresh before retrying');
 check(str_contains(text(WorkOrders::failure(new AgentBridgeError('unauthorized', 'x'), 'order')), "set up to take orders"), 'a token refusal says nothing was changed');
@@ -152,8 +152,8 @@ check(str_contains(text(WorkOrders::failure(new AgentBridgeError('unauthorized',
 // Two officers of one player on the same board are one board, not an ambiguity.
 $twin = ['slot' => 2, 'name' => 'Cy'] + $officerRow;
 $connector->ports[41001] = fn (array $q) => match ($q['action']) {
-    'orders_list' => json_encode(['ok' => true, 'result' => ['characters' => [$officerRow, $twin]] + $meta]),
-    'orders_cancel' => json_encode(['ok' => true, 'result' => ['orders' => []]]),
+    'orders_list' => json_encode(['ok' => 1, 'result' => ['characters' => [$officerRow, $twin]] + $meta]),
+    'orders_cancel' => json_encode(['ok' => 1, 'result' => ['orders' => []]]),
 };
 $twinCancel = text(settle($cancel->run($slash(['order' => 3]))));
 check(str_contains($twinCancel, 'Cancelled order #3'), 'two officers on one board cancel without a false ambiguity');
