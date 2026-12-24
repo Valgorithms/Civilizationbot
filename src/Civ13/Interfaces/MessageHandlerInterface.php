@@ -36,7 +36,7 @@ interface MessageHandlerInterface extends HandlerInterface
      * `[callback, required_permissions, match_methods, descriptions]`, using the
      * given defaults for any part that was not stored.
      */
-    public function pull(int|string $index, ?callable $defaultCallables = null, array $default_required_permissions = null, array $default_match_methods = null, array $default_descriptions = null): array;
+    public function pull(int|string $index, ?callable $defaultCallables = null, ?array $default_required_permissions = null, ?array $default_match_methods = null, ?array $default_descriptions = null): array;
 
     /** Replaces every stored entry with `$values` (keyed by command name). */
     public function fill(array $values): self;
