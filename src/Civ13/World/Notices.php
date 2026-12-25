@@ -38,6 +38,9 @@ final class Notices
     public const KINDS = [
         'died' => ['Died while I was away', 'Your character died'],
         'hurt' => ['Hurt while I was away', 'Your character was hurt'],
+        'siege' => ['My fortress is under siege', 'Fortress under siege'],
+        'megabeast' => ['A megabeast arrived', 'Megabeast arrived'],
+        'caravan' => ['A caravan arrived', 'Caravan arrived'],
         'restart' => ['My land is restarting', 'Planned restart'],
         'order_filled' => ['My work order was filled', 'Work order filled'],
         'ai_job' => ['My AI job ended', 'AI job ended'],
