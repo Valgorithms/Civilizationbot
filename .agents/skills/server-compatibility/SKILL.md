@@ -9,6 +9,20 @@ Read `src/Civ13/GameServer.php`, `Server/Ipc.php`, `Server/FileRelay.php`, `Loca
 
 Runtime SQL is `<basedir>/SQL`; server metadata is `<basedir>/serverdata.txt`. Map names must be in the game's map definitions, never arbitrary user paths or shell text. Coordinate Python/DM contract changes with the Civ13 owner before editing shared contracts. When reading or sending BYOND JSON or file payloads, follow `byond-conventions`: DM `TRUE`/`FALSE` encode as `1`/`0`, so check truthiness instead of comparing strictly to `true`/`false`.
 
+## PS13 Fortress Mode & AgentBridge contract
+
+- `Valgorithms/PS13-Bot` is deprecated and archived; all Pocket Stronghold 13 (PS13) Discord features belong in `Civilizationbot`.
+- `src/Civ13/World/AgentBridge.php`:
+  - `AgentBridge::fortresses()` / `fortressRegions()` discover awake `PS13_LOBBY` and `PS13_FORT` entries (`PS13_KINDS`) in `launcher-host-status.json` (`WorldStatus::FILE`), while `AgentBridge::awake()` stays Civ13-only.
+  - `AgentBridge::call()` automatically sets `swift=1` for `PS13_ACTIONS` (`fortress_summary`, `fortress_orders_list`, `fortress_orders_post`, `fortress_orders_cancel`) and encodes empty `$args` as JSON object `{}` instead of `[]`.
+  - `AgentBridge::decode()` stops at the first `\x00` byte so `swift=1` replies padded to 4200 bytes decode cleanly.
+- `src/Civ13/World/FortressPlay.php` encapsulates PS13 target resolution, live `fortress_summary` (falling back to `FortressDirectory` when parked/offline), `fortress_orders_list` / `fortress_orders_post` / `fortress_orders_cancel`, and serialized chunked `discord_view` (`swift=1`, rendered via `ViewPictures::part()` / `service()` / `png()` against `launcher-render.json`). Check BYOND `1`/`0` booleans by truthiness (`(bool)`, `!empty`).
+- `src/Civ13/World/Notices.php` adds PS13 notice kinds `siege`, `megabeast`, and `caravan` to `Notices::KINDS`.
+- HTTP webhooks under `/webhook/<server-key>/...` (e.g. `/webhook/fortress/...`) in `src/Civ13/HttpServiceManager.php`:
+  - `X-Webhook-Key` JSON `POST`: `discord_verify`, `discord_link`, `discord_entry`, and `player_notice` (`handlePlayerNoticeWebhook()` accepts both `POST` JSON with `X-Webhook-Key` and legacy `GET ?key=&data=`). `voice_roster` also uses `X-Webhook-Key`.
+  - `fortress_event`, `respawn_notice`, and `ticket` retain legacy `?key=&data=` compatibility.
+- Offline verification: run `php tests/local/ps13-fortress-play.php <autoload>` alongside `php tests/local/fortress-mode.php <autoload>` (both also run in `.github/workflows/local-profile.yml`).
+
 ## Opt-in Rigmesh RM01 IPC bridge (`src/Civ13/Mesh/`)
 
 The `Civ13\Mesh` bridge is strictly opt-in with **zero auto-wiring into `bot.php`**. Callers instantiate it explicitly via constructors or `fromStateDir()`. When `<stateDir>` or `ipc.json` is absent, `RigmeshIpcClient::fromStateDir()` returns `null`, and `MeshLifecycleBridge::fromStateDir()` / `MeshFileSyncAdapter::fromStateDir()` return inert instances reporting `mesh_unconfigured` fallback signals.
