@@ -41,7 +41,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail, help?: \Civ13\World\PlayerHelp, entry?: \Civ13\DiscordEntry} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail, help?: \Civ13\World\PlayerHelp, entry?: \Civ13\DiscordEntry, fortress?: \Civ13\World\FortressPlay} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -106,6 +106,14 @@ final class CommandService
         }
         if (isset($services['entry'])) {
             $this->registry->add(new Actions\DiscordPlay($services['entry']));
+        }
+        if (isset($services['fortress'])) {
+            $this->registry->add(
+                new Actions\FortressListAction($services['fortress']),
+                new Actions\FortressStatus($services['fortress']),
+                new Actions\FortressOrders($services['fortress']),
+                new Actions\FortressLook($services['fortress']),
+            );
         }
         $this->registry->add(...$actions);
         if (isset($services['help'])) {
@@ -248,6 +256,95 @@ final class CommandService
         return $next(0);
     }
 
+    /** Whether any enabled server runs Pocket Stronghold 13 Fortress Mode. */
+    public static function hasFortressServer(\Civ13\Civ13 $civ13): bool
+    {
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            if (method_exists($server, 'game') && $server->game() === 'ps13') {
+                return true;
+            }
+            if (method_exists($server, 'alternateGroupFile') && ($file = (string) $server->alternateGroupFile()) !== '') {
+                $group = \Civ13\GameGroupSwitch::read($file);
+                if ($group !== null && \Civ13\GameGroupSwitch::game($group) === 'ps13') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The PS13 Fortress Mode group root folder, from the fortress server's
+     * `ipc_group` / `shard_group` / `region_group`, or a sibling server's
+     * `alternate_group`.
+     *
+     * @return PromiseInterface<?string>
+     */
+    public static function fortressGroupRoot(\Civ13\Civ13 $civ13): PromiseInterface
+    {
+        $files = [];
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            if (method_exists($server, 'game') && $server->game() === 'ps13') {
+                foreach (['ipcGroupFile', 'shardGroupFile', 'regionGroupFile'] as $method) {
+                    if (method_exists($server, $method) && ($file = (string) $server->{$method}()) !== '') {
+                        $files[] = $file;
+                    }
+                }
+            }
+        }
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            if (method_exists($server, 'alternateGroupFile') && ($file = (string) $server->alternateGroupFile()) !== '') {
+                $files[] = $file;
+            }
+        }
+        $files = array_values(array_unique($files));
+        $next = function (int $i) use (&$next, $files): PromiseInterface {
+            if (! isset($files[$i])) {
+                return \React\Promise\resolve(null);
+            }
+
+            return \Civ13\Character\CharacterRecords::root($files[$i])->then(fn (?string $root) => $root ?? $next($i + 1));
+        };
+
+        return $next(0);
+    }
+
+    /** The Fortress Mode lobby directory for {@see \Civ13\FortressDirectory}, or null. */
+    public static function fortressLobbyDir(\Civ13\Civ13 $civ13): ?string
+    {
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            if (method_exists($server, 'game') && $server->game() === 'ps13' && is_string($server->basedir ?? null) && $server->basedir !== '') {
+                return $server->basedir;
+            }
+        }
+
+        return null;
+    }
+
+    /** Verified PS13 Discord Play service wired to the bot's fortress group root and verifier. */
+    public static function fortressPlay(\Civ13\Civ13 $civ13): \Civ13\World\FortressPlay
+    {
+        $root = fn (): PromiseInterface => self::fortressGroupRoot($civ13);
+        $bridge = \Civ13\World\AgentBridge::create($civ13->loop, $root);
+
+        return \Civ13\World\FortressPlay::create(
+            $civ13->loop,
+            $bridge,
+            $root,
+            fn (): ?string => self::fortressLobbyDir($civ13),
+            function (string $discordId) use ($civ13): ?string {
+                try {
+                    $ckey = ($civ13->verifier ?? null)?->get('discord', $discordId)['ss13'] ?? null;
+                } catch (\Throwable) {
+                    return null;
+                }
+
+                return is_string($ckey) ? $ckey : null;
+            }
+        );
+    }
+
     /**
      * Every half hour, rebuilds the website copies of shown characters from the
      * latest records (one player at a time) and sends them on to the main bot.
@@ -304,6 +401,7 @@ final class CommandService
                 'notices' => \Civ13\World\Notices::forBot($civ13),
                 'help' => self::playerHelp($civ13),
                 'entry' => $civ13->discordEntry(),
+            ] + (self::hasFortressServer($civ13) ? ['fortress' => self::fortressPlay($civ13)] : []) + [
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
                     'author' => $invocation->member?->user,

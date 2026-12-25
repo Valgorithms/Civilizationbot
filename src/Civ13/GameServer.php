@@ -1565,6 +1565,10 @@ class GameServer
     public function regionGroupFile(): string { return $this->regionGroupFile; }
     /** The shard group file (Civ13 scripts/shard-group) this server is a region of, or '' when it has none. */
     public function shardGroupFile(): string { return $this->ownGroupFile; }
+    /** The Fortress Mode IPC group file (PS13), or '' when it has none. */
+    public function ipcGroupFile(): string { return $this->ipcGroupFile; }
+    /** The alternate game group file when this host swaps games (e.g. TDM and Fortress Mode). */
+    public function alternateGroupFile(): string { return $this->alternateGroupFile; }
     public function hasGaiaHost(): bool { return $this->gaiaHost !== null; }
     public function hasSystemdUnit(): bool { return $this->systemdUnit !== null; }
     /** Accepted means systemd queued the job; hoststatus shows the unit's state. */

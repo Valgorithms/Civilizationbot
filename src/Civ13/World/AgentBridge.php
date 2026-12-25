@@ -36,7 +36,9 @@ final class AgentBridge
 {
     public const AGENT = 'discordbot';
     public const TOKEN_FILE = 'discordbot-token.txt';
-    public const ACTIONS = ['orders_list', 'orders_post', 'orders_cancel', 'mail_list', 'mail_send', 'plans_list', 'plans_answer', 'ai_slots', 'ai_request', 'ai_result', 'discord_view'];
+    public const PS13_ACTIONS = ['fortress_summary', 'fortress_orders_list', 'fortress_orders_post', 'fortress_orders_cancel'];
+    public const PS13_KINDS = ['PS13_LOBBY', 'PS13_FORT'];
+    public const ACTIONS = ['orders_list', 'orders_post', 'orders_cancel', 'mail_list', 'mail_send', 'plans_list', 'plans_answer', 'ai_slots', 'ai_request', 'ai_result', 'discord_view', 'fortress_summary', 'fortress_orders_list', 'fortress_orders_post', 'fortress_orders_cancel'];
     public const TIMEOUT_SECONDS = 5.0;
     public const MAX_REPLY_BYTES = 65540;
 
@@ -204,21 +206,92 @@ final class AgentBridge
     }
 
     /**
+     * Awake PS13 Fortress Mode worlds (lobby and fortress slots), by id.
+     *
+     * @return PromiseInterface<array<string, array{name: string, port: int, kind: string, fortress_id: ?string, players: ?int}>>
+     */
+    public function fortressRegions(): PromiseInterface
+    {
+        return $this->snapshot()->then(fn ($snapshot) => $snapshot === null ? [] : self::fortresses($snapshot, time()));
+    }
+
+    /**
+     * Awake PS13 Fortress Mode worlds (lobby and fortress slots) from a decoded host status snapshot.
+     *
+     * @return array<string, array{name: string, port: int, kind: string, fortress_id: ?string, players: ?int}>
+     */
+    public static function fortresses(mixed $snapshot, int $now): array
+    {
+        $status = is_array($snapshot) ? ($snapshot['status'] ?? null) : null;
+        $sampled = is_array($snapshot) ? ($snapshot['sampled_at'] ?? null) : null;
+        if (! is_array($snapshot) || ($snapshot['schema'] ?? null) !== 1 || ! is_int($sampled) || ! is_array($status) || ! is_array($status['regions'] ?? null)) {
+            return [];
+        }
+        if ($sampled > $now + 60 || $now - $sampled > WorldStatus::MAX_AGE) {
+            return [];
+        }
+        $found = [];
+        foreach ($status['regions'] as $id => $entry) {
+            if (! is_string($id) || ! WorldStatus::validId($id) || ! is_array($entry)) {
+                continue;
+            }
+            $kind = is_string($entry['kind'] ?? null) ? strtoupper($entry['kind']) : '';
+            if (! in_array($kind, self::PS13_KINDS, true)) {
+                continue;
+            }
+            if (($entry['state'] ?? null) !== 'awake' || ! empty($entry['keep_down'])) {
+                continue;
+            }
+            $port = $entry['port'] ?? null;
+            if (! is_int($port) || $port < 1 || $port > 65535) {
+                continue;
+            }
+            $name = is_string($entry['name'] ?? null) ? trim(preg_replace('/\s+/u', ' ', html_entity_decode($entry['name'], ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? '') : '';
+            if ($name === '' || mb_strlen($name) > 64) {
+                $name = ucfirst($id);
+            }
+            $view = is_array($entry['region_view'] ?? null) && ! isset($entry['region_view']['error']) ? $entry['region_view'] : [];
+            $fortressId = $entry['fortress_id'] ?? ($view['fortress_id'] ?? null);
+            $fortressId = is_string($fortressId) && preg_match('/^[0-9a-f]{8}$/D', $fortressId) === 1 ? $fortressId : null;
+            $players = $view['players'] ?? null;
+            $found[$id] = [
+                'name' => $name,
+                'port' => $port,
+                'kind' => $kind,
+                'fortress_id' => $fortressId,
+                'players' => is_int($players) && $players >= 0 && $players <= 10000 ? $players : null,
+            ];
+        }
+
+        return $found;
+    }
+
+    /**
      * Runs one discord_bridge action on the region at $port.
      *
      * @return PromiseInterface<mixed> The action's result; rejects with an {@see AgentBridgeError}.
      */
-    public function call(int $port, string $action, array $args): PromiseInterface
+    public function call(int $port, string $action, array $args, bool $swift = false): PromiseInterface
     {
         if (! in_array($action, self::ACTIONS, true) || $port < 1 || $port > 65535) {
             return reject(new \InvalidArgumentException('Unsupported bridge request'));
         }
 
-        return $this->token()->then(function (?string $token) use ($port, $action, $args) {
+        return $this->token()->then(function (?string $token) use ($port, $action, $args, $swift) {
             if ($token === null) {
                 throw new AgentBridgeError('unconfigured', "The bot can't reach the game yet.");
             }
-            $query = http_build_query(['agent_control' => '1', 'agent' => self::AGENT, 'token' => $token, 'action' => $action, 'args' => json_encode($args, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)], '', '&', PHP_QUERY_RFC3986);
+            $params = [
+                'agent_control' => '1',
+                'agent' => self::AGENT,
+                'token' => $token,
+                'action' => $action,
+                'args' => json_encode($args === [] ? new \stdClass() : $args, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
+            ];
+            if ($swift || in_array($action, self::PS13_ACTIONS, true)) {
+                $params['swift'] = '1';
+            }
+            $query = http_build_query($params, '', '&', PHP_QUERY_RFC3986);
 
             return $this->topic($port, $query)->then(function (?string $reply) {
                 $decoded = is_string($reply) ? json_decode($reply, true) : null;

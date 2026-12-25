@@ -548,18 +548,35 @@ class HttpServiceManager
     }
 
     /**
-     * Notices about one player's own character (Civ13 discord_notices.dm): sent as
-     * DMs only to the verified owner, only for kinds they turned on with
-     * `/civ notify settings`. Accepted at once; delivery happens on the loop.
+     * Notices about one player's own character (Civ13 discord_notices.dm, PS13
+     * core/modules/discord): delivered only to the verified owner in their
+     * private notice thread, only for kinds they turned on with
+     * `/civ notify settings`. Accepts both the legacy GET `?key=&data=` form
+     * and POST JSON with `X-Webhook-Key`. Accepted at once; delivery runs on
+     * the loop.
      */
     public function handlePlayerNoticeWebhook(ServerRequestInterface $request, GameServer $gameserver, ?\Civ13\World\Notices $notices = null): HttpResponse
     {
         $secret = $this->civ13->options['http_key'] ?? '';
-        $key = $request->getQueryParams()['key'] ?? null;
-        if (!is_string($secret) || $secret === '' || !is_string($key) || !hash_equals($secret, $key) || $gameserver->legacy_relay) {
+        $headerKey = $request->getHeaderLine('X-Webhook-Key');
+        $queryKey = $request->getQueryParams()['key'] ?? null;
+        $key = $headerKey !== '' ? $headerKey : (is_string($queryKey) ? $queryKey : '');
+        if (!is_string($secret) || $secret === '' || $key === '' || !hash_equals($secret, $key) || $gameserver->legacy_relay) {
             return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
         }
-        $data = self::decodeParamData($request);
+        $method = $request->getMethod();
+        if (!in_array($method, ['GET', 'POST'], true)) {
+            return new HttpResponse(HttpResponse::STATUS_METHOD_NOT_ALLOWED);
+        }
+        if ($method === 'POST') {
+            $body = (string) $request->getBody();
+            $data = $body !== '' && strlen($body) <= 8192 ? json_decode($body, true, 8) : null;
+            if (!is_array($data)) {
+                $data = self::decodeParamData($request);
+            }
+        } else {
+            $data = self::decodeParamData($request);
+        }
         if (\Civ13\World\Notices::validate($data) === null) {
             return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
         }
