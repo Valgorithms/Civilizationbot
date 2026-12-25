@@ -18,9 +18,9 @@ Runtime SQL is `<basedir>/SQL`; server metadata is `<basedir>/serverdata.txt`. M
   - `AgentBridge::decode()` stops at the first `\x00` byte so `swift=1` replies padded to 4200 bytes decode cleanly.
 - `src/Civ13/World/FortressPlay.php` encapsulates PS13 target resolution, live `fortress_summary` (falling back to `FortressDirectory` when parked/offline), `fortress_orders_list` / `fortress_orders_post` / `fortress_orders_cancel`, and serialized chunked `discord_view` (`swift=1`, rendered via `ViewPictures::part()` / `service()` / `png()` against `launcher-render.json`). Check BYOND `1`/`0` booleans by truthiness (`(bool)`, `!empty`).
 - `src/Civ13/World/Notices.php` adds PS13 notice kinds `siege`, `megabeast`, and `caravan` to `Notices::KINDS`.
-- HTTP webhooks under `/webhook/fortress/...` in `src/Civ13/HttpServiceManager.php`:
-  - `X-Webhook-Key` JSON `POST`: `/webhook/fortress/discord_verify`, `/webhook/fortress/discord_link`, `/webhook/fortress/discord_entry`, and `/webhook/fortress/player_notice` (`handlePlayerNoticeWebhook()` accepts both `POST` JSON with `X-Webhook-Key` and legacy `GET ?key=&data=`). `voice_roster` also uses `X-Webhook-Key`.
-  - `/webhook/fortress/fortress_event`, `/webhook/fortress/respawn_notice`, and `/webhook/fortress/ticket` retain legacy `?key=&data=` compatibility.
+- HTTP webhooks under `/webhook/<server-key>/...` (e.g. `/webhook/fortress/...`) in `src/Civ13/HttpServiceManager.php`:
+  - `X-Webhook-Key` JSON `POST`: `discord_verify`, `discord_link`, `discord_entry`, and `player_notice` (`handlePlayerNoticeWebhook()` accepts both `POST` JSON with `X-Webhook-Key` and legacy `GET ?key=&data=`). `voice_roster` also uses `X-Webhook-Key`.
+  - `fortress_event`, `respawn_notice`, and `ticket` retain legacy `?key=&data=` compatibility.
 - Offline verification: run `php tests/local/ps13-fortress-play.php <autoload>` alongside `php tests/local/fortress-mode.php <autoload>` (both also run in `.github/workflows/local-profile.yml`).
 
 ## Opt-in Rigmesh RM01 IPC bridge (`src/Civ13/Mesh/`)
