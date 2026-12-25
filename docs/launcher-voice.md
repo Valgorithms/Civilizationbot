@@ -5,8 +5,22 @@ is Civ13 `code/modules/voice/voice_chat.dm`, and the design is in Civ13
 `docs/launcher-voice-plan.md`. The code is `src/Civ13/VoiceLobbies.php`.
 
 - `POST /webhook/<server>/voice_roster` (whitelisted; `X-Webhook-Key`): the
-  game's `{v: 1, members: [{ckey, key, team, age}]}`. The answer is
-  `{ids: {ckey: Discord user ID}}` for every ckey that has an account so far.
+  game's `{v: 1, members: [{ckey, key, team, age}], matrix?: [{s, l, g, m?, c?}]}`.
+  The answer is `{ids: {ckey: Discord user ID}}` for every ckey that has an
+  account so far.
+- World-silence lease: `VoiceLobbies::ROSTER_LEASE` (45 seconds). Call
+  `tick()` every 5 seconds so silent worlds expire their launcher keys and
+  empty their Discord lobbies even if no further roster POST arrives. Stale
+  generation replays do not extend the lease, and `revoke()` drops a player
+  immediately with zero grace.
+- Optional Rigmesh voice bridge (`src/Civ13/Mesh/RigmeshVoiceBridge.php`): when
+  configured over RM01 IPC, rosters, hearing matrices, grants and revocations
+  are forwarded to Rigmesh's `ProximityVoiceRouter` for server-enforced
+  confidentiality on the wire (zero Discord lobby-write churn for proximity or
+  radio updates). Sealed `/voice/token` answers then include `transport`
+  (`rigmesh` or `hybrid`), `rigmesh_url`, `rigmesh_token` and `rigmesh_user`.
+  When Rigmesh is absent or offline, voice falls back cleanly to Discord
+  lobbies (`transport: "discord"`).
 - Age gate: Discord offers its social features only to users who meet the
   minimum age (13, or higher where their country requires it). The launcher
   asks the player to confirm it and the game sends `"age": 1` for that

@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Civ13;
 
+use Civ13\Mesh\RigmeshVoiceBridge;
 use React\Promise\PromiseInterface;
 
 /**
@@ -49,7 +50,10 @@ use React\Promise\PromiseInterface;
 final class VoiceLobbies
 {
     public const REMOVE_GRACE = 30;
+    public const ROSTER_LEASE = 45;
+    public const RECONCILE_INTERVAL = 5;
     public const MAX_MEMBERS = 500; // per world roster
+    public const MAX_MATRIX_EDGES = 4096;
     public const TOKEN_MARGIN = 86400; // re-mint a token with less than a day left
     public const IDLE_TIMEOUT = 600;
     public const SEAL_INFO = 'civ13-voice-seal';
@@ -61,8 +65,16 @@ final class VoiceLobbies
     private array $minting = [];
     /** @var array<string,array{server:string,ckey:string,key:string}> token id => owner */
     private array $keys = [];
-    /** @var array<string,array<string,array{team:string,seen:int}>> server => ckey => presence */
+    /** @var array<string,array<string,array{team:string,seen:int,gone?:int}>> server => ckey => presence */
     private array $rosters = [];
+    /** @var array<string,int> server => unix seconds of latest accepted roster */
+    private array $lastRosterAt = [];
+    /** @var array<string,int> server => latest accepted roster generation */
+    private array $worldGen = [];
+    /** @var array<string,list<array{s:string,l:string,g:int,m:int,c:string}>> server => raw matrix edges */
+    private array $matrices = [];
+    /** @var array<string,array<string,string>> server => ckey => Rigmesh session token */
+    private array $rigmeshTokens = [];
     /** @var array<string,string|false> lobby name => Discord lobby ID (false while creating) */
     private array $lobbies = [];
     /** @var array<string,array<string,true>> lobby name => user IDs Discord has as members */
@@ -83,6 +95,7 @@ final class VoiceLobbies
         private \Closure $updateMembers,
         private string $applicationId,
         ?\Closure $clock = null,
+        private ?RigmeshVoiceBridge $rigmesh = null,
     ) {
         $this->clock = $clock ?? static fn (): int => time();
     }
@@ -129,6 +142,54 @@ final class VoiceLobbies
         }
 
         return $members;
+    }
+
+    /**
+     * Parse the optional server-authoritative hearing matrix from a roster payload.
+     * Each entry is `{s: speaker_ckey, l: listener_ckey, g: 0..100, m?: 0..100, c?: "p"|"r"|"t"}`.
+     *
+     * @return list<array{s:string,l:string,g:int,m:int,c:string}>
+     */
+    public static function parseMatrix(mixed $data): array
+    {
+        if (!is_array($data) || !isset($data['matrix']) || !is_array($data['matrix'])) {
+            return [];
+        }
+        $edges = [];
+        foreach ($data['matrix'] as $edge) {
+            if (count($edges) >= self::MAX_MATRIX_EDGES) {
+                break;
+            }
+            if (!is_array($edge)) {
+                continue;
+            }
+            $s = $edge['s'] ?? null;
+            $l = $edge['l'] ?? null;
+            $g = $edge['g'] ?? null;
+            $m = $edge['m'] ?? 0;
+            $c = $edge['c'] ?? 'p';
+            if (!is_string($s) || preg_match('/^[a-z0-9]{1,30}$/D', $s) !== 1) {
+                continue;
+            }
+            if (!is_string($l) || preg_match('/^[a-z0-9]{1,30}$/D', $l) !== 1) {
+                continue;
+            }
+            if (!is_int($g) || $g < 0 || $g > 100) {
+                continue;
+            }
+            if (!is_int($m) || $m < 0 || $m > 100) {
+                continue;
+            }
+            if (!is_string($c) || !in_array($c, ['p', 'r', 't'], true)) {
+                continue;
+            }
+            if ($g === 0 || $s === $l) {
+                continue;
+            }
+            $edges[] = ['s' => $s, 'l' => $l, 'g' => $g, 'm' => $m, 'c' => $c];
+        }
+
+        return $edges;
     }
 
     /**
@@ -217,11 +278,20 @@ final class VoiceLobbies
      * returns the Discord user IDs known so far for its ckeys.
      *
      * @param  array<string,array{key:string,team:string}> $members from {@see parseRoster()}
+     * @param  list<array{s:string,l:string,g:int,m:int,c:string}> $matrix optional hearing matrix from {@see parseMatrix()}
      * @return array<string,string>                        ckey => Discord user ID
      */
-    public function roster(string $server, array $members): array
+    public function roster(string $server, array $members, array $matrix = [], ?int $gen = null): array
     {
         $now = ($this->clock)();
+        if ($gen !== null && isset($this->worldGen[$server]) && $gen < $this->worldGen[$server]) {
+            // Stale replay: do not extend the world-silence lease or alter presence.
+            return [];
+        }
+        $this->worldGen[$server] = $gen ?? (($this->worldGen[$server] ?? 0) + 1);
+        $this->lastRosterAt[$server] = $now;
+        $this->matrices[$server] = $matrix;
+
         // PHP turns numeric array keys ("123") into integers; ckeys stay strings.
         $members = array_combine(array_map('strval', array_keys($members)), array_values($members)) ?: [];
         foreach ($this->keys as $id => $owner) {
@@ -234,12 +304,22 @@ final class VoiceLobbies
             $ckey = (string) $ckey;
             $this->keys[self::tokenId($member['key'])] = ['server' => $server, 'ckey' => $ckey, 'key' => $member['key']];
             $presence[$ckey] = ['team' => $member['team'], 'seen' => $now];
+            if (!isset($this->rigmeshTokens[$server][$ckey])) {
+                $this->rigmeshTokens[$server][$ckey] = bin2hex(random_bytes(24));
+            }
             $this->ensureToken($ckey);
         }
         // The grace period runs from the first roster without the player.
         foreach ($presence as $ckey => $seen) {
             if (isset($members[(string) $ckey])) {
                 continue;
+            }
+            if (isset($this->rigmeshTokens[$server][$ckey])) {
+                unset($this->rigmeshTokens[$server][$ckey]);
+                $revokedUser = $this->tokens[$ckey]['user_id'] ?? null;
+                if ($revokedUser !== null && $this->rigmesh?->isConfigured()) {
+                    $this->rigmesh->revokeMember($server, $revokedUser);
+                }
             }
             $gone = $seen['gone'] ?? $now;
             if ($gone <= $now - self::REMOVE_GRACE) {
@@ -250,6 +330,7 @@ final class VoiceLobbies
         }
         $this->rosters[$server] = $presence;
         $this->syncServer($server);
+        $this->syncRigmesh($server);
 
         $ids = [];
         foreach ($members as $ckey => $member) {
@@ -263,29 +344,118 @@ final class VoiceLobbies
     }
 
     /**
+     * Immediately revoke a player's voice access with zero grace.
+     */
+    public function revoke(string $server, string $ckey): bool
+    {
+        $existed = isset($this->rosters[$server][$ckey]) || isset($this->rigmeshTokens[$server][$ckey]);
+        foreach ($this->keys as $id => $owner) {
+            if ($owner['server'] === $server && $owner['ckey'] === $ckey) {
+                unset($this->keys[$id]);
+                $existed = true;
+            }
+        }
+        unset($this->rosters[$server][$ckey], $this->rigmeshTokens[$server][$ckey]);
+        $userId = $this->tokens[$ckey]['user_id'] ?? null;
+        if ($userId !== null && $this->rigmesh?->isConfigured()) {
+            $this->rigmesh->revokeMember($server, $userId);
+        }
+        $this->syncServer($server);
+
+        return $existed;
+    }
+
+    /**
+     * Periodic lease reconciliation (call every {@see RECONCILE_INTERVAL} seconds).
+     * Expires worlds silent longer than {@see ROSTER_LEASE} fail-closed and retries
+     * pending Discord lobby updates without waiting for another roster POST.
+     *
+     * @return list<string> server keys whose world-silence lease expired
+     */
+    public function tick(): array
+    {
+        $now = ($this->clock)();
+        $expired = [];
+        foreach (array_keys($this->rosters) as $server) {
+            $last = $this->lastRosterAt[$server] ?? 0;
+            if ($now - $last > self::ROSTER_LEASE) {
+                foreach ($this->keys as $id => $owner) {
+                    if ($owner['server'] === $server) {
+                        unset($this->keys[$id]);
+                    }
+                }
+                if ($this->rigmesh?->isConfigured()) {
+                    foreach (array_keys($this->rosters[$server]) as $ckey) {
+                        $userId = $this->tokens[$ckey]['user_id'] ?? null;
+                        if ($userId !== null) {
+                            $this->rigmesh->revokeMember($server, $userId);
+                        }
+                    }
+                }
+                $this->rosters[$server] = [];
+                $this->matrices[$server] = [];
+                $this->rigmeshTokens[$server] = [];
+                $expired[] = $server;
+                $this->syncServer($server);
+                continue;
+            }
+            $changed = false;
+            foreach ($this->rosters[$server] as $ckey => $seen) {
+                if (isset($seen['gone']) && $seen['gone'] <= $now - self::REMOVE_GRACE) {
+                    unset($this->rosters[$server][$ckey]);
+                    $changed = true;
+                }
+            }
+            if ($changed) {
+                $this->syncServer($server);
+            } else {
+                $this->syncServer($server);
+            }
+        }
+
+        return $expired;
+    }
+
+    /**
      * The launcher's sealed token answer for a token ID, or null when the ID
-     * is unknown or its token is not ready yet.
+     * is unknown, its world lease expired, or its token is not ready yet.
      */
     public function token(string $id): ?string
     {
         if (preg_match('/^[0-9a-f]{64}$/D', $id) !== 1 || !isset($this->keys[$id])) {
             return null;
         }
+        $now = ($this->clock)();
         $owner = $this->keys[$id];
+        $last = $this->lastRosterAt[$owner['server']] ?? null;
+        if ($last === null || $now - $last > self::ROSTER_LEASE) {
+            return null;
+        }
         $token = $this->tokens[$owner['ckey']] ?? null;
-        if ($token === null || $token['expires_at'] <= ($this->clock)()) {
+        if ($token === null || $token['expires_at'] <= $now) {
             $this->ensureToken($owner['ckey']);
 
             return null;
         }
-        $payload = json_encode([
+        $fields = [
             'v' => 1,
             'application_id' => $this->applicationId,
             'server' => $owner['server'],
             'user_id' => $token['user_id'],
             'access_token' => $token['access_token'],
-            'expires_in' => $token['expires_at'] - ($this->clock)(),
-        ], JSON_THROW_ON_ERROR);
+            'expires_in' => $token['expires_at'] - $now,
+        ];
+        $rigmeshUrl = $this->rigmesh?->isConfigured() ? $this->rigmesh->voiceUrl() : null;
+        $rigmeshTok = $this->rigmeshTokens[$owner['server']][$owner['ckey']] ?? null;
+        if ($rigmeshUrl !== null && $rigmeshTok !== null) {
+            $fields['transport'] = $this->rigmesh->transportMode();
+            $fields['rigmesh_url'] = $rigmeshUrl;
+            $fields['rigmesh_token'] = $rigmeshTok;
+            $fields['rigmesh_user'] = $token['user_id'];
+        } else {
+            $fields['transport'] = 'discord';
+        }
+        $payload = json_encode($fields, JSON_THROW_ON_ERROR);
 
         return json_encode(['v' => 1, 'sealed' => self::seal($owner['key'], $id, $payload)], JSON_THROW_ON_ERROR);
     }
@@ -365,6 +535,7 @@ final class VoiceLobbies
             foreach (array_keys($this->rosters) as $server) {
                 if (isset($this->rosters[$server][$ckey])) {
                     $this->syncServer($server);
+                    $this->syncRigmesh($server);
                 }
             }
         }, function () use ($ckey): void {
@@ -393,6 +564,40 @@ final class VoiceLobbies
         }
 
         return $want;
+    }
+
+    private function syncRigmesh(string $server): void
+    {
+        if ($this->rigmesh === null || !$this->rigmesh->isConfigured()) {
+            return;
+        }
+        $members = [];
+        $ckeyToId = [];
+        foreach ($this->rosters[$server] ?? [] as $ckey => $presence) {
+            if (isset($presence['gone'])) {
+                continue;
+            }
+            $userId = $this->tokens[$ckey]['user_id'] ?? null;
+            if ($userId === null) {
+                continue;
+            }
+            $ckeyToId[(string) $ckey] = $userId;
+            $members[] = ['ckey' => (string) $ckey, 'user_id' => $userId, 'team' => $presence['team']];
+            $sessionTok = $this->rigmeshTokens[$server][$ckey] ?? null;
+            if ($sessionTok !== null) {
+                $this->rigmesh->grantSession($server, (string) $ckey, $userId, $sessionTok, 300);
+            }
+        }
+        $matrix = [];
+        foreach ($this->matrices[$server] ?? [] as $edge) {
+            $sId = $ckeyToId[$edge['s']] ?? null;
+            $lId = $ckeyToId[$edge['l']] ?? null;
+            if ($sId === null || $lId === null) {
+                continue;
+            }
+            $matrix[] = ['s' => $sId, 'l' => $lId, 'g' => $edge['g'], 'm' => $edge['m'], 'c' => $edge['c']];
+        }
+        $this->rigmesh->syncRoster($server, $members, $matrix, $this->worldGen[$server] ?? 1);
     }
 
     private function syncServer(string $server): void

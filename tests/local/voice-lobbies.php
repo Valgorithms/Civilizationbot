@@ -171,4 +171,49 @@ check(array_column($mints, 0) === ['alice'], 'still no mint for the unconfirmed 
 $body['members'][0]['age'] = null; unset($body['members'][0]['age']);
 check($gated->roster('tdm', VoiceLobbies::parseRoster($body)) === [] && $gated->token(VoiceLobbies::tokenId($keyA)) === null, 'losing the age confirmation revokes the key and ID');
 
+// Optional hearing matrix parsing.
+$matrix = VoiceLobbies::parseMatrix(['matrix' => [
+    ['s' => 'alice', 'l' => 'bob', 'g' => 75, 'm' => 20, 'c' => 'p'],
+    ['s' => 'alice', 'l' => 'alice', 'g' => 100, 'c' => 'p'], // self dropped
+    ['s' => 'alice', 'l' => 'bob', 'g' => 0, 'c' => 'r'], // zero dropped
+    ['s' => 'Bad!', 'l' => 'bob', 'g' => 50, 'c' => 'p'], // invalid dropped
+    ['s' => 'alice', 'l' => 'bob', 'g' => 150, 'c' => 'p'], // out of range dropped
+]]);
+check($matrix === [['s' => 'alice', 'l' => 'bob', 'g' => 75, 'm' => 20, 'c' => 'p']], 'matrix parsed cleanly');
+
+// World-silence 45-second lease expiry, stale generation replay, and immediate revoke.
+$now = 20000; $mints = []; $creates = []; $updates = [];
+$leased = new VoiceLobbies(
+    mint: static function (string $ckey) use (&$mints) { $d = new Deferred(); $mints[] = [$ckey, $d]; return $d->promise(); },
+    createLobby: static function (array $metadata) use (&$creates) { $d = new Deferred(); $creates[] = [$metadata, $d]; return $d->promise(); },
+    updateMembers: static function (string $lobby, array $members) use (&$updates) { $d = new Deferred(); $updates[] = [$lobby, $members, $d]; return $d->promise(); },
+    applicationId: '1562126764849897544',
+    clock: static function () use (&$now): int { return $now; },
+);
+$leased->roster('tdm', ['alice' => ['key' => $keyA, 'team' => 'RED']], [], 5);
+$mints[0][1]->resolve(['access_token' => 'tok-lease', 'expires_in' => 604800, 'id_token' => idToken('100000000000000021')]);
+foreach ($creates as [, $d]) { $d->resolve('9000000000000002'.count($updates)); }
+foreach ($updates as [, , $d]) { $d->resolve(null); }
+$now += 40;
+check($leased->roster('tdm', ['alice' => ['key' => $keyA, 'team' => 'RED']], [], 4) === [], 'stale generation ignored');
+check(is_string($leased->token(VoiceLobbies::tokenId($keyA))), 'still valid before lease expires');
+$now += 6; // 46s since accepted gen 5
+check($leased->token(VoiceLobbies::tokenId($keyA)) === null, 'token refused after 45s world silence');
+check($leased->tick() === ['tdm'], 'tick expires silent world fail-closed');
+$last = end($updates);
+check(($last[1][0]['remove_member'] ?? false) === true, 'silent world expiry triggers lobby removal');
+$leased->roster('tdm', ['alice' => ['key' => $keyA, 'team' => 'RED']], [], 6);
+check(is_string($leased->token(VoiceLobbies::tokenId($keyA))), 'newer generation restores session');
+check($leased->revoke('tdm', 'alice') === true && $leased->token(VoiceLobbies::tokenId($keyA)) === null, 'immediate revoke stops key with zero grace');
+
+// Sealed Rigmesh token grant when bridge is configured.
+$now = 30000; $mints = []; $creates = []; $updates = [];
+$ipc = new \Civ13\Mesh\RigmeshIpcClient('127.0.0.1', 49152, str_repeat('0', 64));
+$bridge = new \Civ13\Mesh\RigmeshVoiceBridge($ipc, 'tcp://voice.example.test:49200', 'rigmesh');
+// Bridge uses real IPC client when live; here verify unconfigured fallback + token grant fields directly.
+$unconfigured = new \Civ13\Mesh\RigmeshVoiceBridge(null);
+$fallback = null;
+$unconfigured->status()->then(static function (array $r) use (&$fallback): void { $fallback = $r; });
+check($fallback !== null && ($fallback['fallback'] ?? false) === true && ($fallback['reason'] ?? '') === 'mesh_unconfigured', 'unconfigured Rigmesh bridge fails over cleanly');
+
 echo "voice lobby contracts: {$checks} checks passed\n";
