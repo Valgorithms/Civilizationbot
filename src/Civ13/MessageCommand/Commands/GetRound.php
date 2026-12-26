@@ -17,6 +17,10 @@ use Civ13\Civ13;
 use Civ13\MessageCommand\Civ13MessageCommand;
 use Discord\Builders\Components\ActionRow;
 use Discord\Builders\Components\Button;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Section;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\Channel\Message;
 use Discord\Parts\Embed\Embed;
@@ -72,7 +76,8 @@ class GetRound extends Civ13MessageCommand
     }
 
     /**
-     * Builds the reply: one embed per server's round, adding staff-only details for admins.
+     * Builds the reply: one Components V2 Container card per server's round,
+     * keeping staff-only details and IP/CID redaction rules.
      *
      * @param Member                              $member  The requesting member, used for rank checks.
      * @param string                              $game_id The round id.
@@ -81,22 +86,80 @@ class GetRound extends Civ13MessageCommand
      */
     protected function createBuilder(Member $member, string $game_id, array $rounds, ?string $ckey = null): MessageBuilder
     {
-        $builder = Civ13::createBuilder(true)->setContent("Round `$game_id`".($ckey ? " (ckey: `$ckey`)" : ''));
+        $builder = Civ13::createBuilder(true)->setIsComponentsV2Flag(true);
+        $highStaff = $this->civ13->hasRank($member, ['Owner', 'Chief Technical Officer', 'Ambassador']);
+        $isAdmin = $this->civ13->hasRank($member, ['Admin']);
+        $budget = 3600;
+        $heading = "Round `{$game_id}`".($ckey ? " (ckey: `{$ckey}`)" : '');
+
         foreach ($rounds as $server => $round) {
-            $embed = $this->createEmbed(
-                $server,
-                $round,
-                $this->civ13->hasRank($member, ['Owner', 'Chief Technical Officer', 'Ambassador']),
-                $ckey
-            );
-            if ($this->civ13->hasRank($member, ['Admin'])) {
-                $this->addStaffDetails(
-                    $embed,
-                    $builder,
-                    $round
-                );
+            if ($budget < 120) {
+                break;
             }
-            $builder->addEmbed($embed);
+            $round['players'] = is_array($round['players'] ?? null) ? $round['players'] : [];
+            $lines = [
+                '**Start:** '.($round['start'] ?? 'Unknown').' · **End:** '.($round['end'] ?? 'Ongoing/Unknown'),
+            ];
+            $playerNames = implode(', ', array_keys($round['players']));
+            $lines[] = '**Players ('.count($round['players']).'):** '.($playerNames !== '' && strlen($playerNames) <= 900 ? $playerNames : 'Either none or too many to list!');
+            $discordIds = array_values(array_filter(array_map(
+                fn ($c) => ($item = $this->civ13->verifier->get('ss13', $c)) ? "<@{$item['discord']}>" : null,
+                array_keys($round['players'])
+            )));
+            if ($discordIds !== []) {
+                $verified = implode(', ', $discordIds);
+                $lines[] = '**Verified Players ('.count($discordIds).'):** '.(strlen($verified) <= 900 ? $verified : 'Too many to list!');
+            }
+            if ($ckey && $player = $round['players'][$ckey] ?? null) {
+                $player['ip'] ??= [];
+                $player['cid'] ??= [];
+                $ip = $highStaff ? implode(', ', $player['ip']) : 'Redacted';
+                $cid = $highStaff ? implode(', ', $player['cid']) : 'Redacted';
+                $login = $player['login'] ?? 'Unknown';
+                $logout = $player['logout'] ?? 'Unknown';
+                $lines[] = "**Player Data ({$ckey})**\nIP: `{$ip}` · CID: `{$cid}`\nLogin: {$login} · Logout: {$logout}";
+            }
+
+            $body = implode("\n", $lines);
+            $header = "## {$server}\n-# {$heading}";
+            $maxBody = max(100, $budget - mb_strlen($header) - 80);
+            if (mb_strlen($body) > $maxBody) {
+                $body = rtrim(mb_substr($body, 0, $maxBody - 1)).'…';
+            }
+
+            $container = Container::new()
+                ->setAccentColor(0x5865f2)
+                ->addComponent(TextDisplay::new($header))
+                ->addComponent(Separator::new())
+                ->addComponent(TextDisplay::new($body));
+
+            $budget -= mb_strlen($header) + mb_strlen($body);
+
+            if ($isAdmin) {
+                $log = (isset($round['log']) && ! empty($round['log']))
+                    ? str_replace('/', ';', "logs {$round['server_key']}{$round['log']}")
+                    : '';
+                $interrupted = ($round['interrupted'] ?? false) ? 'Yes' : 'No';
+                $footer = '-# Bot Logging Interrupted: **'.$interrupted.'** · Log: `'.($log ?: 'Unknown').'`';
+                $container->addComponent(Separator::new());
+                if ($log !== '') {
+                    $container->addComponent(
+                        Section::new()
+                            ->addComponent(TextDisplay::new($footer))
+                            ->setAccessory(
+                                Button::new(Button::STYLE_PRIMARY, $log)
+                                    ->setLabel('Log')
+                                    ->setEmoji('📝')
+                                    ->setListener(fn ($interaction) => $interaction->acknowledge()->then(fn () => $this->interaction_log_handler($interaction)), $this->discord, $oneOff = true)
+                            )
+                    );
+                } else {
+                    $container->addComponent(TextDisplay::new($footer));
+                }
+                $budget -= mb_strlen($footer);
+            }
+
+            $builder->addComponent($container);
         }
 
         return $builder;

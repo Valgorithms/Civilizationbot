@@ -15,6 +15,11 @@ namespace Civ13\MessageCommand\Commands;
 
 use Civ13\Civ13;
 use Civ13\MessageCommand\Civ13MessageCommand;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Section;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
+use Discord\Builders\Components\Thumbnail;
 use Discord\Parts\Channel\Message;
 use React\Promise\PromiseInterface;
 
@@ -43,15 +48,30 @@ class GetRounds extends Civ13MessageCommand
         if (! $rounds) {
             return $this->civ13->reply($message, 'No data found for that ckey.');
         }
-        $builder = Civ13::createBuilder();
-        foreach ($rounds as $server_name => $rounds) {
-            $embed = $this->civ13->createEmbed()->setTitle($server_name)->addFieldValues('Rounds', strval(count($rounds)));
-            if ($user = $this->civ13->verifier->getVerifiedUser($item)) {
-                $embed->setAuthor("{$user->username} ({$user->id})", $user->avatar);
-            }
-            $builder->addEmbed($embed);
+        $user = $this->civ13->verifier->getVerifiedUser($item);
+        $title = $user ? "## Rounds for {$user->username}\n-# `{$item['ss13']}` · <@{$user->id}>" : "## Rounds for `{$item['ss13']}`";
+        $container = Container::new()->setAccentColor(0x5865f2);
+        if ($user && ! empty($user->avatar)) {
+            $container->addComponent(
+                Section::new()
+                    ->addComponent(TextDisplay::new($title))
+                    ->setAccessory(Thumbnail::new($user->avatar)->setDescription("Discord avatar for {$user->username}"))
+            );
+        } else {
+            $container->addComponent(TextDisplay::new($title));
         }
 
-        return $message->reply($builder);
+        $lines = [];
+        foreach ($rounds as $server_name => $serverRounds) {
+            $lines[] = "• **{$server_name}:** ".count($serverRounds).' round'.(count($serverRounds) === 1 ? '' : 's');
+        }
+        $container->addComponent(Separator::new())
+            ->addComponent(TextDisplay::new(implode("\n", $lines)));
+
+        return $message->reply(
+            Civ13::createBuilder(true)
+                ->setIsComponentsV2Flag(true)
+                ->addComponent($container)
+        );
     }
 }

@@ -15,8 +15,10 @@ namespace Civ13\Command;
 
 use Discord\Builders\Components\ActionRow;
 use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Section;
 use Discord\Builders\Components\Separator;
 use Discord\Builders\Components\TextDisplay;
+use Discord\Builders\Components\Thumbnail;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\Channel\Message\Poll\PollCreateRequest;
 
@@ -28,6 +30,9 @@ final class Reply
 {
     /** Discord's text budget for one Components V2 message. */
     public const TEXT_LIMIT = 4000;
+
+    /** Discord's total component count cap for one Components V2 message (recursive). */
+    public const COMPONENT_LIMIT = 40;
 
     /** @param list<object> $components Top-level V2 components (Container, ActionRow, ...). */
     /** @var array<string, string> File name => bytes, sent with the message for `attachment://` URLs. */
@@ -184,8 +189,13 @@ final class Reply
         };
         $add((string) $builder->getContent());
         $first = true;
+        $accentSet = false;
         foreach ($builder->getEmbeds() ?? [] as $embed) {
             $embed = json_decode(json_encode($embed), true) ?: [];
+            if (! $accentSet && isset($embed['color']) && is_int($embed['color']) && $embed['color'] >= 0 && $embed['color'] <= 0xFFFFFF) {
+                $container->setAccentColor($embed['color']);
+                $accentSet = true;
+            }
             if (! $first) {
                 $container->addComponent(Separator::new());
             }
@@ -203,7 +213,23 @@ final class Reply
             if (! empty($embed['footer']['text'])) {
                 $lines[] = '-# '.$embed['footer']['text'];
             }
-            $add(implode(PHP_EOL, $lines));
+            $text = trim(implode(PHP_EOL, $lines));
+            $thumbUrl = isset($embed['thumbnail']['url']) && is_string($embed['thumbnail']['url']) ? trim($embed['thumbnail']['url']) : '';
+            if ($text !== '' && $thumbUrl !== '' && $budget > 0) {
+                $clipped = self::clip($text, $budget);
+                $budget -= mb_strlen($clipped);
+                $thumb = Thumbnail::new($thumbUrl);
+                if (! empty($embed['title']) && is_string($embed['title'])) {
+                    $thumb->setDescription(self::clip($embed['title'], 1024));
+                }
+                $container->addComponent(
+                    Section::new()
+                        ->addComponent(TextDisplay::new($clipped))
+                        ->setAccessory($thumb)
+                );
+            } else {
+                $add($text);
+            }
         }
         $components = [$container];
         foreach ($builder->getComponents() as $row) {
@@ -251,5 +277,100 @@ final class Reply
     public static function clip(string $text, int $limit): string
     {
         return mb_strlen($text) <= $limit ? $text : rtrim(mb_substr($text, 0, max(0, $limit - 1))).'…';
+    }
+
+    /**
+     * Recursively counts every component object in a V2 payload tree, matching
+     * Discord's 40-component limit (including Section accessories, Collapsible
+     * item children, OverflowMenu and MenuActionItem entries; excluding group
+     * and CollapsibleItem wrappers).
+     *
+     * @param list<mixed> $components Builder objects or decoded payload arrays.
+     */
+    public static function countComponents(array $components): int
+    {
+        $decoded = json_decode((string) json_encode(array_values($components)), true);
+        if (! is_array($decoded)) {
+            return 0;
+        }
+        $walk = static function (array $list) use (&$walk): int {
+            $total = 0;
+            foreach ($list as $node) {
+                if (! is_array($node)) {
+                    continue;
+                }
+                ++$total;
+                if (isset($node['components']) && is_array($node['components'])) {
+                    $total += $walk($node['components']);
+                }
+                foreach (['accessory', 'leading_accessory', 'trailing_accessory'] as $accKey) {
+                    if (isset($node[$accKey]) && is_array($node[$accKey])) {
+                        $total += $walk([$node[$accKey]]);
+                    }
+                }
+                if (($node['type'] ?? null) === 24 && isset($node['items']) && is_array($node['items'])) {
+                    foreach ($node['items'] as $item) {
+                        if (is_array($item) && isset($item['components']) && is_array($item['components'])) {
+                            $total += $walk($item['components']);
+                        }
+                    }
+                }
+                if (($node['type'] ?? null) === 25 && isset($node['groups']) && is_array($node['groups'])) {
+                    foreach ($node['groups'] as $group) {
+                        if (is_array($group) && isset($group['components']) && is_array($group['components'])) {
+                            $total += $walk($group['components']);
+                        }
+                    }
+                }
+            }
+
+            return $total;
+        };
+
+        return $walk($decoded);
+    }
+
+    /**
+     * Recursively counts combined TextDisplay (type 10) characters in a V2
+     * component tree, matching Discord's 4,000-character message limit.
+     *
+     * @param list<mixed> $components Builder objects or decoded payload arrays.
+     */
+    public static function textLength(array $components): int
+    {
+        $decoded = json_decode((string) json_encode(array_values($components)), true);
+        if (! is_array($decoded)) {
+            return 0;
+        }
+        $walk = static function (array $list) use (&$walk): int {
+            $total = 0;
+            foreach ($list as $node) {
+                if (! is_array($node)) {
+                    continue;
+                }
+                if (($node['type'] ?? null) === 10 && is_string($node['content'] ?? null)) {
+                    $total += mb_strlen($node['content']);
+                }
+                if (isset($node['components']) && is_array($node['components'])) {
+                    $total += $walk($node['components']);
+                }
+                foreach (['accessory', 'leading_accessory', 'trailing_accessory'] as $accKey) {
+                    if (isset($node[$accKey]) && is_array($node[$accKey])) {
+                        $total += $walk([$node[$accKey]]);
+                    }
+                }
+                if (($node['type'] ?? null) === 24 && isset($node['items']) && is_array($node['items'])) {
+                    foreach ($node['items'] as $item) {
+                        if (is_array($item) && isset($item['components']) && is_array($item['components'])) {
+                            $total += $walk($item['components']);
+                        }
+                    }
+                }
+            }
+
+            return $total;
+        };
+
+        return $walk($decoded);
     }
 }

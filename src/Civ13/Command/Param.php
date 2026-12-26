@@ -65,6 +65,11 @@ final class Param
         return new self($name, $description, self::USER, $required);
     }
 
+    public static function boolean(string $name, string $description, bool $required = false): self
+    {
+        return new self($name, $description, self::BOOLEAN, $required);
+    }
+
     /**
      * Converts raw text from a prefix command or form into this parameter's type.
      *

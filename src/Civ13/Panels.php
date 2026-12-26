@@ -16,6 +16,8 @@ namespace Civ13;
 use Discord\Builders\Components\ActionRow;
 use Discord\Builders\Components\Button;
 use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Label;
+use Discord\Builders\Components\Section;
 use Discord\Builders\Components\Separator;
 use Discord\Builders\Components\StringSelect;
 use Discord\Builders\Components\TextDisplay;
@@ -150,7 +152,7 @@ final class Panels
                 $this->staffButton(Button::danger(), '⏹️ Kill', "sp_kill_{$key}", fn (Interaction $i) => $this->serverAction($i, $key, 'Kill')),
                 $this->staffButton(Button::secondary(), '🗺️ Map', "sp_map_{$key}", fn (Interaction $i) => $this->promptMapSwap($i, $key)),
                 $this->staffButton(Button::secondary(), '📊 Status', "sp_status_{$key}", fn (Interaction $i) => $this->isStaff($i->member)
-                    ? $i->respondWithMessage($this->civ13->createServerstatusEmbed(), true)
+                    ? $i->respondWithMessage($this->civ13->createServerstatusCard(), true)
                     : $this->deny($i)),
             ]);
         }
@@ -279,10 +281,12 @@ final class Panels
         $status = $ckey !== null
             ? "You are verified as **{$ckey}**."
             : 'You are **not verified**. Use **Verify** to link your BYOND account.';
+        $accent = $ckey !== null ? 0x2ecc71 : 0x5865f2;
+
+        $verifyButton = Button::success('pp_verify')->setLabel('🔗 Verify')->setDisabled($ckey !== null)
+            ->setListener(fn (Interaction $i) => $this->verifyModal($i), $this->discord);
 
         $row1 = ActionRow::new()->addComponents([
-            Button::success('pp_verify')->setLabel('🔗 Verify')->setDisabled($ckey !== null)
-                ->setListener(fn (Interaction $i) => $this->verifyModal($i), $this->discord),
             Button::secondary('pp_roles')->setLabel('♻️ Refresh Roles')
                 ->setListener(fn (Interaction $i) => $this->refreshRoles($i), $this->discord),
             Button::secondary('pp_rank')->setLabel('🎖️ My Rank')
@@ -290,7 +294,7 @@ final class Panels
             Button::secondary('pp_bans')->setLabel('🚫 My Bans')
                 ->setListener(fn (Interaction $i) => $this->myBans($i), $this->discord),
             Button::secondary('pp_status')->setLabel('📊 Server Status')
-                ->setListener(fn (Interaction $i) => $i->respondWithMessage($this->civ13->createServerstatusEmbed(), true), $this->discord),
+                ->setListener(fn (Interaction $i) => $i->respondWithMessage($this->civ13->createServerstatusCard(), true), $this->discord),
         ]);
         $row2 = ActionRow::new()->addComponents([
             Button::primary('pp_campaign')->setLabel('⚔️ Join Campaign')
@@ -300,11 +304,13 @@ final class Panels
         ]);
 
         return $this->container([
-            TextDisplay::new("## 🎮 Player Panel\n{$status}"),
+            Section::new()
+                ->addComponent(TextDisplay::new("## 🎮 Player Panel\n{$status}"))
+                ->setAccessory($verifyButton),
             Separator::new(),
             $row1,
             $row2,
-        ]);
+        ], $accent);
     }
 
     private function verifyModal(Interaction $i): PromiseInterface
@@ -314,14 +320,14 @@ final class Panels
         }
 
         return $i->showModal('Verify your BYOND account', 'pp_verify_modal', [
-            ActionRow::new()->addComponent(
-                TextInput::new()
-                    ->setCustomId('ckey')
-                    ->setLabel('BYOND username (ckey)')
-                    ->setStyle(TextInput::STYLE_SHORT)
+            Label::new(
+                'BYOND username (ckey)',
+                TextInput::new(null, TextInput::STYLE_SHORT, 'ckey')
                     ->setMinLength(2)
                     ->setMaxLength(32)
+                    ->setPlaceholder('e.g. johndoe')
                     ->setRequired(true),
+                'Enter your exact BYOND key (letters and numbers, no spaces).'
             ),
         ], function (Interaction $si): PromiseInterface {
             $ckey = Civ13::sanitizeInput((string) $this->modalValue($si, 'ckey'));
@@ -531,9 +537,10 @@ final class Panels
     private function modalValue(Interaction $i, string $customId): ?string
     {
         foreach ($i->data->components ?? [] as $row) {
-            foreach ($row->components ?? [] as $component) {
+            $children = ($row->component ?? null) ? [$row->component] : ($row->components ?? []);
+            foreach ($children as $component) {
                 if (($component->custom_id ?? null) === $customId) {
-                    return $component->value ?? null;
+                    return isset($component->value) ? (string) $component->value : null;
                 }
             }
         }
@@ -542,11 +549,16 @@ final class Panels
     }
 
     /** @param list<mixed> $components */
-    private function container(array $components): MessageBuilder
+    private function container(array $components, ?int $accent = null): MessageBuilder
     {
+        $container = Container::new();
+        if ($accent !== null) {
+            $container->setAccentColor($accent);
+        }
+
         return Civ13::createBuilder(true)
             ->setIsComponentsV2Flag(true)
-            ->addComponent(Container::new()->addComponents($components));
+            ->addComponent($container->addComponents($components));
     }
 
     private function plain(string $text): MessageBuilder

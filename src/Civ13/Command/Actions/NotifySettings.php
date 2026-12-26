@@ -19,9 +19,9 @@ use Civ13\Command\Invocation;
 use Civ13\Command\Reply;
 use Civ13\Command\Tier;
 use Civ13\World\Notices;
-use Discord\Builders\Components\ActionRow;
 use Discord\Builders\Components\Button;
 use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Section;
 use Discord\Builders\Components\TextDisplay;
 use React\Promise\PromiseInterface;
 
@@ -88,27 +88,22 @@ final class NotifySettings extends BaseAction
     public static function card(array $settings, ?string $notice = null): Reply
     {
         $container = Container::new()->setAccentColor(self::ACCENT)->addComponent(TextDisplay::new('## Notifications'));
-        $lines = [];
-        foreach (Notices::KINDS as $kind => [$label]) {
-            $lines[] = (($settings[$kind] ?? false) ? '🟢 ' : '⚪ ').$label;
-        }
-        $container->addComponent(TextDisplay::new(implode("\n", $lines)));
         if ($notice !== null) {
             $container->addComponent(TextDisplay::new(Reply::clip($notice, 200)));
         }
-        $container->addComponent(TextDisplay::new('-# Notices about your own characters only, at most '.Notices::PER_HOUR.' an hour, in your own private thread in #mail-pers that only you can see. Your Discord must be verified to your game account. Only you see this.'));
-        $rows = [];
-        $row = ActionRow::new();
         foreach (Notices::KINDS as $kind => [$label]) {
-            if (count($row->getComponents()) === 5) {
-                $rows[] = $row;
-                $row = ActionRow::new();
-            }
             $on = $settings[$kind] ?? false;
-            $row->addComponent(Button::new($on ? Button::STYLE_SUCCESS : Button::STYLE_SECONDARY, CustomId::act(self::KEY, $kind))->setLabel(Reply::clip($label, 80)));
+            $container->addComponent(
+                Section::new()
+                    ->addComponent(TextDisplay::new(($on ? '🟢 ' : '⚪ ').$label))
+                    ->setAccessory(
+                        Button::new($on ? Button::STYLE_SUCCESS : Button::STYLE_SECONDARY, CustomId::act(self::KEY, $kind))
+                            ->setLabel($on ? 'On' : 'Off')
+                    )
+            );
         }
-        $rows[] = $row;
+        $container->addComponent(TextDisplay::new('-# Notices about your own characters only, at most '.Notices::PER_HOUR.' an hour, in your own private thread in #mail-pers that only you can see. Your Discord must be verified to your game account. Only you see this.'));
 
-        return Reply::v2([$container, ...$rows]);
+        return Reply::v2([$container]);
     }
 }

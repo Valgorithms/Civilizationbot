@@ -1548,20 +1548,13 @@ class Civ13
         }
 
         foreach ($this->civ14_enabled_gameservers ?? [] as $gameserver) {
-            $embed = json_decode(json_encode($gameserver->toEmbed()), true) ?: [];
-            $title = (string) ($embed['title'] ?? ($gameserver->name ?? 'Civ14'));
-            $lines = [];
-            foreach ($embed['fields'] ?? [] as $field) {
-                $lines[] = '**'.($field['name'] ?? '').':** '.($field['value'] ?? '');
-            }
-            $body = "## {$title}\n".($lines !== [] ? implode("\n", $lines) : "`{$gameserver->ip}:{$gameserver->port}`");
-            if ($containers !== [] && mb_strlen($body) > $budget) {
+            $card = $gameserver->toStatusCard();
+            $chars = self::containerTextLength($card);
+            if ($containers !== [] && $chars > $budget) {
                 break;
             }
-            $containers[] = \Discord\Builders\Components\Container::new()
-                ->setAccentColor(0x5865f2)
-                ->addComponent(\Discord\Builders\Components\TextDisplay::new(mb_substr($body, 0, max(100, $budget))));
-            $budget -= mb_strlen($body);
+            $containers[] = $card;
+            $budget -= $chars;
         }
 
         if ($containers === []) {
