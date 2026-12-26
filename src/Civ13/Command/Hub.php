@@ -15,8 +15,11 @@ namespace Civ13\Command;
 
 use Discord\Builders\Components\ActionRow;
 use Discord\Builders\Components\Button;
+use Discord\Builders\Components\Checkbox;
 use Discord\Builders\Components\Container;
 use Discord\Builders\Components\Label;
+use Discord\Builders\Components\RadioGroup;
+use Discord\Builders\Components\RadioGroupOption;
 use Discord\Builders\Components\Section;
 use Discord\Builders\Components\SelectMenuOption;
 use Discord\Builders\Components\SelectMenu;
@@ -155,10 +158,23 @@ final class Hub
         $fields = [];
         foreach ($action->params() as $param) {
             if ($param->choices) {
-                $input = $param->required ? StringSelect::new($param->name) : OptionalSelect::new($param->name);
-                foreach ($param->choices as $label => $value) {
-                    $input->addOption(SelectMenuOption::new((string) $label, (string) $value));
+                $useRadio = $param->required
+                    && count($param->choices) >= 2
+                    && count($param->choices) <= 5
+                    && self::choicesFitGroupOption($param->choices);
+                if ($useRadio) {
+                    $input = RadioGroup::new($param->name)->setRequired(true);
+                    foreach ($param->choices as $label => $value) {
+                        $input->addOption(new RadioGroupOption((string) $value, (string) $label));
+                    }
+                } else {
+                    $input = $param->required ? StringSelect::new($param->name) : OptionalSelect::new($param->name);
+                    foreach ($param->choices as $label => $value) {
+                        $input->addOption(SelectMenuOption::new((string) $label, (string) $value));
+                    }
                 }
+            } elseif ($param->type === Param::BOOLEAN) {
+                $input = Checkbox::new($param->name);
             } elseif ($param->type === Param::USER) {
                 $input = UserSelect::new($param->name);
             } else {
@@ -176,6 +192,20 @@ final class Hub
         }
 
         return $fields;
+    }
+
+    /** @param array<string|int, string> $choices */
+    private static function choicesFitGroupOption(array $choices): bool
+    {
+        foreach ($choices as $label => $value) {
+            $l = mb_strlen((string) $label);
+            $v = mb_strlen((string) $value);
+            if ($l < 1 || $l > 100 || $v < 1 || $v > 100) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @param array<string, string> $categories */

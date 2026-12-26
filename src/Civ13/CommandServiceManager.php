@@ -14,6 +14,10 @@ declare(strict_types=1);
 namespace Civ13;
 
 use Discord\Discord;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\File;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\MessageBuilder;
 use Discord\Helpers\RegisteredCommand;
 use Discord\Parts\Channel\Message;
@@ -454,14 +458,30 @@ class CommandServiceManager
         return true;
     }
     
-    /** Builds the help reply: an embed when it fits, otherwise a `commands.txt` attachment. */
+    /** Builds the help reply as a Components V2 card (inline when <= 3500 chars, otherwise attached `commands.txt`). */
     public function getHelpMessageBuilder(?string $guild_id = null, ?string $command = null, ?MessageBuilder $messagebuilder = new MessageBuilder()): MessageBuilder
     {
-        if ($embed = $this->getHelpEmbed($guild_id, $command)) {
-            return $messagebuilder->addEmbed($embed->setFooter($this->civ13->embed_footer));
+        $help = $this->getHelpString($guild_id, $command);
+        $container = Container::new()->setAccentColor(0x5865f2)
+            ->addComponent(TextDisplay::new('## Commands List'));
+        $messagebuilder->setIsComponentsV2Flag(true)->setAllowedMentions(['parse' => []]);
+
+        if ($help !== '' && mb_strlen($help) <= 3500) {
+            $container->addComponent(Separator::new())
+                ->addComponent(TextDisplay::new($help));
+        } else {
+            $summary = $help === ''
+                ? 'No commands are registered.'
+                : 'The command list exceeds the inline message limit. Download the full list below:';
+            $container->addComponent(Separator::new())
+                ->addComponent(TextDisplay::new($summary));
+            if ($help !== '') {
+                $container->addComponent(File::new('commands.txt'));
+                $messagebuilder->addFileFromContent('commands.txt', $help);
+            }
         }
 
-        return $messagebuilder->addFileFromContent('commands.txt', $this->getHelpString($guild_id, $command));
+        return $messagebuilder->addComponent($container);
     }
     /** The "Commands List" help embed for `$command_name` (or all commands), or false when empty or over 4096 chars. */
     public function getHelpEmbed(?string $guild_id = null, ?string $command_name = null): Embed|false

@@ -16,6 +16,9 @@ namespace Civ14;
 use Civ13\Civ13;
 use Civ13\Exceptions\PartException;
 use Civ13\OSFunctions;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\MessageBuilder;
 use Discord\Discord;
 use Discord\Helpers\Collection;
@@ -285,7 +288,49 @@ class GameServer
             return reject(new PartException($err));
         }
 
-        return $this->getStatus()->finally(fn (): PromiseInterface => $this->__processCurrentRoundMessage($channel, Civ13::createBuilder()->addEmbed($this->toEmbed())));
+        return $this->getStatus()->finally(fn (): PromiseInterface => $this->__processCurrentRoundMessage($channel, $this->createCurrentRoundCardMessageBuilder()));
+    }
+
+    /** Builds the Components V2 status card message for this Civ14 server. */
+    public function createCurrentRoundCardMessageBuilder(): MessageBuilder
+    {
+        return Civ13::createBuilder(true)
+            ->setIsComponentsV2Flag(true)
+            ->addComponent($this->toStatusCard());
+    }
+
+    /** Generates a Components V2 Container card representing the current state of this Civ14 server. */
+    public function toStatusCard(): Container
+    {
+        $online = ! empty($this->__status);
+        $accent = $online ? 0x2ecc71 : 0x4f545c;
+        $state = $online ? '🟢 **Online**' : '⚫ **Offline**';
+        $header = "## {$this->name}\n{$state} · `ss14://{$this->ip}:{$this->port}`";
+
+        $container = Container::new()
+            ->setAccentColor($accent)
+            ->addComponent(TextDisplay::new($header));
+
+        if (! $online) {
+            return $container;
+        }
+
+        $elapsed = ($this->round_start_time && $parsed = $this->parseElapsedTime()) ? $parsed : 'N/A';
+        $stats = [
+            "**Host:** {$this->host} · **Players:** {$this->playing}/{$this->soft_max_players}",
+            "**Map:** {$this->map} · **Round ID:** `{$this->round_id}` · **Elapsed:** {$elapsed}",
+        ];
+        if (! empty($this->players)) {
+            $players = implode(', ', $this->playersCollection(true)->toArray());
+            if (mb_strlen($players) > 900) {
+                $players = rtrim(mb_substr($players, 0, 899)).'…';
+            }
+            $stats[] = "**Playing:** {$players}";
+        }
+
+        return $container
+            ->addComponent(Separator::new())
+            ->addComponent(TextDisplay::new(implode("\n", $stats)));
     }
 
     /**

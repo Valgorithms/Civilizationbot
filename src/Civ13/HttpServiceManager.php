@@ -17,6 +17,11 @@ use Byond\Byond;
 use Civ13\ServerDirectory\ByondStatusProbe;
 use Civ13\ServerDirectory\Directory;
 use Civ13\ServerDirectory\Endpoint as DirectoryEndpoint;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Section;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
+use Discord\Builders\Components\Thumbnail;
 use Discord\Discord;
 use Discord\DiscordWebAuth;
 use Discord\Parts\Channel\Message;
@@ -2410,22 +2415,36 @@ class HttpServiceManager
                     $email = htmlspecialchars($parsedBody['email'] ?? 'No email provided');
                     $messageContent = htmlspecialchars($parsedBody['message'] ?? 'No message provided');
                     
-                    $embed = $this->civ13->createEmbed()
-                        ->addFieldValues('IP', $ip)
-                        ->addFieldValues('Byond Username', $ckey)
-                        ->addFieldValues('Email', $email)
-                        ->addFieldValues('Message', $messageContent)
-                        ->setAuthor('Anonymous', $this->discord->avatar);
+                    $authorName = 'Anonymous';
+                    $avatarUrl = $this->discord->avatar ?? null;
                     if ($item = $this->civ13->verifier->getVerifiedItem(Civ13::sanitizeInput($ckey))) {
                         if (isset($item['discord']) && $user = $this->discord->users->get('id', $item['discord'])) {
-                            $embed->setAuthor("{$user->username} ({$user->id})", $user->avatar ?? $this->discord->avatar);
+                            $authorName = "{$user->username} ({$user->id})";
+                            $avatarUrl = $user->avatar ?? $avatarUrl;
                         }
                     }
+                    $headerText = "## Contact Form Submission\n-# From {$authorName}";
+                    $container = Container::new()->setAccentColor(0x5865f2);
+                    if (is_string($avatarUrl) && $avatarUrl !== '') {
+                        $container->addComponent(
+                            Section::new()
+                                ->addComponent(TextDisplay::new($headerText))
+                                ->setAccessory(Thumbnail::new($avatarUrl)->setDescription("Avatar for {$authorName}"))
+                        );
+                    } else {
+                        $container->addComponent(TextDisplay::new($headerText));
+                    }
+                    $body = "**IP:** `{$ip}`\n**BYOND Username:** `{$ckey}`\n**Email:** `{$email}`\n\n**Message:**\n{$messageContent}";
+                    if (mb_strlen($body) > 3500) {
+                        $body = rtrim(mb_substr($body, 0, 3499)).'…';
+                    }
+                    $container->addComponent(Separator::new())
+                        ->addComponent(TextDisplay::new($body));
                     // Do not log the submitter's email or message body — they go
-                    // to the private #email channel embed above, not the logs.
+                    // to the private #email channel card above, not the logs.
                     $this->logger->info(sprintf('[CONTACT FORM] IP: %s, Byond Username: %s, message %d chars', $ip, $ckey, strlen((string) $messageContent)));
                     if (isset($this->civ13->channel_ids['email']) && $channel = $this->discord->getChannel($this->civ13->channel_ids['email'])) {
-                        $channel->sendMessage(Civ13::createBuilder()->addEmbed($embed));
+                        $channel->sendMessage(Civ13::createBuilder(true)->setIsComponentsV2Flag(true)->addComponent($container));
                     }
 
                     return HttpResponse::plaintext('Form submitted successfully');

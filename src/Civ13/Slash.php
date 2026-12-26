@@ -526,7 +526,7 @@ class Slash
 
         $this->discord->listenCommand(
             'stats',
-            fn (Interaction $interaction): PromiseInterface => $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('Civ13 Stats')->addEmbed($this->civ13->stats->handle()->setFooter($this->civ13->embed_footer)))
+            fn (Interaction $interaction): PromiseInterface => $this->respondWithMessage($interaction, $this->civ13->stats->handleCard())
         );
         
         $this->discord->listenCommand(
@@ -535,8 +535,7 @@ class Slash
         );
 
         $this->discord->listenCommand('players', function (Interaction $interaction): PromiseInterface {
-            //$this->respondWithMessage($interaction, array_reduce($this->civ13->enabled_gameservers, fn($builder, $gameserver) => $builder->addEmbed($gameserver->generateServerstatusEmbed()), Civ13::createBuilder())->setContent(implode(PHP_EOL, array_map(fn($gameserver) => "{$gameserver->name}: {$gameserver->ip}:{$gameserver->port}", $this->civ13->enabled_gameservers))))
-            return $this->respondWithMessage($interaction, $this->civ13->createServerstatusEmbed());
+            return $this->respondWithMessage($interaction, $this->civ13->createServerstatusCard());
         });
 
         $this->discord->listenCommand(
@@ -594,14 +593,25 @@ class Slash
                         $this->civ13->addDiscordRole($member, $this->civ13->role_ids['Banished']);
                     }
                 }
-                if (strlen($content) <= 2000) {
-                    return $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent($content));
-                }
-                if (strlen($content) <= 4096) {
-                    return $interaction->updateOriginalResponse(Civ13::createBuilder()->addEmbed($this->civ13->createEmbed()->setDescription($content)));
+                $ckey = (string) $item['ss13'];
+                $accent = $found ? 0xd83c3e : 0x2ecc71;
+                $heading = $found ? "## Ban Check: `{$ckey}`" : "## Ban Check: `{$ckey}` · Clean";
+                $builder = Civ13::createBuilder(true)->setIsComponentsV2Flag(true);
+                $container = \Discord\Builders\Components\Container::new()
+                    ->setAccentColor($accent)
+                    ->addComponent(\Discord\Builders\Components\TextDisplay::new($heading));
+                if (mb_strlen($content) <= 3600) {
+                    $container->addComponent(\Discord\Builders\Components\Separator::new())
+                        ->addComponent(\Discord\Builders\Components\TextDisplay::new(trim($content)));
+                } else {
+                    $safeName = preg_replace('/[^A-Za-z0-9_.-]/', '_', $ckey).'_bans.txt';
+                    $container->addComponent(\Discord\Builders\Components\Separator::new())
+                        ->addComponent(\Discord\Builders\Components\TextDisplay::new('Ban history exceeds the inline message limit. Download the full report below:'))
+                        ->addComponent(\Discord\Builders\Components\File::new($safeName));
+                    $builder->addFileFromContent($safeName, $content);
                 }
 
-                return $interaction->updateOriginalResponse(Civ13::createBuilder()->addFileFromContent($item['ss13'].'_bans.txt', $content));
+                return $interaction->updateOriginalResponse($builder->addComponent($container));
             });
         });
 

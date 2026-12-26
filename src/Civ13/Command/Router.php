@@ -482,6 +482,9 @@ final class Router
                 if (isset($component->values)) {
                     $list = is_array($component->values) ? $component->values : iterator_to_array($component->values);
                     $values[(string) $component->custom_id] = $list ? (string) reset($list) : null;
+                } elseif (isset($component->value) && is_bool($component->value)) {
+                    // Check bool before string cast: in PHP (string) false === ''.
+                    $values[(string) $component->custom_id] = $component->value ? 'true' : 'false';
                 } else {
                     $values[(string) $component->custom_id] = isset($component->value) ? (string) $component->value : null;
                 }
