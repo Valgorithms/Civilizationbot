@@ -93,20 +93,11 @@ final class Panels
                     'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
                 ]));
             }
-            if (! $commands->get('name', 'staffpanel')) {
-                $this->registered($commands, new Command($this->discord, [
-                    'name' => 'staffpanel',
-                    'description' => 'Open the staff control panel (servers, panic bunker, list refreshes).',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
-            }
-            if (! $commands->get('name', 'playerpanel')) {
-                $this->registered($commands, new Command($this->discord, [
-                    'name' => 'playerpanel',
-                    'description' => 'Open your personal panel: verify, roles, rank, bans, server status.',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                ]));
+            // Deprecated: replaced by stateless `/civstaff panel` and `/civ menu`.
+            foreach (['staffpanel', 'playerpanel'] as $legacy) {
+                if ($command = $commands->get('name', $legacy)) {
+                    $commands->delete($command);
+                }
             }
         }, fn (\Throwable $e) => $this->logger->error('[panels] command registration: '.$e->getMessage()));
     }
@@ -503,13 +494,8 @@ final class Panels
     }
 
     /** @return list<string> */
-    private function readMaps(): array
+    public static function parseMaps(string $raw): array
     {
-        $path = (isset($this->civ13->gitdir) ? $this->civ13->gitdir : '').Civ13::maps;
-        if (! is_file($path) || ! $raw = @file_get_contents($path)) {
-            return [];
-        }
-
         $maps = [];
         foreach (preg_split('/\r\n|\r|\n/', $raw) ?: [] as $line) {
             $trimmed = trim($line);
@@ -529,6 +515,17 @@ final class Panels
         }
 
         return array_keys($maps);
+    }
+
+    /** @return list<string> */
+    private function readMaps(): array
+    {
+        $path = (isset($this->civ13->gitdir) ? $this->civ13->gitdir : '').Civ13::maps;
+        if (! is_file($path) || ! $raw = @file_get_contents($path)) {
+            return [];
+        }
+
+        return self::parseMaps($raw);
     }
 
     private function modalValue(Interaction $i, string $customId): ?string

@@ -196,13 +196,20 @@ namespace {
         $discord->emit('init', [$discord]);
         check($bot->ready && $bot->verifier->ready && $bot->moderator->ready && $initCalls === 1, 'Real init path did not finish');
         check(!isset($bot->slash, $bot->panels), 'Delayed bootstrap ran early');
+        // Pre-seed deprecated legacy global commands to prove startup actively deletes them from the Discord API.
+        foreach (['ping', 'help', 'players', 'staffpanel', 'playerpanel'] as $legacy) {
+            $discord->globalCommands->saved[$legacy] = new Discord\Parts\Interactions\Command\Command($discord, ['name' => $legacy]);
+        }
         $loop->fireBootstrap();
         check($bot->slash instanceof Civ13\Slash && $bot->panels instanceof Civ13\Panels, 'Delayed Slash/Panels bootstrap did not finish');
         check($slashCalls === 1 && $discord->globalCommands->freshens === 2 && $discord->guildCommands->freshens === ($unconfigured ? 0 : 1), 'Command repositories were not refreshed through real setup');
-        foreach (['ping', 'help', 'staffpanel', 'playerpanel'] as $name) {
-            check(isset($discord->globalCommands->saved[$name], $discord->commands()[$name]), 'Missing global command or listener: '.$name);
+        foreach (['civ', 'civstaff'] as $name) {
+            check(isset($discord->globalCommands->saved[$name]), 'Missing unified hub command: '.$name);
         }
-        foreach (['unban', 'parole', 'permit', 'revoke'] as $name) {
+        foreach (['ping', 'help', 'players', 'staffpanel', 'playerpanel'] as $legacy) {
+            check(! isset($discord->globalCommands->saved[$legacy]), 'Deprecated legacy global command was not deleted: '.$legacy);
+        }
+        foreach (['unban', 'parole', 'release', 'permit', 'revoke'] as $name) {
             check(isset($discord->guildCommands->saved[$name]) === !$unconfigured, 'Missing guild command: '.$name);
         }
         check($bot->ss14verifier === null && !isset($discord->commands()['ss14']), 'Unavailable SS14 service registered');

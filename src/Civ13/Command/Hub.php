@@ -59,6 +59,15 @@ final class Hub
         return array_values(array_filter($this->registry->inCategory($slug), fn (Action $a) => $this->gate->allows($a, $member)));
     }
 
+    /** Quick-launch actions shown on the home dashboard when registered and permitted for the viewer. */
+    private const QUICK_LAUNCH = [
+        'server.status' => 'Server status',
+        'world.overview' => 'World overview',
+        'character.view' => 'My character',
+        'ask' => 'Ask for help',
+        'panel' => 'Staff panel',
+    ];
+
     public function home(?Member $member): Reply
     {
         $categories = $this->visibleCategories($member);
@@ -68,9 +77,29 @@ final class Hub
             $lines[] = "**$name** · $count command".($count === 1 ? '' : 's');
         }
         $container = Container::new()->setAccentColor(self::ACCENT)
-            ->addComponent(TextDisplay::new("## Civ13 commands\nPick a category to see its commands. Everything here also works as a slash command (`/civ`, or `/civstaff` for staff) and as a `!` command."))
+            ->addComponent(TextDisplay::new("## Civ13 commands\nUse a shortcut below or pick a category. Everything here also works as `/civ` (or `/civstaff` for staff) and with `!`."))
             ->addComponent(Separator::new())
             ->addComponent(TextDisplay::new($lines ? implode(PHP_EOL, $lines) : 'No commands are available to you here.'));
+
+        $shortcuts = [];
+        foreach (self::QUICK_LAUNCH as $key => $label) {
+            $action = $this->registry->get($key);
+            if ($action !== null && $this->gate->allows($action, $member)) {
+                $shortcuts[] = Button::new($key === 'panel' ? Button::STYLE_PRIMARY : Button::STYLE_SECONDARY, CustomId::run($key))
+                    ->setLabel($label);
+                if (count($shortcuts) >= 5) {
+                    break;
+                }
+            }
+        }
+        if ($shortcuts !== []) {
+            $row = ActionRow::new();
+            foreach ($shortcuts as $button) {
+                $row->addComponent($button);
+            }
+            $container->addComponent($row);
+        }
+
         if ($categories) {
             $container->addComponent(ActionRow::new()->addComponent($this->categorySelect($categories, null)));
         }

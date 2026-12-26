@@ -188,21 +188,11 @@ class Slash
                 $this->logger->debug(sprintf('[GLOBAL APPLICATION COMMAND LIST] `%s`', implode('`, `', $names)));
             }
 
-            // if ($command = $commands->get('name', 'ping')) $commands->delete($command);
-            if (! $commands->get('name', 'ping')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'ping',
-                    'description' => 'Replies with Pong!',
-                ]));
-            }
-
-            // if ($command = $commands->get('name', 'help')) $commands->delete($command);
-            if (! $commands->get('name', 'help')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'help',
-                    'description' => 'View a list of available commands',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                ]));
+            // Deprecated legacy global commands replaced by `/civ ping`, `/civ help`, `/civ server status`.
+            foreach (['ping', 'help', 'players'] as $legacy) {
+                if ($command = $commands->get('name', $legacy)) {
+                    $commands->delete($command);
+                }
             }
 
             if ($command = $commands->get('name', 'pull')) {
@@ -237,20 +227,6 @@ class Slash
 
             if ($command = $commands->get('name', 'invite')) {
                 $commands->delete($command);
-            }
-            /*if (! $commands->get('name', 'invite')) $this->save($commands, new Command($this->discord, [
-                    'name'                       => 'invite',
-                    'description'                => 'Bot invite link',
-                    'contexts'                   => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['manage_guild' => true]),
-            ]));*/
-
-            // if ($command = $commands->get('name', 'players')) $commands->delete($command);
-            if (! $commands->get('name', 'players')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'players',
-                    'description' => 'Show Space Station 13 server information',
-                ]));
             }
 
             // if ($command = $commands->get('name', 'ckey')) $commands->delete($command);
@@ -577,23 +553,9 @@ class Slash
                     ]));
                 }
 
-                if (! $commands->get('name', 'restart_server')) {
-                    $this->save($commands, new Command($this->discord, [
-                        'type' => Command::CHAT_INPUT,
-                        'name' => 'restart_server',
-                        'description' => 'Restart a Civ13 server',
-                        'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                        'default_member_permissions' => (string) new RolePermission($this->discord, ['view_audit_log' => true]),
-                        'options' => [
-                            [
-                                'name' => 'server',
-                                'description' => 'Which server to restart',
-                                'type' => Option::STRING,
-                                'required' => true,
-                                'choices' => $server_choices,
-                            ],
-                        ],
-                    ]));
+                // Deprecated: replaced by two-step confirmed `/civstaff panel`.
+                if ($command = $commands->get('name', 'restart_server')) {
+                    $commands->delete($command);
                 }
             }   // Remove the ranking commands if there are no servers to choose from
             // if ($command = $commands->get('name', 'rank')) $commands->delete($command);
