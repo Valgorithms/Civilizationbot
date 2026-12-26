@@ -230,6 +230,42 @@ foreach ([[false, false], [true, true]] as [$vouched, $given]) {
     check(isset($reply['payload']['token']) === $given, 'the relay carries whether the desktop bot vouches');
 }
 
+// Desktop bot linking an unseen ckey relays both the discord_entry vouch check and the link request to the primary bot.
+final class LinkRelayBrowser extends \React\Http\Browser
+{
+    public array $urls = [];
+    public function __construct(private HttpServiceManager $primary) {}
+    public function withTimeout($timeout) { return $this; }
+    public function withRejectErrorResponse($obeySuccessCode) { return $this; }
+    public function post($url, array $headers = [], $body = '')
+    {
+        $this->urls[] = (string) $url;
+        $req = new ServerRequest('POST', (string) $url, $headers, (string) $body);
+        $resp = str_ends_with((string) $url, '/discord_entry')
+            ? $this->primary->handleDiscordEntryRelay($req)
+            : $this->primary->handleInGameVerifyRelay($req);
+
+        return \React\Promise\resolve($resp);
+    }
+}
+foreach ([false, true] as $on) {
+    $id = (string) (((time() - 100 * 86400) * 1000 - 1420070400000) << 22);
+    $primary = manager($pv = verifier(false), 'relay-secret');
+    $pv->members = [$id];
+    setProp((fn () => $this->civ13)->call($primary), 'discordEntry', new \Civ13\DiscordEntry(['enabled' => $on], fn (): bool => true, fn () => \React\Promise\resolve(['joined' => time() - 8 * 86400, 'banished' => false]), fn (): bool => false, fn () => null), Civ13::class);
+    $desktop = manager(verifier(true), 'relay-secret');
+    $desktopCiv = (fn () => $this->civ13)->call($desktop);
+    setProp($desktopCiv, 'discordEntry', new \Civ13\DiscordEntry(['enabled' => false], fn (): bool => true, fn () => \React\Promise\resolve(null), fn (): bool => false, fn () => null), Civ13::class);
+    $desktopCiv->browser = $linkBrowser = new LinkRelayBrowser($primary);
+    $reply = json_decode((string) $desktop->handleDiscordLinkWebhook(gameRequest(['X-Webhook-Key' => 'webhook-key'], json_encode(['discord' => $id, 'ckey' => 'newkey'])), $gameserver)->getBody(), true);
+    check($linkBrowser->urls === ['http://civ13.com:55555/verified/discord_entry', 'http://civ13.com:55555/verified/ingame'], 'desktop link relays discord_entry then ingame');
+    check(isset($reply['token']) === $on, 'desktop link vouches new ckey via primary discord_entry');
+}
+// When the eligibility relay fails on a read-only desktop bot, handleDiscordLinkWebhook returns 503 instead of falling through with vouched=false.
+$failingDesktop = manager(verifier(true), '');
+$failingResp = $failingDesktop->handleDiscordLinkWebhook(gameRequest(['X-Webhook-Key' => 'webhook-key'], json_encode(['discord' => BOB, 'ckey' => 'newkey'])), $gameserver);
+check($failingResp->getStatusCode() === 503, 'desktop link returns 503 when discord_entry relay fails');
+
 // A desktop bot without a relay key answers the game without any network call.
 $relayed = null;
 manager(verifier(true), '')->relayInGameVerification('alice', 'ABCD-EFGH')->then(static function (array $r) use (&$relayed): void { $relayed = $r; });
@@ -242,6 +278,7 @@ foreach (array_merge([$code, str_replace('-', '', $code), 'webhook-key', 'relay-
 
 // And no log call in the verification paths names the code, the key, the body or the secret.
 $source = file_get_contents(__DIR__.'/../../src/Civ13/HttpServiceManager.php');
+check(str_contains($source, "'/verified/discord_entry'") && str_contains($source, 'handleDiscordEntryRelay($request)'), '/verified/discord_entry relay route is registered');
 $from = strpos($source, 'public function handleDiscordVerifyWebhook');
 $section = substr($source, $from, strpos($source, 'public static function inGameVerifyRequest') - $from);
 preg_match_all('/logger->\w+\((.*?)\);/s', $section, $calls);

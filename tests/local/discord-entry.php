@@ -213,4 +213,99 @@ settle($world->unban("d:$old", 'staff'));
 unlink($file);
 check($banned->did === ['-71', '-72'], 'unban clears the ban roles only');
 
+// Sealed desktop-bot -> primary-bot relay for Discord-only play entry checks.
+$down = false;
+$relayReq = static fn (string $body, string $method = 'POST') => new \React\Http\Message\ServerRequest($method, 'http://civ13.com:55555/verified/discord_entry', ['Content-Type' => 'application/json'], $body);
+$entryPayload = ['discord' => $old, 'ask' => 0, 'same_device' => []];
+$sealedEntry = \Civ13\InGameVerification::seal('relay-secret', 'discord_entry_request', $entryPayload);
+check(!str_contains($sealedEntry, $old) && !str_contains($sealedEntry, 'relay-secret'), 'sealed discord_entry relay hides id and secret');
+check($web->handleDiscordEntryRelay($relayReq($sealedEntry))->getStatusCode() === 403, 'entry relay off without INGAME_VERIFY_TOKEN');
+$bot->options['ingame_verify_key'] = 'relay-secret';
+check($web->handleDiscordEntryRelay($relayReq($sealedEntry, 'GET'))->getStatusCode() === 405, 'entry relay is POST only');
+check($web->handleDiscordEntryRelay($relayReq(json_encode($entryPayload)))->getStatusCode() === 403, 'unsealed entry relay is refused');
+check($web->handleDiscordEntryRelay($relayReq(\Civ13\InGameVerification::seal('wrong', 'discord_entry_request', $entryPayload)))->getStatusCode() === 403, 'entry relay refuses wrong key');
+check($web->handleDiscordEntryRelay($relayReq(\Civ13\InGameVerification::seal('relay-secret', 'request', $entryPayload)))->getStatusCode() === 403, 'entry relay refuses wrong direction');
+check($web->handleDiscordEntryRelay($relayReq(\Civ13\InGameVerification::seal('relay-secret', 'discord_entry_request', $entryPayload, null, time() - 120)))->getStatusCode() === 403, 'entry relay refuses stale message');
+check($web->handleDiscordEntryRelay($relayReq(\Civ13\InGameVerification::seal('relay-secret', 'discord_entry_request', ['discord' => 'bad'])))->getStatusCode() === 400, 'entry relay validates payload');
+$down = true;
+check($web->handleDiscordEntryRelay($relayReq($sealedEntry))->getStatusCode() === 503, 'entry relay returns 503 when Discord is down');
+$down = false;
+$relayResp = $web->handleDiscordEntryRelay($relayReq($sealedEntry));
+$relayBody = (string) $relayResp->getBody();
+check($relayResp->getStatusCode() === 200 && !str_contains($relayBody, '"state"'), 'entry relay seals the answer');
+check(\Civ13\InGameVerification::open('relay-secret', 'response', $relayBody, \Civ13\InGameVerification::nonceOf($sealedEntry)) === null, 'entry relay answer uses its own direction');
+check(\Civ13\InGameVerification::open('relay-secret', 'discord_entry_response', $relayBody, \Civ13\InGameVerification::nonceOf(\Civ13\InGameVerification::seal('relay-secret', 'discord_entry_request', $entryPayload))) === null, 'entry relay answer is bound to request nonce');
+$openedEntry = \Civ13\InGameVerification::open('relay-secret', 'discord_entry_response', $relayBody, \Civ13\InGameVerification::nonceOf($sealedEntry));
+check($openedEntry !== null && $openedEntry['payload'] === ['state' => 'yes', 'message' => ''], 'primary bot answers sealed entry relay');
+
+final class EntryRelayBrowser extends \React\Http\Browser
+{
+    public array $calls = [];
+    public $handler;
+    public function __construct(callable $handler) { $this->handler = $handler; }
+    public function withTimeout($timeout) { return $this; }
+    public function withRejectErrorResponse($obeySuccessCode) { return $this; }
+    public function post($url, array $headers = [], $body = '')
+    {
+        $this->calls[] = ['url' => (string) $url, 'headers' => $headers, 'body' => (string) $body];
+
+        return ($this->handler)((string) $url, $headers, (string) $body);
+    }
+}
+$desktopVerifier = $inert(EntryVerifier::class);
+$set($desktopVerifier, \Civ13\Verifier::class, 'readOnly', true);
+$set($desktopVerifier, \Civ13\Verifier::class, 'verify_url', 'http://civ13.com:55555/verified');
+$desktopBot = $inert(\Civ13\Civ13::class);
+$desktopBot->options = ['http_key' => 'webhook-key', 'ingame_verify_key' => 'relay-secret'];
+$desktopBot->verifier = $desktopVerifier;
+// Local DiscordEntry is off on the desktop bot: a yes answer proves it relayed to the primary bot.
+$set($desktopBot, \Civ13\Civ13::class, 'discordEntry', $make(['enabled' => false]));
+$relayBrowser = new EntryRelayBrowser(static fn (string $url, array $headers, string $body): PromiseInterface => resolve($web->handleDiscordEntryRelay(new \React\Http\Message\ServerRequest('POST', $url, $headers, $body))));
+$desktopBot->browser = $relayBrowser;
+$desktopWeb = $inert(\Civ13\HttpServiceManager::class);
+$desktopWeb->civ13 = $desktopBot;
+$desktopWeb->logger = $web->logger;
+check($desktopWeb->handleDiscordEntryRelay($relayReq($sealedEntry))->getStatusCode() === 403, 'a read-only desktop bot never accepts entry relays');
+$desktopPost = static fn (string $body) => $desktopWeb->handleDiscordEntryWebhook(new \React\Http\Message\ServerRequest('POST', 'http://127.0.0.1/webhook/x/discord_entry', ['X-Webhook-Key' => 'webhook-key'], $body), $world);
+$relayedResp = $desktopPost($body);
+check($relayedResp->getStatusCode() === 200 && json_decode((string) $relayedResp->getBody(), true) === ['state' => 'yes', 'message' => ''], 'desktop bot relays discord_entry to primary bot');
+check(count($relayBrowser->calls) === 1 && $relayBrowser->calls[0]['url'] === 'http://civ13.com:55555/verified/discord_entry' && !str_contains($relayBrowser->calls[0]['body'], $old), 'desktop bot posts sealed request to /verified/discord_entry');
+// Ask + same_device are forwarded intact through the relay.
+$reviewUser = $made(89, 7);
+$members[$reviewUser] = $in(30);
+$reviewResp = $desktopPost(json_encode(['discord' => $reviewUser, 'ask' => 1, 'same_device' => ['ada']]));
+check($reviewResp->getStatusCode() === 200 && json_decode((string) $reviewResp->getBody(), true)['state'] === 'asked' && count($cards) === 3, 'desktop relay forwards ask and same_device to primary bot');
+$sentReview = \Civ13\InGameVerification::open('relay-secret', 'discord_entry_request', $relayBrowser->calls[1]['body']);
+check($sentReview !== null && $sentReview['payload']['same_device'] === ['ada'] && $sentReview['payload']['ask'] === 1, 'recorded relay payload preserves same_device and ask');
+// Relayed desktop bot refuses local /civstaff discord-play reads and edits without mutating local state.
+$relayedAction = new DiscordPlay($entry, true);
+$relayedRun = static fn (array $args): string => json_encode(settle($relayedAction->run(new Invocation(Invocation::SOURCE_SLASH, '100000000000000009', null, $args)))->toMessage());
+check(str_contains($relayedRun(['do' => 'off']), 'main Civ13 bot') && $entry->enabled(), 'relayed desktop command refuses local toggle');
+check(str_contains($relayedRun(['do' => 'refuse', 'user' => $old]), 'main Civ13 bot') && $entry->account($old)['state'] === 'allowed', 'relayed desktop command refuses local decision');
+check(str_contains($relayedRun([]), 'main Civ13 bot'), 'relayed desktop command refuses stale local status');
+// Long response message is bounded to 400 characters.
+$relayBrowser->handler = static fn (string $url, array $headers, string $body): PromiseInterface => resolve(new \React\Http\Message\Response(200, ['Content-Type' => 'application/json'], \Civ13\InGameVerification::seal('relay-secret', 'discord_entry_response', ['state' => 'review', 'message' => str_repeat('a', 500)], \Civ13\InGameVerification::nonceOf($body))));
+$trimmed = json_decode((string) $desktopPost($body)->getBody(), true);
+check($trimmed['state'] === 'review' && strlen($trimmed['message']) === 400, 'desktop relay bounds relayed message length');
+// Failure modes: refused HTTP status, wrong direction, wrong nonce, invalid state, network error, missing config -> 503.
+$relayBrowser->handler = static fn (): PromiseInterface => resolve(new \React\Http\Message\Response(503));
+check($desktopPost($body)->getStatusCode() === 503, 'desktop relay returns 503 when primary bot returns 503');
+$relayBrowser->handler = static fn (string $url, array $headers, string $body): PromiseInterface => resolve(new \React\Http\Message\Response(200, [], \Civ13\InGameVerification::seal('relay-secret', 'response', ['state' => 'yes', 'message' => ''], \Civ13\InGameVerification::nonceOf($body))));
+check($desktopPost($body)->getStatusCode() === 503, 'desktop relay rejects wrong response direction');
+$relayBrowser->handler = static fn (): PromiseInterface => resolve(new \React\Http\Message\Response(200, [], \Civ13\InGameVerification::seal('relay-secret', 'discord_entry_response', ['state' => 'yes', 'message' => ''], 'wrongnonce')));
+check($desktopPost($body)->getStatusCode() === 503, 'desktop relay rejects mismatched response nonce');
+$relayBrowser->handler = static fn (string $url, array $headers, string $body): PromiseInterface => resolve(new \React\Http\Message\Response(200, [], \Civ13\InGameVerification::seal('relay-secret', 'discord_entry_response', ['state' => 'maybe', 'message' => ''], \Civ13\InGameVerification::nonceOf($body))));
+check($desktopPost($body)->getStatusCode() === 503, 'desktop relay rejects invalid entry state');
+$relayBrowser->handler = static fn (): PromiseInterface => reject(new RuntimeException('unreachable'));
+check($desktopPost($body)->getStatusCode() === 503, 'desktop relay returns 503 on network failure');
+$callsBefore = count($relayBrowser->calls);
+$desktopBot->options['ingame_verify_key'] = '';
+check($desktopPost($body)->getStatusCode() === 503 && count($relayBrowser->calls) === $callsBefore, 'unconfigured desktop relay returns 503 without network call');
+$desktopBot->options['ingame_verify_key'] = 'relay-secret';
+$badHostVerifier = $inert(EntryVerifier::class);
+$set($badHostVerifier, \Civ13\Verifier::class, 'readOnly', true);
+$set($badHostVerifier, \Civ13\Verifier::class, 'verify_url', 'http://evil.example/verified');
+$desktopBot->verifier = $badHostVerifier;
+check($desktopPost($body)->getStatusCode() === 503 && count($relayBrowser->calls) === $callsBefore, 'desktop relay refuses non-hosted verify_url without network call');
+
 echo "discord-entry: $checks checks passed\n";

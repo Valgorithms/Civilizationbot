@@ -105,7 +105,7 @@ final class CommandService
             $this->registry->add(new Actions\Ask($services['help']), new Actions\Ask($services['help'], null, true), new Actions\Design($services['help']));
         }
         if (isset($services['entry'])) {
-            $this->registry->add(new Actions\DiscordPlay($services['entry']));
+            $this->registry->add(new Actions\DiscordPlay($services['entry'], (bool) ($services['entry_relayed'] ?? false)));
         }
         if (isset($services['fortress'])) {
             $this->registry->add(
@@ -425,6 +425,7 @@ final class CommandService
                 'notices' => \Civ13\World\Notices::forBot($civ13),
                 'help' => self::playerHelp($civ13),
                 'entry' => $civ13->discordEntry(),
+                'entry_relayed' => isset($civ13->verifier->readOnly) && $civ13->verifier->readOnly,
                 'staff_panel' => self::staffPanelOps($civ13),
                 'staff_player' => self::staffPlayerOps($civ13),
                 'staff_logs' => self::staffLogsOps($civ13),
