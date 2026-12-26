@@ -1128,6 +1128,8 @@ class HttpServiceManager
     /**
      * Whether a Discord user may play without a BYOND key (Civ13 agent_discord_entry.dm). Same key
      * header as discord_verify; answers 200 JSON {state, message}, or 503 when Discord can't be asked.
+     * The primary bot decides directly; a desktop bot with a read-only verifier relays it, sealed,
+     * to the primary bot so `/civstaff discord-play` stays managed in one place.
      */
     public function handleDiscordEntryWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
     {
@@ -1144,7 +1146,7 @@ class HttpServiceManager
             return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
         }
         try {
-            return HttpResponse::json(\React\Async\await($this->civ13->discordEntry()->answer($data['discord'], $data['ask'], $data['same_device'])));
+            return HttpResponse::json(\React\Async\await($this->discordEntryAnswer($data['discord'], $data['ask'], $data['same_device'])));
         } catch (\Throwable $e) {
             $this->logger->warning('Discord entry check failed: '.$e->getMessage());
 
@@ -1178,7 +1180,7 @@ class HttpServiceManager
         $vouched = $verifier->seen($data['ckey']);
         if (!$vouched) {
             try {
-                $vouched = \React\Async\await($this->civ13->discordEntry()->answer($who['discord'], false, $who['same_device']))['state'] === 'yes';
+                $vouched = \React\Async\await($this->discordEntryAnswer($who['discord'], false, $who['same_device']))['state'] === 'yes';
             } catch (\Throwable $e) {
                 $this->logger->warning('Discord entry check failed: '.$e->getMessage());
             }
@@ -1216,6 +1218,40 @@ class HttpServiceManager
         }
 
         return HttpResponse::plaintext(InGameVerification::seal($secret, 'response', $answer, $opened['nonce']))
+            ->withHeader('Content-Type', 'application/json');
+    }
+
+    public const DISCORD_ENTRY_RELAY_MAX_BYTES = 16384;
+
+    /**
+     * Primary bot: Discord-only play entry checks relayed by a desktop bot that shares INGAME_VERIFY_TOKEN.
+     * Request and answer are sealed with it ({@see InGameVerification::seal()}), bound by direction and nonce.
+     */
+    public function handleDiscordEntryRelay(ServerRequestInterface $request): HttpResponse
+    {
+        $secret = $this->civ13->options['ingame_verify_key'] ?? '';
+        if (!is_string($secret) || $secret === '' || (isset($this->civ13->verifier->readOnly) && $this->civ13->verifier->readOnly)) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        if ($request->getMethod() !== 'POST') {
+            return new HttpResponse(HttpResponse::STATUS_METHOD_NOT_ALLOWED);
+        }
+        $opened = InGameVerification::open($secret, 'discord_entry_request', (string) $request->getBody(), null, null, self::DISCORD_ENTRY_RELAY_MAX_BYTES);
+        if ($opened === null) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        if (!$data = DiscordEntry::parse($opened['payload'])) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        try {
+            $answer = \React\Async\await($this->civ13->discordEntry()->answer($data['discord'], $data['ask'], $data['same_device']));
+        } catch (\Throwable $e) {
+            $this->logger->warning('Discord entry relay check failed: '.$e->getMessage());
+
+            return new HttpResponse(HttpResponse::STATUS_SERVICE_UNAVAILABLE);
+        }
+
+        return HttpResponse::plaintext(InGameVerification::seal($secret, 'discord_entry_response', $answer, $opened['nonce']))
             ->withHeader('Content-Type', 'application/json');
     }
 
@@ -1282,6 +1318,61 @@ class HttpServiceManager
                 return true;
             }
             throw new \RuntimeException('The main bot refused the website profile (HTTP '.$response->getStatusCode().')');
+        });
+    }
+
+    /**
+     * Primary bot checks Discord directly; a desktop bot with a read-only verifier relays the
+     * check to the primary bot so `/civstaff discord-play` stays managed in one place.
+     *
+     * @param  list<string>                                         $sameDevice
+     * @return PromiseInterface<array{state:string,message:string}>
+     */
+    private function discordEntryAnswer(string $discordId, bool $ask, array $sameDevice): PromiseInterface
+    {
+        if (isset($this->civ13->verifier->readOnly) && $this->civ13->verifier->readOnly) {
+            return $this->relayDiscordEntry($discordId, $ask, $sameDevice);
+        }
+
+        return $this->civ13->discordEntry()->answer($discordId, $ask, $sameDevice);
+    }
+
+    /**
+     * Desktop bot: forwards a Discord-only play entry check to the primary bot, sealed both ways.
+     * Resolves {state, message}; rejects when unconfigured, refused or unreachable so the game gets 503.
+     *
+     * @param  list<string>                                         $sameDevice
+     * @return PromiseInterface<array{state:string,message:string}>
+     */
+    public function relayDiscordEntry(string $discordId, bool $ask = false, array $sameDevice = []): PromiseInterface
+    {
+        $verifyUrl = isset($this->civ13->verifier->verify_url) ? $this->civ13->verifier->verify_url : '';
+        $url = InGameVerification::relayUrl($verifyUrl);
+        $key = $this->civ13->options['ingame_verify_key'] ?? '';
+        if ($url === null || !is_string($key) || $key === '') {
+            return \React\Promise\reject(new \RuntimeException('No main bot to check Discord-only play with (verify_url or INGAME_VERIFY_TOKEN missing)'));
+        }
+        $url = substr($url, 0, -strlen('/ingame')).'/discord_entry';
+        $body = InGameVerification::seal($key, 'discord_entry_request', [
+            'discord' => $discordId,
+            'ask' => $ask ? 1 : 0,
+            'same_device' => array_values($sameDevice),
+        ]);
+        $nonce = InGameVerification::nonceOf($body);
+
+        return $this->civ13->browser->withTimeout(12.0)->withRejectErrorResponse(false)->post(
+            $url,
+            ['Content-Type' => 'application/json'],
+            $body
+        )->then(function (ResponseInterface $response) use ($key, $nonce): array {
+            $opened = $response->getStatusCode() === 200
+                ? InGameVerification::open($key, 'discord_entry_response', (string) $response->getBody(), $nonce)
+                : null;
+            $answer = $opened['payload'] ?? null;
+            if (is_array($answer) && in_array($answer['state'] ?? null, ['yes', 'review', 'asked', 'no'], true) && is_string($answer['message'] ?? null)) {
+                return ['state' => $answer['state'], 'message' => mb_substr($answer['message'], 0, 400)];
+            }
+            throw new \RuntimeException('The main Civ13 bot refused the Discord entry check (HTTP '.$response->getStatusCode().')');
         });
     }
 
@@ -2276,6 +2367,11 @@ class HttpServiceManager
             ->offsetSet(
                 '/verified/ingame', // Desktop bots relay in-game verification here (INGAME_VERIFY_TOKEN)
                 fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleInGameVerifyRelay($request),
+                false
+            )
+            ->offsetSet(
+                '/verified/discord_entry', // Desktop bots relay Discord-only play entry checks here (INGAME_VERIFY_TOKEN)
+                fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleDiscordEntryRelay($request),
                 false
             )
             ->offsetSet(

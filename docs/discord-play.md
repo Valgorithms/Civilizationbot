@@ -50,4 +50,10 @@ key stays off and nothing is written over it: repair or remove the file, then re
 `{"state": "yes"|"review"|"asked"|"no", "message": "<text for the player>"}`, or 503 when
 Discord can't be asked.
 
+A desktop bot with a read-only verifier forwards this check (and the vouched check inside
+`discord_link`) to the primary bot's `POST /verified/discord_entry` endpoint beside its hosted
+verified list (`verification_source.url` + `/discord_entry`), sealed both ways with
+`INGAME_VERIFY_TOKEN` (`InGameVerification::seal()`), so `/civstaff discord-play` stays managed
+on the primary bot.
+
 Test: `php tests/local/discord-entry.php vendor/autoload.php`.
