@@ -115,6 +115,9 @@ final class CommandService
                 new Actions\FortressLook($services['fortress']),
             );
         }
+        if (isset($services['staff_panel'])) {
+            $this->registry->add(new Actions\StaffPanel($services['staff_panel']));
+        }
         $this->registry->add(...$actions);
         if (isset($services['help'])) {
             // Help may suggest the public commands, never staff ones.
@@ -401,6 +404,7 @@ final class CommandService
                 'notices' => \Civ13\World\Notices::forBot($civ13),
                 'help' => self::playerHelp($civ13),
                 'entry' => $civ13->discordEntry(),
+                'staff_panel' => self::staffPanelOps($civ13),
             ] + (self::hasFortressServer($civ13) ? ['fortress' => self::fortressPlay($civ13)] : []) + [
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
@@ -650,5 +654,73 @@ final class CommandService
         }
 
         return $out;
+    }
+
+    /** Builds the injected operations array for `/civstaff panel` from a live {@see \Civ13\Civ13} instance. */
+    public static function staffPanelOps(\Civ13\Civ13 $civ13): array
+    {
+        return [
+            'servers' => static function () use ($civ13): array {
+                $out = [];
+                foreach ($civ13->enabled_gameservers as $server) {
+                    $status = $server->refreshLocalServerStatus();
+                    $out[] = [
+                        'key' => (string) $server->key,
+                        'name' => (string) $server->name,
+                        'status' => \Civ13\GameServer::statusLabel($status),
+                        'host' => (string) ($server->host ?? 'Unavailable'),
+                        'players' => (int) $server->localServerPlayerCount(),
+                        'gaia' => $server->hasGaiaHost(),
+                    ];
+                }
+
+                return $out;
+            },
+            'maps' => static function () use ($civ13): array {
+                $path = (isset($civ13->gitdir) ? $civ13->gitdir : '').\Civ13\Civ13::maps;
+                if (! is_file($path) || ! ($raw = @file_get_contents($path))) {
+                    return [];
+                }
+
+                return \Civ13\Panels::parseMaps($raw);
+            },
+            'panic_bunker' => static fn (): bool => (bool) ($civ13->panic_bunker ?? false),
+            'can_control' => static fn (?\Discord\Parts\User\Member $member): bool => $member !== null && self::memberHasRank($civ13->role_ids ?? [], $member, ['Owner', 'Chief Technical Officer', 'Ambassador', 'Admin']),
+            'lifecycle' => static function (string $key, string $method) use ($civ13): PromiseInterface {
+                $server = $civ13->enabled_gameservers[$key] ?? null;
+                if ($server === null || ! in_array($method, ['Host', 'Restart', 'Kill'], true)) {
+                    return \React\Promise\reject(new \RuntimeException("Server `$key` is not available."));
+                }
+
+                return \React\Promise\resolve(null)->then(static fn () => $server->{$method}(null, true));
+            },
+            'map_swap' => static function (string $key, string $map, string $actor) use ($civ13): PromiseInterface {
+                $server = $civ13->enabled_gameservers[$key] ?? null;
+                if ($server === null) {
+                    return \React\Promise\reject(new \RuntimeException("Server `$key` is not available."));
+                }
+
+                return \React\Promise\resolve(null)->then(static fn () => $server->MapSwap($map, $actor));
+            },
+            'toggle_bunker' => static function () use ($civ13): bool {
+                return $civ13->panic_bunker = ! ($civ13->panic_bunker ?? false);
+            },
+            'refresh_admins' => static fn (): PromiseInterface => \React\Promise\resolve(null)->then(static fn () => $civ13->adminlistUpdate()),
+            'sync_bans' => static function () use ($civ13): PromiseInterface {
+                $promises = [];
+                foreach ($civ13->enabled_gameservers as $server) {
+                    $promises[] = $server->banlog_update();
+                }
+
+                return \React\Promise\all($promises);
+            },
+            'fix_roles' => static function () use ($civ13): PromiseInterface {
+                if (method_exists($civ13, 'fixroles')) {
+                    return \React\Promise\resolve($civ13->fixroles());
+                }
+
+                return \React\Promise\resolve(null);
+            },
+        ];
     }
 }
