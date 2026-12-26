@@ -188,8 +188,8 @@ class Slash
                 $this->logger->debug(sprintf('[GLOBAL APPLICATION COMMAND LIST] `%s`', implode('`, `', $names)));
             }
 
-            // Deprecated legacy global commands replaced by `/civ ping`, `/civ help`, `/civ server status`.
-            foreach (['ping', 'help', 'players'] as $legacy) {
+            // Deprecated legacy global commands replaced by `/civ ping`, `/civ help`, `/civ server status`, and `/civstaff player`.
+            foreach (['ping', 'help', 'players', 'ban', 'bancheck_ckey', 'bansearch_centcom'] as $legacy) {
                 if ($command = $commands->get('name', $legacy)) {
                     $commands->delete($command);
                 }
@@ -269,40 +269,7 @@ class Slash
                 ]));
             }
 
-            // if ($command = $commands->get('name', 'bancheck_ckey')) $commands->delete($command);
-            if (! $commands->get('name', 'bancheck_ckey')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'bancheck_ckey',
-                    'description' => 'Check if a ckey is banned on the server',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                    'options' => [
-                        [
-                            'name' => 'ckey',
-                            'description' => 'Byond.com username',
-                            'type' => Option::STRING,
-                            'required' => true,
-                        ],
-                    ],
-                ]));
-            }
-
-            // if ($command = $commands->get('name', 'bansearch')) $commands->delete($command);
-            if (! $commands->get('name', 'bansearch_centcom')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'bansearch_centcom',
-                    'description' => 'Check if a ckey is banned on centcom.melonmesa.com',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'options' => [
-                        [
-                            'name' => 'ckey',
-                            'description' => 'Byond.com username',
-                            'type' => Option::STRING,
-                            'required' => true,
-                        ],
-                    ],
-                ]));
-            }
+            // Legacy `bancheck_ckey`, `bansearch_centcom`, and `ban` are deleted above (replaced by `/civstaff player` and context menus).
 
             // if ($command = $commands->get('name', 'unverify')) $commands->delete($command);
             if (! $commands->get('name', 'unverify')) {
@@ -311,36 +278,6 @@ class Slash
                     'name' => 'unverify',
                     'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
                     'default_member_permissions' => (string) new RolePermission($this->discord, ['administrator' => true]),
-                ]));
-            }
-
-            // if ($command = $commands->get('name', 'ban')) $commands->delete($command);
-            if (! $commands->get('name', 'ban')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'ban',
-                    'description' => 'Ban a ckey from the Civ13.com servers',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                    'options' => [
-                        [
-                            'name' => 'ckey',
-                            'description' => 'The byond username being banned',
-                            'type' => Option::STRING,
-                            'required' => true,
-                        ],
-                        [
-                            'name' => 'duration',
-                            'description' => 'How long to ban the user for (e.g. 999 years)',
-                            'type' => Option::STRING,
-                            'required' => true,
-                        ],
-                        [
-                            'name' => 'reason',
-                            'description' => 'Why the user is being banned',
-                            'type' => Option::STRING,
-                            'required' => true,
-                        ],
-                    ],
                 ]));
             }
 
@@ -793,14 +730,31 @@ class Slash
             return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("`{$interaction->user->username}` has removed permission from `{$item['ss13']}` to bypass Byond account restrictions."));
         });
 
-        $this->discord->listenCommand(
-            'ckeyinfo',
-            fn (Interaction $interaction): PromiseInterface => ($item = $this->civ13->verifier->get('discord', $interaction->data->target_id))
-            ? $interaction->acknowledgeWithResponse(true)->then(
-                fn (): PromiseInterface => $interaction->updateOriginalResponse(Civ13::createBuilder()->addEmbed($this->civ13->ckeyinfoEmbed($item['ss13'])))
-            )
-            : $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("<@{$interaction->data->target_id}> is not currently verified with a byond username or it does not exist in the cache yet"), true)
-        );
+        $this->discord->listenCommand('ckeyinfo', function (Interaction $interaction): PromiseInterface {
+            if (! $item = $this->civ13->verifier->get('discord', $interaction->data->target_id)) {
+                return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("<@{$interaction->data->target_id}> is not currently verified with a byond username or it does not exist in the cache yet"), true);
+            }
+
+            return $interaction->acknowledgeWithResponse(true)->then(function () use ($interaction, $item): PromiseInterface {
+                $action = $this->commands?->registry->get(\Civ13\Command\Actions\StaffPlayer::KEY);
+                if ($action instanceof \Civ13\Command\Actions\StaffPlayer) {
+                    $invocation = new \Civ13\Command\Invocation(
+                        \Civ13\Command\Invocation::SOURCE_SLASH,
+                        (string) ($interaction->user->id ?? $interaction->member->id ?? ''),
+                        $interaction->member ?? null,
+                        ['query' => (string) $item['ss13']],
+                        $interaction->guild_id ?? null,
+                        $interaction->channel_id ?? null,
+                    );
+
+                    return $action->run($invocation)->then(
+                        static fn (\Civ13\Command\Reply $reply): PromiseInterface => $interaction->updateOriginalResponse($reply->toMessage())
+                    );
+                }
+
+                return $interaction->updateOriginalResponse(Civ13::createBuilder()->addEmbed($this->civ13->ckeyinfoEmbed($item['ss13'])));
+            });
+        });
         
         $this->discord->listenCommand(
             'panic_bunker',

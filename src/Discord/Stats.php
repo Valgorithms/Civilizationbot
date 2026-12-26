@@ -13,11 +13,17 @@ declare(strict_types=1);
 
 namespace Discord;
 
-use Discord\Parts\Embed\Embed;
 use Carbon\Carbon;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
+use Discord\Builders\MessageBuilder;
+use Discord\Parts\Embed\Embed;
 
 class Stats
 {
+    public const ACCENT = 0x5865f2;
+
     /**
      * Start time of bot.
      *
@@ -31,7 +37,12 @@ class Stats
      * @var Carbon
      */
     protected $lastReconnect;
-    
+
+    /**
+     * Cached git branch and commit summary resolved once during {@see init()}.
+     */
+    protected ?string $botVersion = null;
+
     protected Discord $discord;
 
     /** Creates an instance and binds it to `$discord` via {@see init()}. */
@@ -43,11 +54,12 @@ class Stats
         return $instance;
     }
 
-    /** Records the start time and tracks reconnects so uptime figures stay accurate. */
+    /** Records the start time, caches the bot version once, and tracks reconnects. */
     public function init(Discord &$discord): void
     {
         $this->startTime = $this->lastReconnect = Carbon::now();
-        
+        $this->botVersion = $this->resolveBotVersion();
+
         $this->discord = &$discord;
         $this->discord->on('reconnect', function () {
             $this->lastReconnect = Carbon::now();
@@ -96,17 +108,33 @@ class Stats
     }
 
     /**
-     * Returns the current commit of Civilizationbot.
+     * Resolves the current git branch and commit of Civilizationbot once.
+     */
+    protected function resolveBotVersion(): string
+    {
+        if (! function_exists('shell_exec')) {
+            return 'Unavailable';
+        }
+        $nullDev = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+        try {
+            $branch = trim((string) @shell_exec("git rev-parse --abbrev-ref HEAD 2>{$nullDev}"));
+            $commit = trim((string) @shell_exec("git log --oneline -1 2>{$nullDev}"));
+        } catch (\Throwable) {
+            return 'Unavailable';
+        }
+        $combined = trim(preg_replace('/\s+/', ' ', trim($branch.' '.$commit)) ?? '');
+
+        return $combined !== '' ? $combined : 'Unavailable';
+    }
+
+    /**
+     * Returns the cached commit of Civilizationbot (resolved once during {@see init()}).
      *
      * @return string
      */
     protected function getBotVersion(): string
     {
-        return @str_replace(
-            "\n",
-            ' ',
-            shell_exec('git rev-parse --abbrev-ref HEAD; git log --oneline -1') ?: 'Failed to execute command'
-        );
+        return $this->botVersion ??= $this->resolveBotVersion();
     }
 
     /**
@@ -132,12 +160,12 @@ class Stats
         return (string) @round($size / pow(1024, ($i = floor(log($size, 1024)))), 2).' '.$unit[(string) $i];
     }
 
-    /** Builds the stats embed: PHP/DiscordPHP/bot versions, uptime, guild/channel/message/user counts and memory usage. */
+    /** Builds the legacy stats embed: PHP/DiscordPHP/bot versions, uptime, guild/channel/message/user counts and memory usage. */
     public function handle(): Embed
     {
         return (new Embed($this->discord))
-            ->setTitle('DiscordPHP')
-            ->setDescription('This bot runs with DiscordPHP.'.PHP_EOL.'https://github.com/discord-php/DiscordPHP/')
+            ->setTitle('Centurion')
+            ->setDescription('Civ13 & Pocket Stronghold Discord bot powered by DiscordPHP.')
             ->addFieldValues('PHP Version', phpversion() ?: 'Unknown')
             ->addFieldValues('DiscordPHP Version', $this->getDiscordPHPVersion())
             ->addFieldValues('Bot Version', $this->getBotVersion())
@@ -148,6 +176,42 @@ class Stats
             ->addFieldValues('Message count', (string) $this->getMessageCount())
             ->addFieldValues('User count', (string) $this->discord->users->count())
             ->addFieldValues('Memory usage', $this->getMemoryUsageFriendly());
+    }
+
+    /** Builds the Components V2 status card: versions, uptime, cache counts, and memory usage. */
+    public function handleCard(): MessageBuilder
+    {
+        $phpVersion = phpversion() ?: 'Unknown';
+        $discordPhpVersion = isset($this->discord) ? $this->getDiscordPHPVersion() : Discord::VERSION;
+        $botVersion = $this->getBotVersion();
+        $started = isset($this->startTime) ? $this->startTime->longRelativeToNowDiffForHumans(3) : 'Unknown';
+        $reconnected = isset($this->lastReconnect) ? $this->lastReconnect->longRelativeToNowDiffForHumans(3) : 'Unknown';
+        $guilds = isset($this->discord->guilds) ? $this->discord->guilds->count() : 0;
+        $channels = isset($this->discord->private_channels, $this->discord->guilds) ? $this->getChannelCount() : 0;
+        $users = isset($this->discord->users) ? $this->discord->users->count() : 0;
+        $messages = isset($this->discord->private_channels, $this->discord->guilds) ? $this->getMessageCount() : 0;
+        $memory = $this->getMemoryUsageFriendly();
+
+        $container = Container::new()->setAccentColor(self::ACCENT)
+            ->addComponent(TextDisplay::new("## Centurion Status\nCiv13 & Pocket Stronghold Discord bot powered by DiscordPHP."))
+            ->addComponent(Separator::new())
+            ->addComponent(TextDisplay::new(
+                "**Runtime**\n"
+                ."PHP: `{$phpVersion}` · DiscordPHP: `{$discordPhpVersion}`\n"
+                ."Bot Version: `{$botVersion}`\n"
+                ."Memory Usage: **{$memory}**"
+            ))
+            ->addComponent(Separator::new())
+            ->addComponent(TextDisplay::new(
+                "**Uptime & Cache**\n"
+                ."Started: {$started} · Last Reconnected: {$reconnected}\n"
+                ."Guilds: **{$guilds}** · Channels: **{$channels}** · Users: **{$users}** · Messages: **{$messages}**"
+            ));
+
+        return MessageBuilder::new()
+            ->setIsComponentsV2Flag(true)
+            ->setAllowedMentions(['parse' => []])
+            ->addComponent($container);
     }
 
     /** The one-line help description for the stats command. */

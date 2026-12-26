@@ -15,6 +15,10 @@ namespace Civ13\MessageCommand\Commands;
 
 use Civ13\Civ13;
 use Civ13\MessageCommand\Civ13MessageCommand;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
+use Discord\Builders\MessageBuilder;
 use Discord\Parts\Channel\Message;
 use Discord\Parts\User\Member;
 use React\Promise\PromiseInterface;
@@ -24,25 +28,52 @@ use React\Promise\PromiseInterface;
  */
 class NewMembers extends Civ13MessageCommand
 {
+    public const ACCENT = 0x5865f2;
+
     /**
      * @inheritDoc
      */
     public function __invoke(Message $message, string $command, array $message_filtered): PromiseInterface
     {
-        return $message->reply(
-            Civ13::createBuilder()
-            ->addFileFromContent(
-                'new_members.json',
-                $message->guild->members
-                ->sort(static fn (Member $a, Member $b) => $b->joined_at->getTimestamp() <=> $a->joined_at->getTimestamp())
-                ->slice(0, 10)
-                ->map(static fn (Member $member) => [
-                    'username' => $member->user->username,
-                    'id' => $member->id,
-                    'join_date' => $member->joined_at->format('Y-m-d H:i:s'),
-                ])
-                ->serialize(JSON_PRETTY_PRINT)
-            )
-        );
+        $newest = $message->guild->members
+            ->sort(static fn (Member $a, Member $b): int => ($b->joined_at?->getTimestamp() ?? 0) <=> ($a->joined_at?->getTimestamp() ?? 0))
+            ->slice(0, 10);
+
+        return $message->reply(self::buildCard($newest));
+    }
+
+    /**
+     * Builds a Components V2 card listing the 10 newest members with Discord relative timestamps.
+     *
+     * @param iterable<Member|object> $members
+     */
+    public static function buildCard(iterable $members): MessageBuilder
+    {
+        $list = [];
+        foreach ($members as $member) {
+            $list[] = $member;
+        }
+        usort($list, static fn ($a, $b): int => ($b->joined_at?->getTimestamp() ?? 0) <=> ($a->joined_at?->getTimestamp() ?? 0));
+        $list = array_slice($list, 0, 10);
+
+        $lines = [];
+        foreach ($list as $i => $member) {
+            $rank = $i + 1;
+            $username = (string) ($member->user->username ?? $member->username ?? 'Unknown');
+            $id = (string) ($member->id ?? '');
+            $ts = $member->joined_at?->getTimestamp();
+            $when = is_int($ts) && $ts > 0 ? "<t:{$ts}:R>" : 'Unknown';
+            $mention = $id !== '' ? " (<@{$id}>)" : '';
+            $lines[] = "{$rank}. **{$username}**{$mention} · Joined {$when}";
+        }
+
+        $container = Container::new()->setAccentColor(self::ACCENT)
+            ->addComponent(TextDisplay::new('## 🆕 Newest Members'))
+            ->addComponent(Separator::new())
+            ->addComponent(TextDisplay::new($lines !== [] ? implode("\n", $lines) : 'No members found in cache.'));
+
+        return Civ13::createBuilder(true)
+            ->setAllowedMentions(['parse' => []])
+            ->addComponent($container);
     }
 }

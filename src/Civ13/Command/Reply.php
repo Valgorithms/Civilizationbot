@@ -18,6 +18,7 @@ use Discord\Builders\Components\Container;
 use Discord\Builders\Components\Separator;
 use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\MessageBuilder;
+use Discord\Parts\Channel\Message\Poll\PollCreateRequest;
 
 /**
  * What a command returns. Components V2 replies render in place inside the hub;
@@ -123,6 +124,15 @@ final class Reply
     public static function v2(array $components): self
     {
         return new self(array_values($components));
+    }
+
+    /**
+     * A Discord native poll reply. Kept off the Components V2 path because
+     * Discord rejects `IS_COMPONENTS_V2` on messages carrying a `poll` payload.
+     */
+    public static function poll(PollCreateRequest $poll): self
+    {
+        return new self([], MessageBuilder::new()->setPoll($poll));
     }
 
     /** A single Container holding Markdown text, optionally with a heading. */

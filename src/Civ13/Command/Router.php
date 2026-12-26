@@ -367,7 +367,17 @@ final class Router
             ->then(fn () => $this->execute($action, $invocation))
             ->then(function (Reply $reply) use ($interaction, $action, $inPlace) {
                 if ($reply->isLegacy()) {
-                    return $interaction->sendFollowUpMessage($reply->toMessage(), true);
+                    $message = $reply->toMessage();
+                    if ($message->getPoll() !== null) {
+                        if (! $inPlace) {
+                            return $interaction->updateOriginalResponse(Reply::text('Poll posted.')->toMessage())
+                                ->then(fn () => $interaction->sendFollowUpMessage($message, false));
+                        }
+
+                        return $interaction->sendFollowUpMessage($message, false);
+                    }
+
+                    return $interaction->sendFollowUpMessage($message, true);
                 }
                 $message = $reply->toMessage($reply->more() ? [] : $this->hub->resultNavigation($action));
 
