@@ -531,7 +531,7 @@ try {
     $fakeVerifier = new class() extends \Civ13\Verifier {
         public function __construct()
         {
-            $this->readOnly = false;
+            (new ReflectionProperty(\Civ13\Verifier::class, 'readOnly'))->setValue($this, false);
             $this->inGame = new \Civ13\InGameVerification();
         }
         public function get(string $discrim, $key): mixed
