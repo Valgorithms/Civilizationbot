@@ -41,7 +41,7 @@ final class CommandService
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail, help?: \Civ13\World\PlayerHelp, entry?: \Civ13\DiscordEntry, fortress?: \Civ13\World\FortressPlay} $services
+     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail, help?: \Civ13\World\PlayerHelp, entry?: \Civ13\DiscordEntry, fortress?: \Civ13\World\FortressPlay, staff_panel?: array, verify?: array, profile?: array, leaderboard?: array} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -117,6 +117,15 @@ final class CommandService
         }
         if (isset($services['staff_panel'])) {
             $this->registry->add(new Actions\StaffPanel($services['staff_panel']));
+        }
+        if (isset($services['verify'])) {
+            $this->registry->add(new Actions\Verify($services['verify']));
+        }
+        if (isset($services['profile'])) {
+            $this->registry->add(new Actions\PlayerProfile($services['profile']));
+        }
+        if (isset($services['leaderboard'])) {
+            $this->registry->add(new Actions\Leaderboard($services['leaderboard']));
         }
         $this->registry->add(...$actions);
         if (isset($services['help'])) {
@@ -405,6 +414,9 @@ final class CommandService
                 'help' => self::playerHelp($civ13),
                 'entry' => $civ13->discordEntry(),
                 'staff_panel' => self::staffPanelOps($civ13),
+                'verify' => self::verifyOps($civ13),
+                'profile' => self::profileOps($civ13),
+                'leaderboard' => self::leaderboardOps($civ13),
             ] + (self::hasFortressServer($civ13) ? ['fortress' => self::fortressPlay($civ13)] : []) + [
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
@@ -722,5 +734,376 @@ final class CommandService
                 return \React\Promise\resolve(null);
             },
         ];
+    }
+
+    /** Builds the injected operations array for `/civ verify` from a live {@see \Civ13\Civ13} instance. */
+    public static function verifyOps(\Civ13\Civ13 $civ13): array
+    {
+        return [
+            'status' => static function (string $userId, ?\Discord\Parts\User\Member $member) use ($civ13): array {
+                $civ13Ckey = null;
+                if (isset($civ13->verifier)) {
+                    try {
+                        $entry = $civ13->verifier->get('discord', $userId);
+                        if (is_array($entry) && is_string($entry['ss13'] ?? null) && trim($entry['ss13']) !== '') {
+                            $civ13Ckey = trim($entry['ss13']);
+                        }
+                    } catch (\Throwable) {
+                        $civ13Ckey = null;
+                    }
+                }
+
+                $verifiedRoleId = $civ13->role_ids['Verified'] ?? null;
+                $civ13Role = $member !== null && is_string($verifiedRoleId) && $verifiedRoleId !== '' && (
+                    self::memberHasRank($civ13->role_ids ?? [], $member, ['Verified'])
+                    || (isset($member->roles) && is_object($member->roles) && method_exists($member->roles, 'has') && $member->roles->has($verifiedRoleId))
+                );
+
+                $ss14RoleId = $civ13->role_ids['SS14 Verified'] ?? null;
+                $ss14Available = isset($civ13->ss14verifier) && is_string($ss14RoleId) && $ss14RoleId !== '';
+                $ss14Linked = false;
+                $ss14Steps = ['discord' => false, 'ss14' => false, 'medal' => false];
+                $dwaUrl = '';
+                $ss14Url = '';
+
+                if ($ss14Available) {
+                    $civ14Cmd = new \Civ13\MessageCommand\Commands\Civ14Verify($civ13);
+                    $dwaUrl = $civ14Cmd->dwaOAuthUrl();
+                    $ss14Url = $civ14Cmd->ss14OAuthUrl();
+
+                    $hasSs14Role = $member !== null && (
+                        self::memberHasRank($civ13->role_ids ?? [], $member, ['SS14 Verified'])
+                        || (isset($member->roles) && is_object($member->roles) && method_exists($member->roles, 'has') && $member->roles->has($ss14RoleId))
+                    );
+                    $inEndpoint = false;
+                    try {
+                        $inEndpoint = $civ13->ss14verifier->getEndpoint()->getIndex($userId) !== false;
+                    } catch (\Throwable) {
+                        $inEndpoint = false;
+                    }
+                    $ss14Linked = $hasSs14Role || ($member === null && $inEndpoint);
+                    if (! $ss14Linked) {
+                        $ss14Steps = $inEndpoint
+                            ? ['discord' => true, 'ss14' => true, 'medal' => true]
+                            : $civ14Cmd->stepsFor($userId);
+                    }
+                }
+
+                $softbanned = isset($civ13->softbanned[$userId])
+                    || ($civ13Ckey !== null && isset($civ13->softbanned[$civ13Ckey]));
+
+                return [
+                    'civ13_ckey' => $civ13Ckey,
+                    'civ13_role' => $civ13Role,
+                    'ss14_linked' => $ss14Linked,
+                    'ss14_available' => $ss14Available,
+                    'read_only' => (bool) ($civ13->verifier->readOnly ?? false),
+                    'softbanned' => $softbanned,
+                    'dwa_url' => $dwaUrl,
+                    'ss14_url' => $ss14Url,
+                    'ss14_steps' => $ss14Steps,
+                ];
+            },
+            'issue_code' => static function (string $userId) use ($civ13): string {
+                if (! isset($civ13->verifier, $civ13->verifier->inGame)) {
+                    throw new \RuntimeException('In-game verification is not available right now.');
+                }
+
+                return \Civ13\InGameVerification::codeMessage($civ13->verifier->inGame->issue($userId));
+            },
+            'restore_civ13_role' => static function (?\Discord\Parts\User\Member $member, string $ckey) use ($civ13): PromiseInterface {
+                $roleId = $civ13->role_ids['Verified'] ?? null;
+                if ($member === null || ! is_string($roleId) || $roleId === '') {
+                    return \React\Promise\reject(new \RuntimeException('Verified role is unavailable.'));
+                }
+
+                return $civ13->replaceDiscordRoles($member, [$roleId], "civ verify {$ckey}");
+            },
+            'process_byond' => static function (string $ckey, string $userId, ?\Discord\Parts\User\Member $member) use ($civ13): string {
+                if (! isset($civ13->verifier)) {
+                    return 'Verification is not available right now.';
+                }
+                $sanitized = \Civ13\Civ13::sanitizeInput($ckey);
+                if ($sanitized === '') {
+                    return 'Invalid ckey.';
+                }
+                if (isset($civ13->softbanned[$userId]) || isset($civ13->softbanned[$sanitized])) {
+                    return 'This account is currently under investigation.';
+                }
+
+                return (string) $civ13->verifier->process($sanitized, $userId, $member);
+            },
+            'process_ss14' => static function (?\Discord\Parts\User\Member $member) use ($civ13): PromiseInterface {
+                if ($member === null) {
+                    return \React\Promise\resolve('Run `/civ verify` inside the Civ13 Discord server to complete SS14 verification.');
+                }
+                $roleId = $civ13->role_ids['SS14 Verified'] ?? null;
+                $roleLabel = is_string($roleId) && $roleId !== '' ? '<@&'.$roleId.'>' : '**SS14 Verified**';
+                if (isset($civ13->ss14verifier) && is_string($roleId) && $roleId !== '') {
+                    try {
+                        if ($civ13->ss14verifier->getEndpoint()->getIndex($member->id) !== false) {
+                            return $civ13->addRoles($member, $roleId)
+                                ->then(static fn (): string => 'You have been granted the '.$roleLabel.' role.');
+                        }
+                    } catch (\Throwable) {
+                        // Fall through to full async verification.
+                    }
+                }
+
+                return (new \Civ13\MessageCommand\Commands\Civ14Verify($civ13))->processAsync($member, $roleLabel);
+            },
+        ];
+    }
+
+    /** Builds the injected operations array for `/civ profile` from a live {@see \Civ13\Civ13} instance. */
+    public static function profileOps(\Civ13\Civ13 $civ13): array
+    {
+        return [
+            'resolve' => static function (string $callerId, ?string $query) use ($civ13): ?array {
+                $ckey = null;
+                $discordId = null;
+
+                if ($query === null || trim($query) === '') {
+                    try {
+                        $entry = ($civ13->verifier ?? null)?->get('discord', $callerId);
+                        if (is_array($entry) && is_string($entry['ss13'] ?? null) && trim($entry['ss13']) !== '') {
+                            $ckey = \Civ13\Civ13::sanitizeInput($entry['ss13']);
+                            $discordId = $callerId;
+                        }
+                    } catch (\Throwable) {
+                        return null;
+                    }
+                } else {
+                    $raw = trim($query);
+                    if (preg_match('/^(?:<@!?)?([0-9]{17,20})>?$/D', $raw, $m) === 1) {
+                        $discordId = $m[1];
+                        try {
+                            $entry = ($civ13->verifier ?? null)?->get('discord', $discordId);
+                            if (is_array($entry) && is_string($entry['ss13'] ?? null) && trim($entry['ss13']) !== '') {
+                                $ckey = \Civ13\Civ13::sanitizeInput($entry['ss13']);
+                            }
+                        } catch (\Throwable) {
+                            return null;
+                        }
+                    } else {
+                        $ckey = \Civ13\Civ13::sanitizeInput($raw);
+                        if ($ckey === '') {
+                            return null;
+                        }
+                        try {
+                            $entry = ($civ13->verifier ?? null)?->get('ss13', $ckey);
+                            if (is_array($entry) && is_string($entry['discord'] ?? null) && preg_match('/^[0-9]{17,20}$/D', $entry['discord']) === 1) {
+                                $discordId = $entry['discord'];
+                            }
+                        } catch (\Throwable) {
+                            $discordId = null;
+                        }
+                    }
+                }
+
+                if ($ckey === null || $ckey === '') {
+                    return null;
+                }
+
+                // Read cached BYOND account age only so profile lookups never make blocking HTTP requests.
+                $age = isset($civ13->ages[$ckey]) && is_string($civ13->ages[$ckey]) && trim($civ13->ages[$ckey]) !== ''
+                    ? trim($civ13->ages[$ckey])
+                    : null;
+
+                $faction = null;
+                $avatarUrl = null;
+                if ($discordId !== null && isset($civ13->discord, $civ13->discord->guilds) && ($civ13->civ13_guild_id ?? '') !== '') {
+                    $guild = $civ13->discord->guilds->get('id', $civ13->civ13_guild_id);
+                    $member = ($guild !== null && is_object($guild->members ?? null) && method_exists($guild->members, 'get'))
+                        ? $guild->members->get('id', $discordId)
+                        : null;
+                    if ($member !== null) {
+                        $candidateAvatar = $member->user->avatar ?? $member->avatar ?? null;
+                        if (is_string($candidateAvatar) && preg_match('#^https?://#i', $candidateAvatar) === 1) {
+                            $avatarUrl = $candidateAvatar;
+                        }
+                        foreach (\Civ13\Civ13::faction_teams as $teamName) {
+                            $teamRoleId = $civ13->role_ids[$teamName] ?? null;
+                            if (is_string($teamRoleId) && $teamRoleId !== '' && (
+                                self::memberHasRank($civ13->role_ids ?? [], $member, [$teamName])
+                                || (isset($member->roles) && is_object($member->roles) && method_exists($member->roles, 'has') && $member->roles->has($teamRoleId))
+                            )) {
+                                $faction = $teamName;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                return [
+                    'ckey' => $ckey,
+                    'discord_id' => $discordId,
+                    'age' => $age,
+                    'faction' => $faction,
+                    'avatar_url' => $avatarUrl,
+                ];
+            },
+            'servers' => static fn (): array => self::civ13Servers($civ13),
+            'stats' => static function (string $ckey, string $serverKey) use ($civ13): array {
+                $server = $civ13->enabled_gameservers[$serverKey] ?? null;
+                $basedir = ($server !== null && isset($server->basedir) && is_string($server->basedir) && $server->basedir !== '')
+                    ? $server->basedir
+                    : null;
+
+                $rankScore = null;
+                $rankPos = null;
+                $rankTotal = 0;
+                $medals = [];
+                $roundsPlayed = 0;
+
+                if ($basedir !== null) {
+                    $entries = self::readRankingEntries($basedir.\Civ13\Civ13::ranking_path);
+                    $rankTotal = count($entries);
+                    foreach ($entries as $i => $entry) {
+                        if ($entry['ckey'] === $ckey) {
+                            $rankScore = $entry['score'];
+                            $rankPos = $i + 1;
+                            break;
+                        }
+                    }
+                    $medals = self::readMedals($basedir.\Civ13\Civ13::awards, $ckey);
+                }
+
+                if ($server !== null && method_exists($server, 'getRounds')) {
+                    try {
+                        $roundsPlayed = count($server->getRounds([$ckey]));
+                    } catch (\Throwable) {
+                        $roundsPlayed = 0;
+                    }
+                }
+
+                // Karma snapshots are strictly staff-only (KarmaSnapshot); never expose them on public profiles.
+                return [
+                    'rank_score' => $rankScore,
+                    'rank_position' => $rankPos,
+                    'rank_total' => $rankTotal,
+                    'medals' => $medals,
+                    'rounds_played' => $roundsPlayed,
+                    'activity_hours' => null,
+                    'karma' => null,
+                ];
+            },
+        ];
+    }
+
+    /** Builds the injected operations array for `/civ leaderboard` from a live {@see \Civ13\Civ13} instance. */
+    public static function leaderboardOps(\Civ13\Civ13 $civ13): array
+    {
+        return [
+            'servers' => static fn (): array => self::civ13Servers($civ13),
+            'entries' => static function (string $serverKey) use ($civ13): array {
+                $server = $civ13->enabled_gameservers[$serverKey] ?? null;
+                if ($server === null || ! isset($server->basedir) || ! is_string($server->basedir) || $server->basedir === '') {
+                    return [];
+                }
+
+                return self::readRankingEntries($server->basedir.\Civ13\Civ13::ranking_path);
+            },
+            'caller_ckey' => static function (string $userId) use ($civ13): ?string {
+                try {
+                    $entry = ($civ13->verifier ?? null)?->get('discord', $userId);
+                    if (is_array($entry) && is_string($entry['ss13'] ?? null) && trim($entry['ss13']) !== '') {
+                        return \Civ13\Civ13::sanitizeInput($entry['ss13']) ?: null;
+                    }
+                } catch (\Throwable) {
+                    return null;
+                }
+
+                return null;
+            },
+        ];
+    }
+
+    /** @return list<array{key: string, name: string}> */
+    private static function civ13Servers(\Civ13\Civ13 $civ13): array
+    {
+        $out = [];
+        foreach ($civ13->enabled_gameservers ?? [] as $server) {
+            if (isset($server->key) && is_string($server->key) && $server->key !== '') {
+                $out[] = [
+                    'key' => $server->key,
+                    'name' => (string) ($server->name ?? $server->key),
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Reads a Civ13 `ranking.txt` file (read-only) and returns entries sorted descending by score.
+     *
+     * @return list<array{ckey: string, score: float}>
+     */
+    public static function readRankingEntries(string $path): array
+    {
+        if (! is_file($path) || ! ($fh = @fopen($path, 'r'))) {
+            return [];
+        }
+        $byCkey = [];
+        while (($line = fgets($fh, 4096)) !== false) {
+            $fields = explode(';', trim($line));
+            if (count($fields) !== 2 || ! is_numeric($fields[0]) || preg_match('/^[a-z0-9]{1,64}$/D', $fields[1]) !== 1) {
+                continue;
+            }
+            $score = (float) $fields[0];
+            $ckey = $fields[1];
+            if (! isset($byCkey[$ckey]) || $score > $byCkey[$ckey]) {
+                $byCkey[$ckey] = $score;
+            }
+        }
+        fclose($fh);
+
+        $entries = [];
+        foreach ($byCkey as $ckey => $score) {
+            $entries[] = ['ckey' => $ckey, 'score' => $score];
+        }
+        usort($entries, static fn (array $a, array $b): int => ($b['score'] <=> $a['score']) ?: strcmp($a['ckey'], $b['ckey']));
+
+        return $entries;
+    }
+
+    /**
+     * Reads a Civ13 `SQL/awards.txt` file (read-only) and extracts medals awarded to `$ckey`.
+     *
+     * @return list<array{name: string, detail?: string, date?: string}>
+     */
+    public static function readMedals(string $path, string $ckey): array
+    {
+        if (! is_file($path) || ! ($fh = @fopen($path, 'r'))) {
+            return [];
+        }
+        $medals = [];
+        while (($line = fgets($fh, 4096)) !== false) {
+            $fields = explode(';', trim($line));
+            if (! isset($fields[5]) || $fields[0] !== $ckey) {
+                continue;
+            }
+            $name = trim($fields[2]);
+            if ($name === '') {
+                continue;
+            }
+            $item = ['name' => $name];
+            $detailParts = array_values(array_filter(
+                [trim($fields[1]), trim($fields[4])],
+                static fn (string $v): bool => $v !== ''
+            ));
+            if ($detailParts !== []) {
+                $item['detail'] = implode(' — ', $detailParts);
+            }
+            $date = trim($fields[5]);
+            if ($date !== '') {
+                $item['date'] = $date;
+            }
+            $medals[] = $item;
+        }
+        fclose($fh);
+
+        return $medals;
     }
 }

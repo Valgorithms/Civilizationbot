@@ -104,6 +104,28 @@ class Civ14Verify extends Civ13MessageCommand
     }
 
     /**
+     * Checks the three SS14 verification steps for `$discord_id` without side effects.
+     *
+     * @return array{discord: bool, ss14: bool, medal: bool}
+     */
+    public function stepsFor(string $discord_id): array
+    {
+        $ip = $this->getIPFromDiscord($discord_id);
+        $ss14 = $ip ? $this->getSS14FromIP($ip) : null;
+        $medals = ($ss14 !== null) && array_reduce(
+            $this->civ13->civ14_enabled_gameservers ?? [],
+            static fn ($carry, $gameserver) => $carry || Civ14Medals::getMedals($gameserver, $ss14),
+            false
+        );
+
+        return [
+            'discord' => (bool) $ip,
+            'ss14' => (bool) $ss14,
+            'medal' => (bool) $medals,
+        ];
+    }
+
+    /**
      * Asynchronously builds the Components V2 reply for `$member` without blocking the event loop.
      *
      * @return PromiseInterface<MessageBuilder>

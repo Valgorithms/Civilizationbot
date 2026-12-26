@@ -200,6 +200,12 @@ namespace {
         foreach (['ping', 'help', 'players', 'staffpanel', 'playerpanel'] as $legacy) {
             $discord->globalCommands->saved[$legacy] = new Discord\Parts\Interactions\Command\Command($discord, ['name' => $legacy]);
         }
+        // Pre-seed deprecated legacy guild commands replaced by `/civ verify`, `/civ profile`, `/civ leaderboard`, and `/civstaff panel`.
+        if (! $unconfigured) {
+            foreach (['rank', 'ranking', 'approveme', 'verifyme'] as $legacy) {
+                $discord->guildCommands->saved[$legacy] = new Discord\Parts\Interactions\Command\Command($discord, ['name' => $legacy]);
+            }
+        }
         $loop->fireBootstrap();
         check($bot->slash instanceof Civ13\Slash && $bot->panels instanceof Civ13\Panels, 'Delayed Slash/Panels bootstrap did not finish');
         check($slashCalls === 1 && $discord->globalCommands->freshens === 2 && $discord->guildCommands->freshens === ($unconfigured ? 0 : 1), 'Command repositories were not refreshed through real setup');
@@ -211,6 +217,9 @@ namespace {
         }
         foreach (['unban', 'parole', 'release', 'permit', 'revoke'] as $name) {
             check(isset($discord->guildCommands->saved[$name]) === !$unconfigured, 'Missing guild command: '.$name);
+        }
+        foreach (['rank', 'ranking', 'approveme', 'verifyme'] as $legacy) {
+            check(! isset($discord->guildCommands->saved[$legacy]), 'Deprecated legacy guild command was not deleted: '.$legacy);
         }
         check($bot->ss14verifier === null && !isset($discord->commands()['ss14']), 'Unavailable SS14 service registered');
         check(str_contains($bot->embed_footer, 'offline-ready#0000'), 'Ready Discord variables were not initialized');
