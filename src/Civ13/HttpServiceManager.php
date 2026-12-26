@@ -1177,16 +1177,20 @@ class HttpServiceManager
             return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
         }
         $verifier = $this->civ13->verifier;
+        $readOnly = isset($verifier->readOnly) && $verifier->readOnly;
         $vouched = $verifier->seen($data['ckey']);
         if (!$vouched) {
             try {
                 $vouched = \React\Async\await($this->discordEntryAnswer($who['discord'], false, $who['same_device']))['state'] === 'yes';
             } catch (\Throwable $e) {
                 $this->logger->warning('Discord entry check failed: '.$e->getMessage());
+                if ($readOnly) {
+                    return new HttpResponse(HttpResponse::STATUS_SERVICE_UNAVAILABLE);
+                }
             }
         }
 
-        return HttpResponse::json($verifier->readOnly
+        return HttpResponse::json($readOnly
             ? \React\Async\await($this->relayVerification($data + ['vouched' => $vouched]))
             : $verifier->linkFromPage($data['ckey'], $data['discord'], $data['check'], $vouched));
     }

@@ -275,6 +275,14 @@ $reviewUser = $made(89, 7);
 $members[$reviewUser] = $in(30);
 $reviewResp = $desktopPost(json_encode(['discord' => $reviewUser, 'ask' => 1, 'same_device' => ['ada']]));
 check($reviewResp->getStatusCode() === 200 && json_decode((string) $reviewResp->getBody(), true)['state'] === 'asked' && count($cards) === 3, 'desktop relay forwards ask and same_device to primary bot');
+$sentReview = \Civ13\InGameVerification::open('relay-secret', 'discord_entry_request', $relayBrowser->calls[1]['body']);
+check($sentReview !== null && $sentReview['payload']['same_device'] === ['ada'] && $sentReview['payload']['ask'] === 1, 'recorded relay payload preserves same_device and ask');
+// Relayed desktop bot refuses local /civstaff discord-play reads and edits without mutating local state.
+$relayedAction = new DiscordPlay($entry, true);
+$relayedRun = static fn (array $args): string => json_encode(settle($relayedAction->run(new Invocation(Invocation::SOURCE_SLASH, '100000000000000009', null, $args)))->toMessage());
+check(str_contains($relayedRun(['do' => 'off']), 'main Civ13 bot') && $entry->enabled(), 'relayed desktop command refuses local toggle');
+check(str_contains($relayedRun(['do' => 'refuse', 'user' => $old]), 'main Civ13 bot') && $entry->account($old)['state'] === 'allowed', 'relayed desktop command refuses local decision');
+check(str_contains($relayedRun([]), 'main Civ13 bot'), 'relayed desktop command refuses stale local status');
 // Long response message is bounded to 400 characters.
 $relayBrowser->handler = static fn (string $url, array $headers, string $body): PromiseInterface => resolve(new \React\Http\Message\Response(200, ['Content-Type' => 'application/json'], \Civ13\InGameVerification::seal('relay-secret', 'discord_entry_response', ['state' => 'review', 'message' => str_repeat('a', 500)], \Civ13\InGameVerification::nonceOf($body))));
 $trimmed = json_decode((string) $desktopPost($body)->getBody(), true);

@@ -53,7 +53,8 @@ Discord can't be asked.
 A desktop bot with a read-only verifier forwards this check (and the vouched check inside
 `discord_link`) to the primary bot's `POST /verified/discord_entry` endpoint beside its hosted
 verified list (`verification_source.url` + `/discord_entry`), sealed both ways with
-`INGAME_VERIFY_TOKEN` (`InGameVerification::seal()`), so `/civstaff discord-play` stays managed
-on the primary bot.
+`INGAME_VERIFY_TOKEN` (`InGameVerification::seal()`), so `/civstaff discord-play` and automatic
+admissions stay managed in one place on the primary bot (running `/civstaff discord-play` on a
+read-only desktop bot refuses local edits and directs staff to the primary bot).
 
 Test: `php tests/local/discord-entry.php vendor/autoload.php`.

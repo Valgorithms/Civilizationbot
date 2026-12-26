@@ -32,7 +32,7 @@ final class DiscordPlay extends BaseAction
 {
     private const UNSAVED = "That couldn't be saved, so nothing changed. Check the bot's log.";
 
-    public function __construct(private DiscordEntry $entry)
+    public function __construct(private DiscordEntry $entry, private bool $relayed = false)
     {
     }
 
@@ -71,6 +71,9 @@ final class DiscordPlay extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
+        if ($this->relayed) {
+            return resolve(Reply::error('This bot relays Discord-only play checks to the main Civ13 bot. Run `/civstaff discord-play` on the main bot instead.'));
+        }
         [$do, $user] = [$invocation->arg('do') ?? 'show', $invocation->arg('user')];
         $value = $invocation->arg('value');
         if (is_string($value)) {

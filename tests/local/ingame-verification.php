@@ -261,6 +261,10 @@ foreach ([false, true] as $on) {
     check($linkBrowser->urls === ['http://civ13.com:55555/verified/discord_entry', 'http://civ13.com:55555/verified/ingame'], 'desktop link relays discord_entry then ingame');
     check(isset($reply['token']) === $on, 'desktop link vouches new ckey via primary discord_entry');
 }
+// When the eligibility relay fails on a read-only desktop bot, handleDiscordLinkWebhook returns 503 instead of falling through with vouched=false.
+$failingDesktop = manager(verifier(true), '');
+$failingResp = $failingDesktop->handleDiscordLinkWebhook(gameRequest(['X-Webhook-Key' => 'webhook-key'], json_encode(['discord' => BOB, 'ckey' => 'newkey'])), $gameserver);
+check($failingResp->getStatusCode() === 503, 'desktop link returns 503 when discord_entry relay fails');
 
 // A desktop bot without a relay key answers the game without any network call.
 $relayed = null;
