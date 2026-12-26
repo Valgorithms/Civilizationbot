@@ -22,8 +22,11 @@ use Civ13\World\FortressPlay;
 use Discord\Builders\Components\ActionRow;
 use Discord\Builders\Components\Button;
 use Discord\Builders\Components\Container;
+use Discord\Builders\Components\SelectMenuOption;
 use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\StringSelect;
 use Discord\Builders\Components\TextDisplay;
+use Civ13\Command\Registry;
 use React\Promise\PromiseInterface;
 
 /**
@@ -93,6 +96,7 @@ final class FortressListAction extends BaseAction
             }
         }
 
+        $pickable = [];
         if ($directory === null) {
             if ($awakeById === []) {
                 $container->addComponent(TextDisplay::new('The Fortress lobby has no fortress list yet.'));
@@ -103,6 +107,10 @@ final class FortressListAction extends BaseAction
                 foreach ($runningEntries as $entry) {
                     $players = $entry['players'] !== null ? " · {$entry['players']} online" : '';
                     $lines[] = '🟢 **'.WorkOrders::escape($entry['name'])."** (`{$entry['fortress_id']}`) · running$players";
+                    $id = strtolower((string) $entry['fortress_id']);
+                    if (CustomId::validPick($id)) {
+                        $pickable[$id] = ['label' => (string) $entry['name'], 'desc' => 'Running'.$players];
+                    }
                 }
                 $container->addComponent(TextDisplay::new(Reply::clip(implode("\n", $lines), 3200)));
             }
@@ -153,6 +161,10 @@ final class FortressListAction extends BaseAction
                 $live = $awakeById[strtolower((string) $fort['id'])] ?? null;
                 $players = $live !== null && $live['players'] !== null ? " · {$live['players']} online" : '';
                 $vis = $fort['public'] ? '' : ' · private';
+                $id = strtolower((string) $fort['id']);
+                if (CustomId::validPick($id)) {
+                    $pickable[$id] = ['label' => (string) $fort['name'], 'desc' => ucfirst($state).$players];
+                }
                 $line = "$dot **".WorkOrders::escape((string) $fort['name'])."** (`{$fort['id']}`) · $state$players\n-# Led by ".WorkOrders::escape((string) $fort['owner'])." · {$fort['members']} ".($fort['members'] === 1 ? 'member' : 'members').$vis;
                 if (mb_strlen($line) + 1 > $budget) {
                     $rest = count($fortresses) - $index;
@@ -165,9 +177,17 @@ final class FortressListAction extends BaseAction
             $container->addComponent(TextDisplay::new(implode("\n", $lines)));
         }
 
-        $container->addComponent(TextDisplay::new('-# Use `/civ fortress status` for a live summary.'));
+        $container->addComponent(TextDisplay::new('-# Pick a fortress below or use `/civ fortress status` for a live summary.'));
         $components = [$container];
         if ($controls) {
+            if ($pickable !== []) {
+                $select = StringSelect::new(CustomId::pick(FortressStatus::KEY))->setPlaceholder('Inspect a fortress');
+                foreach (array_slice($pickable, 0, Registry::MAX_OPTIONS, true) as $id => $entry) {
+                    $label = Reply::clip(str_replace('@', "@\u{200B}", $entry['label']), 90);
+                    $select->addOption(SelectMenuOption::new($label, (string) $id)->setDescription(Reply::clip($entry['desc'], 100)));
+                }
+                $components[] = ActionRow::new()->addComponent($select);
+            }
             $components[] = ActionRow::new()
                 ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::run(self::KEY))->setLabel('Refresh'))
                 ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::share(self::KEY, 'all'))->setLabel('Share'));

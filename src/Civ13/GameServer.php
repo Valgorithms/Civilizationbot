@@ -22,6 +22,10 @@ use Civ13\Exceptions\VerifierException;
 use Discord\Discord;
 use Discord\Builders\Components\ActionRow;
 use Discord\Builders\Components\Button;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\Section;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\MessageBuilder;
 use Discord\Helpers\Collection;
 use Discord\Helpers\CollectionInterface;
@@ -1104,82 +1108,219 @@ class GameServer
         return $this->civ13->then($channel->messages->fetch($round_message_id), fn (Message $message) => $message->delete(), fn (\Throwable $error) => null);
     }
     /**
-     * Creates the current round embed message builder.
+     * Creates the live current-round / status Components V2 card message builder,
+     * with a direct Play link button paired with the header via a Section accessory.
      *
-     * @return MessageBuilder|null The created message builder, or null if the round data is not available.
+     * @return MessageBuilder|null The created CV2 message builder, or null if status is unavailable.
      */
     public function createCurrentRoundEmbedMessageBuilder(): ?MessageBuilder
     {
         $status = $this->refreshLocalServerStatus();
+        $builder = Civ13::createBuilder(true)->setIsComponentsV2Flag(true);
+
         if ($this->following !== '') { // the other game's live status: this server's stored round is not its
-            return ($embed = $this->generateServerstatusEmbed()) ? $this->addPlayButton(Civ13::createBuilder()->addEmbed($embed)) : null;
-        }
-        if (($display = $this->displayData($status)) === null) {
-            return $this->addPlayButton(Civ13::createBuilder()->addEmbed($this->addRosterField($this->heartbeatEmbed($status))));
-        }
-        if (! $round = $this->getRound($this->current_round)) {
-            return $this->addPlayButton(Civ13::createBuilder()->addEmbed($this->addRosterField($this->heartbeatEmbed($status))));
-        }
-        $round_embed_builder = function (array $round) use ($status, $display): ?MessageBuilder {
-            $data = self::heartbeatServerdata($display);
-            $embed = $this->heartbeatEmbed($status)
-                //->addFieldValues('Game ID', $game_id);
-                ->addFieldValues('Start', RoundStartTimestamp::format($round['start'] ?? null), true)
-                ->addFieldValues('End', $round['end'] ?? 'Ongoing', true);
-            if (isset($data[7])) {
-                $embed->addFieldValues('Round Time', $this->parseRoundTime($data[7]), true);
-            }
-            if (isset($data[8])) {
-                $embed->addFieldValues('Map', $data[8], true);
-            }
-            if (isset($data[9])) {
-                $embed->addFieldValues('Epoch', $data[9], true);
-            }
-            if (isset($data[10])) {
-                $embed->addFieldValues('Season', $data[10], true);
-            }
-            $this->addRosterField($embed);
-            $this->addTownsField($embed);
-            $embed->addFieldValues(
-                'Participating Players ('.count($players = array_keys($round['players'])).')',
-                $players
-                    ? (strlen($participating_players = implode(', ', $players)) <= 1024
-                        ? $participating_players
-                        : substr($participating_players, 0, 1021).'...')
-                    : 'None'
-            );
-            try {
-                $discord_ids = array_filter(array_map(fn ($c) => ($item = $this->civ13->verifier->get('ss13', $c)) ? "<@{$item['discord']}>" : null, $players));
-            } catch (VerifierException $e) { // Hosted verification is unavailable; keep the round embed without its verified list
-                $discord_ids = [];
-            }
-            if ($discord_ids) {
-                $embed->addFieldValues(
-                    'Verified Players ('.count($discord_ids).')',
-                    strlen($verified_players = implode(', ', $discord_ids)) <= 1024
-                        ? $verified_players
-                        : substr($verified_players, 0, 1021).'...'
-                );
-            }
+            $display = $this->displayData($status);
+            $container = $this->createStatusCard($status, null, $display, false);
 
-            return Civ13::createBuilder()->setContent("Round `$this->current_round`")->addEmbed($embed);
+            return $builder->addComponent($container);
+        }
+
+        $display = $this->displayData($status);
+        $round = ($display !== null && isset($this->current_round)) ? $this->getRound($this->current_round) : null;
+        $container = $this->createStatusCard($status, is_array($round) ? $round : null, $display, is_array($round));
+
+        return $builder->addComponent($container);
+    }
+
+    /**
+     * Builds a Components V2 Container card for this server's live status (and optional active round).
+     * Pairs the server title/summary with a direct Play link button via a Section accessory when configured.
+     */
+    public function createStatusCard(?array $status = null, ?array $round = null, ?string $display = null, bool $includeLogButton = false): Container
+    {
+        if ($status === null && $this->ip !== ($this->civ13->httpServiceManager->httpHandler->external_ip ?? null)) {
+            return $this->toStatusCard();
+        }
+        $status ??= $this->refreshLocalServerStatus();
+        if ($display === null && $round === null) {
+            $display = $this->displayData($status);
+        }
+
+        $stateLabel = self::statusLabel($status);
+        $accent = match ($stateLabel) {
+            'Online' => 0x2ecc71,
+            'Offline' => 0x4f545c,
+            default => 0x95a5a6,
         };
-        if (! $builder = $round_embed_builder($round)) {
-            return null;
+        $dot = match ($stateLabel) {
+            'Online' => '🟢',
+            'Offline' => '⚫',
+            default => '⚪',
+        };
+        $title = $this->following !== '' ? "{$this->name}: {$this->following}" : $this->name;
+        $host = $this->displayHost();
+        $data = $display !== null ? self::heartbeatServerdata($display) : [];
+
+        $meta = [];
+        if (isset($data['map_name']) && $data['map_name'] !== '' && $data['map_name'] !== 'N/A') {
+            $meta[] = $data['map_name'];
+        }
+        if (isset($data['epoch']) && $data['epoch'] !== '' && $data['epoch'] !== 'N/A') {
+            $meta[] = $data['epoch'];
+        }
+        if (isset($data['season']) && $data['season'] !== '' && $data['season'] !== 'N/A' && $data['season'] !== '-') {
+            $meta[] = $data['season'];
+        }
+        if (isset($data['round_timer']) && $data['round_timer'] !== '' && $data['round_timer'] !== 'N/A') {
+            $meta[] = $this->parseRoundTime($data['round_timer']);
         }
 
-        if ($log = str_replace('/', ';', "logs {$this->key}{$round['log']}")) {
-            $builder->addComponent(
-                ActionRow::new()->addComponent(
-                    Button::new(Button::STYLE_PRIMARY, $log)
-                        ->setLabel('Log')
-                        ->setEmoji('📝')
-                        ->setListener(fn ($interaction) => $interaction->acknowledge()->then(fn () => $this->interaction_log_handler($interaction)), $this->discord, $oneOff = false)
-                )
+        $header = "## {$title}\n{$dot} **{$stateLabel}**".($meta !== [] ? ' · '.implode(' · ', $meta) : '');
+        $budget = 3800;
+        $clip = static function (string $text, int $max) use (&$budget): string {
+            $limit = min($max, $budget);
+            if ($limit <= 0) {
+                return '';
+            }
+            $out = mb_strlen($text) <= $limit ? $text : rtrim(mb_substr($text, 0, max(0, $limit - 1))).'…';
+            $budget -= mb_strlen($out);
+
+            return $out;
+        };
+
+        $container = Container::new()->setAccentColor($accent);
+        $headerText = $clip($header, 500);
+        if ($this->playLink !== null) {
+            $container->addComponent(
+                Section::new()
+                    ->addComponent(TextDisplay::new($headerText))
+                    ->setAccessory(Button::link($this->playLink->url)->setLabel('Play'))
             );
+        } else {
+            $container->addComponent(TextDisplay::new($headerText));
         }
 
-        return $this->addPlayButton($builder);
+        if (count($this->servers) >= 2) {
+            $serverChunks = self::serverFields($this->servers);
+            if ($serverChunks !== []) {
+                $container->addComponent(Separator::new());
+                foreach ($serverChunks as $index => [$fieldName, $fieldValue]) {
+                    $block = ($index === 0 ? "### {$fieldName}\n" : '').$fieldValue;
+                    if (($text = $clip($block, 1100)) !== '') {
+                        $container->addComponent(TextDisplay::new($text));
+                    }
+                }
+            }
+        }
+
+        $addedWorldInfo = false;
+        if ($this->roster !== null && $this->worlds) {
+            $grouped = count($this->shardHeartbeats) > 0;
+            if ($grouped || $this->roster->total() > 0) {
+                [$rosterName, $rosterValue] = $this->roster->field($grouped);
+                if (($text = $clip("### {$rosterName}\n{$rosterValue}", 1100)) !== '') {
+                    $container->addComponent(Separator::new())->addComponent(TextDisplay::new($text));
+                    $addedWorldInfo = true;
+                }
+            }
+        } elseif (! $this->shardHeartbeats && isset($data['ckey_list'])) {
+            $players = array_values(array_filter(array_map(fn ($p) => Civ13::sanitizeInput($p), explode('&', $data['ckey_list']))));
+            if ($players !== []) {
+                if (($text = $clip('### Players ('.count($players).")\n".implode(', ', $players), 900)) !== '') {
+                    $container->addComponent(Separator::new())->addComponent(TextDisplay::new($text));
+                    $addedWorldInfo = true;
+                }
+            }
+        }
+
+        if ($townField = TownListing::field($this->towns, count($this->shardHeartbeats) > 0)) {
+            if (($text = $clip("### {$townField[0]}\n{$townField[1]}", 900)) !== '') {
+                if (! $addedWorldInfo) {
+                    $container->addComponent(Separator::new());
+                }
+                $container->addComponent(TextDisplay::new($text));
+            }
+        }
+
+        if ($round !== null) {
+            $roundLines = [
+                '**Start:** '.RoundStartTimestamp::format($round['start'] ?? null).' · **End:** '.($round['end'] ?? 'Ongoing'),
+            ];
+            $players = array_keys($round['players'] ?? []);
+            $roundLines[] = '**Participating Players ('.count($players).'):** '.($players !== [] ? implode(', ', $players) : 'None');
+            try {
+                $discordIds = array_values(array_filter(array_map(
+                    fn ($c) => ($item = $this->civ13->verifier->get('ss13', $c)) ? "<@{$item['discord']}>" : null,
+                    $players
+                )));
+            } catch (VerifierException) {
+                $discordIds = [];
+            }
+            if ($discordIds !== []) {
+                $roundLines[] = '**Verified Players ('.count($discordIds).'):** '.implode(', ', $discordIds);
+            }
+            if (($text = $clip(implode("\n", $roundLines), 1100)) !== '') {
+                $container->addComponent(Separator::new())->addComponent(TextDisplay::new($text));
+            }
+        }
+
+        $footer = $round !== null
+            ? "-# Round `{$this->current_round}` · Host: {$host}"
+            : "-# Host: {$host}";
+        $footerText = $clip($footer, 250);
+        if ($footerText !== '') {
+            $container->addComponent(Separator::new());
+            if ($includeLogButton && $round !== null && ! empty($round['log']) && ($log = str_replace('/', ';', "logs {$this->key}{$round['log']}"))) {
+                $container->addComponent(
+                    Section::new()
+                        ->addComponent(TextDisplay::new($footerText))
+                        ->setAccessory(
+                            Button::new(Button::STYLE_SECONDARY, $log)
+                                ->setLabel('Log')
+                                ->setEmoji('📝')
+                                ->setListener(fn ($interaction) => $interaction->acknowledge()->then(fn () => $this->interaction_log_handler($interaction)), $this->discord, false)
+                        )
+                );
+            } else {
+                $container->addComponent(TextDisplay::new($footerText));
+            }
+        }
+
+        return $container;
+    }
+
+    /** Generates a Components V2 status card for this server (local heartbeat or remote summary). */
+    public function generateServerstatusCard(): Container
+    {
+        if ($this->ip !== ($this->civ13->httpServiceManager->httpHandler->external_ip ?? null)) {
+            return $this->toStatusCard();
+        }
+
+        return $this->createStatusCard();
+    }
+
+    /** Components V2 status card for remote/non-local servers without a local heartbeat file. */
+    public function toStatusCard(): Container
+    {
+        $header = "## {$this->name}\n⚪ **Unknown** · `byond://{$this->ip}:{$this->port}`";
+        $container = Container::new()->setAccentColor(0x95a5a6);
+        if ($this->playLink !== null) {
+            $container->addComponent(
+                Section::new()
+                    ->addComponent(TextDisplay::new($header))
+                    ->setAccessory(Button::link($this->playLink->url)->setLabel('Play'))
+            );
+        } else {
+            $container->addComponent(TextDisplay::new($header));
+        }
+
+        $players = empty($this->players) ? 'N/A' : implode(', ', $this->players);
+        $container->addComponents([
+            Separator::new(),
+            TextDisplay::new("**Last Known Players:** {$players}\n-# Host: {$this->displayHost()}"),
+        ]);
+
+        return $container;
     }
 
     /** Add the persistent URL component without a listener/custom id (survives bot restarts). */

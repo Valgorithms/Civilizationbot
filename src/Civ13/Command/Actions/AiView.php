@@ -16,6 +16,7 @@ namespace Civ13\Command\Actions;
 use Civ13\Command\BaseAction;
 use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
+use Civ13\Command\Registry;
 use Civ13\Command\Reply;
 use Civ13\Command\Tier;
 use Civ13\World\AgentBridgeError;
@@ -104,6 +105,7 @@ final class AiView extends BaseAction
         $others = 0;
         $options = 0;
         $select = StringSelect::new(CustomId::pick(AiRun::KEY))->setPlaceholder('Choose a character and a job');
+        $truncated = false;
         foreach ($found['slots'] as $slot) {
             $name = self::name($slot);
             if ($slot['active']) {
@@ -116,10 +118,14 @@ final class AiView extends BaseAction
             if (! $found['jobs']) {
                 continue;
             }
-            // One menu for every character: custom ids must be unique in a message.
+            // One menu for every character: custom ids must be unique in a message, capped at Discord's 25 options.
             $short = $slot['name'] !== null ? Reply::clip($slot['name'], 40) : "Character {$slot['slot']}";
             foreach (AiJobs::JOBS as $job => $label) {
                 if (in_array($job, ['status', 'reclaim'], true) || $found['starts']) {
+                    if ($options >= Registry::MAX_OPTIONS) {
+                        $truncated = true;
+                        break;
+                    }
                     $select->addOption(SelectMenuOption::new(Reply::clip("$short: $label", 100), "$job-{$slot['slot']}"));
                     ++$options;
                 }
@@ -135,7 +141,10 @@ final class AiView extends BaseAction
         } elseif (! $found['starts']) {
             $container->addComponent(TextDisplay::new("-# You can check and reclaim jobs. Starting one needs a land that's awake with AI jobs switched on."));
         }
-        $container->addComponent(TextDisplay::new("-# The character must be asleep and awake-ready in their home land, which has to be running. Requests never wake a land. Only you see this."));
+        if ($truncated) {
+            $container->addComponent(TextDisplay::new('-# Showing the first '.Registry::MAX_OPTIONS.' character/job choices (Discord menu limit). Use `/civ ai run` directly for other combinations.'));
+        }
+        $container->addComponent(TextDisplay::new('-# Your character must be asleep in their home land while that land is online. Requests never wake a sleeping land. Only you see this.'));
         $buttons = ActionRow::new()->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::run(self::KEY))->setLabel('Refresh'));
         if ($others && $found['starts']) {
             $buttons->addComponent(Button::new(Button::STYLE_PRIMARY, CustomId::run(AiOrder::KEY))->setLabel('Workshop order'));

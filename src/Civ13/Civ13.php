@@ -1523,6 +1523,79 @@ class Civ13
 
         return $builder->setContent($server_list);
     }
+
+    /**
+     * Native Components V2 server status board: one Container per enabled server
+     * (paired with its direct Play link button via Section accessory when configured).
+     */
+    public function createServerstatusCard(): MessageBuilder
+    {
+        $builder = Civ13::createBuilder(true)->setIsComponentsV2Flag(true);
+        $containers = [];
+        $budget = 3700;
+
+        foreach ($this->enabled_gameservers as $gameserver) {
+            if ($gameserver->shardOf !== '') {
+                continue;
+            }
+            $card = $gameserver->generateServerstatusCard();
+            $chars = self::containerTextLength($card);
+            if ($containers !== [] && $chars > $budget) {
+                break;
+            }
+            $containers[] = $card;
+            $budget -= $chars;
+        }
+
+        foreach ($this->civ14_enabled_gameservers ?? [] as $gameserver) {
+            $embed = json_decode(json_encode($gameserver->toEmbed()), true) ?: [];
+            $title = (string) ($embed['title'] ?? ($gameserver->name ?? 'Civ14'));
+            $lines = [];
+            foreach ($embed['fields'] ?? [] as $field) {
+                $lines[] = '**'.($field['name'] ?? '').':** '.($field['value'] ?? '');
+            }
+            $body = "## {$title}\n".($lines !== [] ? implode("\n", $lines) : "`{$gameserver->ip}:{$gameserver->port}`");
+            if ($containers !== [] && mb_strlen($body) > $budget) {
+                break;
+            }
+            $containers[] = \Discord\Builders\Components\Container::new()
+                ->setAccentColor(0x5865f2)
+                ->addComponent(\Discord\Builders\Components\TextDisplay::new(mb_substr($body, 0, max(100, $budget))));
+            $budget -= mb_strlen($body);
+        }
+
+        if ($containers === []) {
+            $containers[] = \Discord\Builders\Components\Container::new()
+                ->setAccentColor(0x95a5a6)
+                ->addComponent(\Discord\Builders\Components\TextDisplay::new("## Server Status\nNo game servers are enabled right now."));
+        }
+
+        foreach ($containers as $container) {
+            $builder->addComponent($container);
+        }
+
+        return $builder;
+    }
+
+    private static function containerTextLength(object $component): int
+    {
+        $decoded = json_decode(json_encode($component), true);
+        if (! is_array($decoded)) {
+            return 0;
+        }
+        $sum = static function (array $node) use (&$sum): int {
+            $n = (($node['type'] ?? 0) === 10 && is_string($node['content'] ?? null)) ? mb_strlen($node['content']) : 0;
+            foreach ($node['components'] ?? [] as $child) {
+                if (is_array($child)) {
+                    $n += $sum($child);
+                }
+            }
+
+            return $n;
+        };
+
+        return $sum($decoded);
+    }
     /**
      * Sends an out-of-character (OOC) message.
      *

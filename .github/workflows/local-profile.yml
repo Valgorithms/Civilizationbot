@@ -177,6 +177,7 @@ jobs:
       - run: php tests/local/adminlist-consumers.php vendor/autoload.php
       - run: php tests/local/lifecycle-consumers.php vendor/autoload.php
       - run: php tests/local/cv2-phase1-fixes.php vendor/autoload.php
+      - run: php tests/local/cv2-phase2-cards.php vendor/autoload.php
   admin-sync-windows:
     if: github.event_name != 'workflow_dispatch' || !inputs.native_smoke
     strategy:
