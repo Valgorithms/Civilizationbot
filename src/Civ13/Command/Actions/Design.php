@@ -183,7 +183,7 @@ final class Design extends BaseAction
         } else {
             $name = "$id-$seed.txt";
             $files[$name] = $made['code'];
-            $container->addComponent(TextDisplay::new(str_replace('this code', 'the code in this file', $how)))->addComponent(File::new("attachment://$name"));
+            $container->addComponent(TextDisplay::new(str_replace('this code', 'the code in this file', $how)))->addComponent(File::new($name));
         }
         $components = [$container];
         if ($source !== Invocation::SOURCE_SHARE) {

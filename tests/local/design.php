@@ -141,7 +141,8 @@ $ship = text(Design::card('a warship', $made(['more' => false]), 'd1', 1, Invoca
 check(str_contains($ship, '**Parts:** helm, `E` engine x2') && ! str_contains($ship, 'Left out') && ! str_contains($ship, 'civ:a:') && str_contains($ship, 'civ:o:design:d1'), 'the only design of its kind has no button for another');
 check(str_contains(text(Design::card('a warship', $made([]), 'd1', 1, Invocation::SOURCE_SLASH)), 'Another design') && str_contains($json, 'Another layout'), 'a house has layouts, anything else designs');
 $long = Design::card(str_repeat('w', 400), $made(['code' => 'C13SHIP/2/x/'.str_repeat('1', 9000).'/']), 'd1', 1, Invocation::SOURCE_PREFIX);
-check(array_keys($long->files()) === ['d1-1.txt'] && str_contains(text($long), 'attachment://d1-1.txt') && ! str_contains(text($long), 'civ:p:'), 'a long code goes along as a file, and a public reply has no share');
+$longJson = text($long);
+check(array_keys($long->files()) === ['d1-1.txt'] && str_contains($longJson, '"url":"attachment://d1-1.txt"') && ! str_contains($longJson, 'attachment://attachment://') && ! str_contains($longJson, 'civ:p:'), 'a long code goes along as a file with a single attachment:// prefix, and a public reply has no share');
 $w = fn (int $n): string => str_repeat('w', $n);
 $worst = Design::card($w(400), $made(['title' => $w(200), 'facts' => [$w(900)], 'parts' => $w(900), 'built' => $w(200), 'left' => [$w(400)], 'code' => $w(Design::CODE_CHARS), 'pictures' => array_fill(0, 4, ['caption' => $w(99), 'bytes' => 'x'])]), 'd1', 1, Invocation::SOURCE_SLASH);
 $chars = function (array $components) use (&$chars): int { return array_sum(array_map(fn ($c) => (($c['type'] ?? 0) === 10 ? mb_strlen($c['content']) : 0) + $chars($c['components'] ?? []), $components)); };
