@@ -121,8 +121,23 @@ final class RegionRoster
         if (! $grouped && count($this->regions) === 1) {
             return [$title, self::fit(implode(', ', reset($this->regions)))];
         }
-        $lines = $counts = [];
+        $entries = [];
+        $index = 0;
         foreach ($this->regions as $region => $ckeys) {
+            $entries[] = ['index' => $index++, 'region' => $region, 'ckeys' => $ckeys];
+        }
+        usort($entries, static function (array $a, array $b): int {
+            $aTransit = $a['region'] === self::TRANSIT ? 1 : 0;
+            $bTransit = $b['region'] === self::TRANSIT ? 1 : 0;
+
+            return ($aTransit <=> $bTransit)
+                ?: (count($b['ckeys']) <=> count($a['ckeys']))
+                ?: ($a['index'] <=> $b['index']);
+        });
+        $lines = $counts = [];
+        foreach ($entries as $entry) {
+            $region = $entry['region'];
+            $ckeys = $entry['ckeys'];
             $label = $region === self::TRANSIT ? '*'.self::TRANSIT.'*' : '**'.self::escape($region).'**';
             $lines[] = $label.' ('.count($ckeys).'): '.implode(', ', $ckeys);
             $counts[] = $label.' ('.count($ckeys).')';

@@ -118,9 +118,9 @@ foreach (['legacy', 'native'] as $mode) {
             if ($outcome !== 'unavailable') { lifecycleConsumerCheck(!$settled && $i->replies === [], 'Panel acknowledged unsettled control'); }
             $finish($mode, $outcome, stop: $method === 'Kill');
             lifecycleConsumerCheck($settled && count($i->replies) === 1, 'Panel lost terminal control result');
-            $expected = $outcome !== 'success' ? 'failed or' : match ($mode) { 'legacy' => 'Legacy control scheduled; completion', default => 'local supervisor reports control completion' };
-            lifecycleConsumerCheck(str_contains($i->replies[0], $expected), 'Panel confused completion scope or rejection');
-            if ($mode === 'native' && $method === 'Kill' && $outcome === 'success') { lifecycleConsumerCheck(!str_contains($i->replies[0], 'Bound readiness reported'), 'Stopped native process reported ready'); }
+            $expected = $outcome !== 'success' ? 'failed or' : match ($mode) { 'legacy' => 'Scheduled.', default => ($method === 'Kill' ? 'Done.' : 'Done — server is ready.') };
+            lifecycleConsumerCheck(str_contains($i->replies[0], $expected), 'Panel confused completion scope or rejection: '.$i->replies[0]);
+            if ($mode === 'native' && $method === 'Kill' && $outcome === 'success') { lifecycleConsumerCheck(!str_contains($i->replies[0], 'ready'), 'Stopped native process reported ready'); }
         }
     }
 }
@@ -161,7 +161,7 @@ try {
             if ($outcome !== 'unavailable') { lifecycleConsumerCheck(!$settled && $i->replies === [], 'Map selection acknowledged unsettled control'); }
             $finish($mode, $outcome, map: true);
             lifecycleConsumerCheck($settled && $server->requests === [['MapSwap', 'TEST']] && count($i->replies) === 1, 'Map selection lost its control result');
-            lifecycleConsumerCheck(str_contains($i->replies[0], $outcome === 'success' ? 'Legacy map swap scheduled' : 'failed or'), 'Map selection upgraded failure or readiness');
+            lifecycleConsumerCheck(str_contains($i->replies[0], $outcome === 'success' ? 'Map swap to `TEST` scheduled' : 'failed or'), 'Map selection upgraded failure or readiness: '.$i->replies[0]);
         }
         foreach (['success', 'rejected', 'unavailable'] as $outcome) {
             $reset($outcome); $bot->replies = []; $settled = false;
@@ -170,7 +170,7 @@ try {
             if ($outcome !== 'unavailable') { lifecycleConsumerCheck(!$settled && $message->reactions === [] && $bot->replies === [], 'Map command acknowledged unsettled control'); }
             $finish($mode, $outcome, map: true);
             lifecycleConsumerCheck($settled && $server->requests === [['MapSwap', 'TEST']] && count($bot->replies) === 1 && count($message->reactions) === 1, 'Map command lost typed result or rejection');
-            lifecycleConsumerCheck(str_contains($bot->replies[0], $outcome === 'success' ? 'Legacy map swap scheduled' : 'Synthetic'), 'Map command confused response scope');
+            lifecycleConsumerCheck(str_contains($bot->replies[0], $outcome === 'success' ? 'Map swap to `TEST` scheduled' : 'Synthetic'), 'Map command confused response scope: '.$bot->replies[0]);
         }
     }
     foreach ([null, []] as $denial) {

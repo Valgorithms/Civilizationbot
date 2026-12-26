@@ -213,14 +213,13 @@ final class Panels
                 function ($result) use ($i, $server, $key, $method): PromiseInterface {
                     $this->logger->info("[panels] {$method} {$key} by {$i->user->id}");
                     if (is_array($result) && ($result['outcome'] ?? null) === 'accepted') {
-                        $status = 'The host script accepted it and is working in the background. Use `'.$key.'hoststatus` to follow it.';
+                        $status = 'Started — working in the background. Use `'.$key.'hoststatus` to check progress.';
                     } elseif (is_array($result) && ($result['accepted'] ?? false) === true) {
-                        $status = 'Legacy control scheduled; completion and gameplay readiness have not been observed.';
+                        $status = 'Scheduled. Check server status in a moment to confirm.';
                     } elseif (is_array($result) && ($result['outcome'] ?? null) === 'complete') {
-                        $status = 'The local supervisor reports control completion.';
-                        $status .= ($result['ready'] ?? false) === true ? ' Bound readiness reported.' : ' No running-game readiness is reported.';
+                        $status = ($result['ready'] ?? false) === true ? 'Done — server is ready.' : 'Done.';
                     } else {
-                        $status = 'Control request settled; gameplay readiness has not been observed.';
+                        $status = 'Request sent. Check server status in a moment to confirm.';
                     }
                     return $i->updateOriginalResponse($this->plain("`{$method}` for **{$server->name}** (`{$key}`): {$status}"));
                 },
@@ -229,7 +228,7 @@ final class Panels
                     if ($server->hasGaiaHost() && str_starts_with($error->getMessage(), 'Refused: ')) {
                         return $i->updateOriginalResponse($this->plain("`{$method}` not started: ".mb_substr($error->getMessage(), 0, 300)));
                     }
-                    return $i->updateOriginalResponse($this->plain("`{$method}` failed or its outcome is unknown. Inspect the retained control state before retrying."));
+                    return $i->updateOriginalResponse($this->plain("`{$method}` failed or timed out — outcome is unknown. Check server status and reconcile any pending supervisor operation before retrying."));
                 }
             );
         });
@@ -260,11 +259,11 @@ final class Panels
                 return $si->acknowledgeWithResponse(true)->then(function () use ($si, $server, $map): PromiseInterface {
                     return resolve(null)->then(fn () => $server->MapSwap($map, (string) ($si->user->username ?? $si->user->id)))->then(
                         fn () => $si->updateOriginalResponse($this->plain(
-                            "Legacy map swap scheduled on **{$server->name}** for `{$map}`. Completion and gameplay readiness have not been observed."
+                            "Map swap to `{$map}` scheduled on **{$server->name}**."
                         )),
                         function (\Throwable $error) use ($si): PromiseInterface {
                             $this->logger->warning('[panels] map swap failed: '.$error->getMessage());
-                            return $si->updateOriginalResponse($this->plain('Map swap failed or its outcome is unknown. Inspect the retained control state before retrying.'));
+                            return $si->updateOriginalResponse($this->plain('Map swap failed or timed out. Check server status before trying again.'));
                         }
                     );
                 });
@@ -469,7 +468,7 @@ final class Panels
                 fn () => $i->updateOriginalResponse($this->plain('Admin lists updated.')),
                 function (\Throwable $error) use ($i): PromiseInterface {
                     $this->logger->warning('[panels] admin list refresh failed: '.$error->getMessage());
-                    return $i->updateOriginalResponse($this->plain('Admin list refresh failed; some destinations may already have changed.'));
+                    return $i->updateOriginalResponse($this->plain('Admin list update failed — some servers may still have updated.'));
                 }
             );
         });

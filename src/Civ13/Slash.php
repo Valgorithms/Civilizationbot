@@ -660,29 +660,29 @@ class Slash
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('No server specified'));
             }
             if (! isset($this->civ13->enabled_gameservers[$interaction->data->options['server']->value])) {
-                return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("No gamserver found for `{$interaction->data->options['server']->value}`"));
+                return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("No server found for `{$interaction->data->options['server']->value}`"));
             }
             $gameserver = &$this->civ13->enabled_gameservers[$interaction->data->options['server']->value];
             if (PHP_OS_FAMILY === 'Windows' || getenv('CIVILIZATIONBOT_PROFILE')) {
                 // Acknowledge within Discord's deadline; never equate a queued request with readiness.
                 return $interaction->acknowledgeWithResponse(true)->then(function () use ($interaction, $gameserver): PromiseInterface {
                     try { $request = $gameserver->Restart(); }
-                    catch (\Throwable) { return $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Native restart is unavailable; inspect the local supervisor profile.')); }
+                    catch (\Throwable) { return $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent("Restart isn't available for this server right now.")); }
                     if ($gameserver->hasGaiaHost()) {
                         return $request->then(
-                            fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent("Restart accepted: the server is saving, then starting again. Use `{$gameserver->key}hoststatus` to follow it.")),
+                            fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent("Restarting: the server is saving, then starting back up. Use `{$gameserver->key}hoststatus` to check progress.")),
                             fn (\Throwable $error) => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Restart not started: '.substr($error->getMessage(), 0, 300)))
                         );
                     }
                     return $request->then(
-                        fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('The local supervisor reports save-safe restart and readiness.')),
-                        fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Native restart rejected or outcome unknown. Inspect the retained supervisor operation before retrying.'))
+                        fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Server saved, restarted, and is ready.')),
+                        fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Restart failed or timed out — outcome is unknown. Check server status and reconcile any pending supervisor operation before retrying.'))
                     );
                 });
             }
             return $interaction->acknowledgeWithResponse(true)->then(fn () => $gameserver->Restart())->then(
                 fn ($receipt) => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent(
-                    "Legacy restart scheduled for `{$gameserver->name}`. Completion and gameplay readiness have not been observed."
+                    "Restart scheduled for `{$gameserver->name}`. Check server status in a moment to confirm."
                 )),
                 fn (\Throwable $error) => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Restart failed: '.$error->getMessage()))
             );
@@ -842,7 +842,7 @@ class Slash
             $admin = $this->civ13->verifier->getVerifiedItem($interaction->user->id)['ss13'] ?? $interaction->user->username;
             return $this->civ13->unban($account, $admin)->then(
                 fn () => $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("`$admin` queued an unban for `$account`.")),
-                fn (\Throwable $error) => $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('Unban failed; some destinations may already have queued the request.'), true)
+                fn (\Throwable $error) => $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('Unban failed — some servers may still have received it.'), true)
             );
         });
 
@@ -879,7 +879,7 @@ class Slash
                 $channel->sendMessage("`$ckey` (<@{$item['discord']}>) has been released from parole by `$admin` (<@{$interaction->user->id}>).");
             }
 
-            return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("`$ckey` (<@{$item['discord']}>) has been released on parole."), true);
+            return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("`$ckey` (<@{$item['discord']}>) has been released from parole."), true);
         });
 
         /* Deprecated
@@ -1152,7 +1152,7 @@ class Slash
                 );
             }
 
-            return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("Welcome to {$interaction->member->guild->name}}! Your roles have been set and you should now have access to the rest of the server."), true)->then(
+            return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("Welcome to {$interaction->member->guild->name}! Your roles have been set and you should now have access to the rest of the server."), true)->then(
                 fn (): PromiseInterface => $this->civ13->replaceDiscordRoles($interaction->member, [$this->civ13->role_ids['Verified']], "approveme {$item['ss13']}")
             );
         });

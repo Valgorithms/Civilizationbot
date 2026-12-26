@@ -172,15 +172,21 @@ namespace {
         $unc = server('//server/share/serverdata.txt', $clock);
         check(fields($unc->toEmbed())['Host'] === 'Unavailable', 'UNC host path should not be probed');
         $server->players = ['cached'];
-        $initial = fields($server->generateServerstatusEmbed());
-        check($initial['Nomads'] === 'Unknown' && ! isset($initial['Players (1)']), 'Old literal Online leaked into initial status');
+        $initialEmbed = $server->generateServerstatusEmbed();
+        $initialRaw = json_decode(json_encode($initialEmbed, JSON_THROW_ON_ERROR), true);
+        $initial = fields($initialEmbed);
+        check(($initialRaw['title'] ?? null) === 'Nomads' && ! array_key_exists('Nomads', $initial), 'Embed title was missing or duplicated as a field');
+        check($initial['Status'] === 'Unknown' && ! array_key_exists('Observation', $initial) && ! isset($initial['Players (1)']), 'Initial status leaked Online or internal Observation field');
         check($server->players === [], 'Unknown heartbeat retained old player cache');
         clearstatcache(true, $path);
         check(filemtime($path) === 1000000000, 'Renderer mutated game heartbeat timestamp');
         $now = 15;
         file_put_contents($path, record('200', 'player', true));
-        $active = fields($server->generateServerstatusEmbed());
-        check($active['Nomads'] === 'Heartbeat advancing' && ! array_key_exists('Connectivity', $active), 'Heartbeat or removed connectivity field is incorrect');
+        $activeEmbed = $server->generateServerstatusEmbed();
+        $activeJson = json_encode($activeEmbed, JSON_THROW_ON_ERROR);
+        $active = fields($activeEmbed);
+        check($active['Status'] === 'Online' && ! array_key_exists('Connectivity', $active) && ! array_key_exists('Observation', $active), 'Active status or removed internal fields are incorrect');
+        check(! str_contains($activeJson, 'Heartbeat advancing') && ! str_contains($activeJson, 'Observation'), 'Internal heartbeat jargon leaked into status embed');
         check($active['Players (1)'] === 'player' && $server->localServerPlayerCount() === 1, 'Optional Approved field corrupted player metadata');
         check($server->players === ['player'], 'Confirmed player cache not populated');
         $server->playLink = Civ13\ServerPlayLink::fromConfig(['url' => 'https://join.example.org/nomads/play'], 'nomads', 'byond');
@@ -188,8 +194,13 @@ namespace {
         check($withoutRound['components'][0]['components'][0]['url'] === $server->playLink->url, 'Fresh heartbeat without round metadata lost Play');
         $server->current_round = 'fixture';
         $server->rounds = ['fixture' => ['start' => 'fixture', 'players' => [], 'log' => '/fixture']];
-        check(str_contains(json_encode($server->createCurrentRoundEmbedMessageBuilder()), 'Heartbeat advancing'), 'Current-round renderer bypassed health state');
-        $playWire = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
+        $currentRoundWire = json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR);
+        $currentRoundDecoded = json_decode($currentRoundWire, true);
+        $currentRoundFields = array_column($currentRoundDecoded['embeds'][0]['fields'], 'value', 'name');
+        check(($currentRoundDecoded['embeds'][0]['title'] ?? null) === 'Nomads' && ! array_key_exists('Nomads', $currentRoundFields), 'Current-round embed duplicated the server header');
+        check(($currentRoundFields['Status'] ?? null) === 'Online' && ! array_key_exists('Observation', $currentRoundFields), 'Current-round renderer bypassed health state or leaked Observation');
+        check($currentRoundDecoded['content'] === 'Round `fixture`' && ! str_contains($currentRoundWire, 'Heartbeat advancing'), 'Current-round content or status contained internal jargon');
+        $playWire = $currentRoundDecoded;
         check($playWire['components'][0]['components'][0]['label'] === 'Log', 'Existing Log button lost');
         check($playWire['components'][1]['components'][0]['url'] === 'https://join.example.org/nomads/play', 'Round Play button wrong');
         $server->civ13->enabled_gameservers = [$server];
@@ -211,7 +222,7 @@ namespace {
                 $payload = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
                 $roundFields = array_column($payload['embeds'][0]['fields'], 'value', 'name');
                 check($roundFields['Start'] === $expected, 'Production round embed did not serialize the timestamp/fallback');
-                check($roundFields['End'] === 'Ongoing/Unknown', 'Start formatting changed the End field');
+                check($roundFields['End'] === 'Ongoing', 'Start formatting changed the End field');
                 check($server->rounds === $before, 'Display formatting rewrote recorded round metadata');
             }
             unset($server->rounds['fixture']['start']);
@@ -224,8 +235,9 @@ namespace {
         check($timer === $server->heartbeatTimer() && $timer->getInterval() === 15.0, 'Passive timer duplicated or has wrong interval');
         foreach ([45, 75, 105, 135] as $now) { ($timer->getCallback())(); }
         $stale = fields($server->generateServerstatusEmbed());
-        check($stale['Nomads'] === 'Stale heartbeat' && ! isset($stale['Players (1)']) && $server->players === [], 'Frozen game retained current players');
-        check(str_contains(json_encode($server->createCurrentRoundEmbedMessageBuilder()), 'Stale heartbeat'), 'Persistent round embed retained stale live data');
+        check($stale['Status'] === 'Offline' && ! isset($stale['Players (1)']) && $server->players === [], 'Frozen game retained current players or failed to show Offline');
+        $staleRound = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
+        check(array_column($staleRound['embeds'][0]['fields'], 'value', 'name')['Status'] === 'Offline' && ! str_contains(json_encode($staleRound), 'Stale heartbeat'), 'Persistent round embed retained stale live data or leaked heartbeat jargon');
 
         $repository = new class {
             public int $saves = 0;
@@ -291,7 +303,7 @@ namespace {
             $now = 195;
             file_put_contents($path, record('303', 'c'));
             $grouped = fields($server->generateServerstatusEmbed());
-            check(($grouped['Online Players (3)'] ?? null) === "**North America** (1): c\n**Gaia** (2): alice, bob", 'Status embed did not list players by region');
+            check(($grouped['Online Players (3)'] ?? null) === "**Gaia** (2): alice, bob\n**North America** (1): c", 'Status embed did not list players by region with most players first: '.($grouped['Online Players (3)'] ?? 'null'));
             $round = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
             check(in_array('Online Players (3)', array_column($round['embeds'][0]['fields'], 'name'), true), 'Round embed did not count every region');
             check(($grouped['Map'] ?? null) === 'fixture', 'A plain front door borrowed another region\'s map');
@@ -312,7 +324,7 @@ namespace {
             file_put_contents($sibling.'/serverdata.txt', record('24', 'alice&bob', false, 'Gaia'));
             file_put_contents($path, 'torn');
             $down = fields($server->generateServerstatusEmbed());
-            check(($down['Map'] ?? null) === 'Gaia' && ($down['Nomads'] ?? null) === 'Unknown', 'A gateway that is down hid the mainland');
+            check(($down['Map'] ?? null) === 'Gaia' && ($down['Status'] ?? null) === 'Unknown', 'A gateway that is down hid the mainland');
             foreach (['306' => 225, '307' => 240] as $realtime => $now) { // the gateway comes back
                 file_put_contents($path, record((string) $realtime, '', false, 'Gateway'));
                 $server->generateServerstatusEmbed();
@@ -333,9 +345,9 @@ namespace {
             @unlink($groupFile);
         }
         check(! array_key_exists('shardHeartbeats', $server->__toArray()) && ! array_key_exists('worlds', $server->__toArray()), 'Shard observation leaked into serialization');
-        check(fields($server->generateServerstatusEmbed())['Nomads'] === 'Heartbeat advancing', 'Recovery not reflected in renderer');
+        check(fields($server->generateServerstatusEmbed())['Status'] === 'Online', 'Recovery not reflected in renderer');
         unlink($path);
-        check(fields($server->generateServerstatusEmbed())['Nomads'] === 'Unknown' && ! file_exists($path), 'Missing data failed closed or was recreated');
+        check(fields($server->generateServerstatusEmbed())['Status'] === 'Unknown' && ! file_exists($path), 'Missing data failed closed or was recreated');
         check($server->players === [], 'Missing data retained players');
         $missingWire = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
         check($missingWire['components'][0]['components'][0]['url'] === $server->playLink->url, 'Unknown heartbeat lost configured join link');
@@ -344,7 +356,8 @@ namespace {
         (new ReflectionProperty($remote, 'heartbeat'))->setValue($remote, new Civ13\ServerHeartbeat('unused', $clock, static function (): never { throw new RuntimeException('Remote directory was read'); }));
         $GLOBALS['host_read_forbidden'] = $hostPath;
         check(fields($remote->toEmbed())['Host'] === 'Unavailable', 'Remote status used a local or configured host');
-        check(fields($remote->generateServerstatusEmbed())['Health'] === 'Unknown (no local heartbeat evidence)', 'Remote server inferred health');
+        $remoteFields = fields($remote->generateServerstatusEmbed());
+        check($remoteFields['Status'] === 'Unknown' && array_key_exists('Last Known Players', $remoteFields) && ! array_key_exists('Health', $remoteFields), 'Remote server inferred health or leaked internal field labels');
         unset($GLOBALS['host_read_forbidden']);
         $remote->players = ['cached'];
         check($remote->localServerPlayerCount() === 0 && $remote->players === ['cached'], 'Remote server counted or dropped its cached players');

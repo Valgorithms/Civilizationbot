@@ -1123,10 +1123,9 @@ class GameServer
         $round_embed_builder = function (array $round) use ($status, $display): ?MessageBuilder {
             $data = self::heartbeatServerdata($display);
             $embed = $this->heartbeatEmbed($status)
-                ->setTitle($this->name)
                 //->addFieldValues('Game ID', $game_id);
                 ->addFieldValues('Start', RoundStartTimestamp::format($round['start'] ?? null), true)
-                ->addFieldValues('End', $round['end'] ?? 'Ongoing/Unknown', true);
+                ->addFieldValues('End', $round['end'] ?? 'Ongoing', true);
             if (isset($data[7])) {
                 $embed->addFieldValues('Round Time', $this->parseRoundTime($data[7]), true);
             }
@@ -1163,7 +1162,7 @@ class GameServer
                 );
             }
 
-            return Civ13::createBuilder()->setContent("Round data for game_id `$this->current_round`")->addEmbed($embed);
+            return Civ13::createBuilder()->setContent("Round `$this->current_round`")->addEmbed($embed);
         };
         if (! $builder = $round_embed_builder($round)) {
             return null;
@@ -1445,7 +1444,7 @@ class GameServer
      */
     public function Host(?Message $message = null): PromiseInterface
     {
-        if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use {$this->key}manage with its per-action confirmation; legacy lifecycle controls are disabled for managed regions.")); }
+        if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use `{$this->key}manage` for this region (direct start/stop/restart commands are disabled).")); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost !== null) { return $this->gaiaHostRequest('start', $message); }
         if (PHP_OS_FAMILY === 'Windows' || getenv('CIVILIZATIONBOT_PROFILE')) { return $this->nativeRequest('start', $message); }
@@ -1472,7 +1471,7 @@ class GameServer
     /** Shuts the server down (via `killciv13`), optionally announcing it in OOC first. */
     public function Kill(?Message $message = null, bool $notify = true): PromiseInterface
     {
-        if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use {$this->key}manage with its per-action confirmation; legacy lifecycle controls are disabled for managed regions.")); }
+        if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use `{$this->key}manage` for this region (direct start/stop/restart commands are disabled).")); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost instanceof \Civ13\Local\ShardRegionControl) {
             if ($notify) { $this->ownWorldOOC("Server is shutting down. To get notified when we go live again, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
@@ -1502,7 +1501,7 @@ class GameServer
     /** Kills the server and re-hosts it 20s later, optionally announcing the restart in OOC. */
     public function Restart(?Message $message = null, bool $notify = true): PromiseInterface
     {
-        if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use {$this->key}manage with its per-action confirmation; legacy lifecycle controls are disabled for managed regions.")); }
+        if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use `{$this->key}manage` for this region (direct start/stop/restart commands are disabled).")); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost instanceof \Civ13\Local\ShardRegionControl) {
             if ($notify) { $this->ownWorldOOC("Server is now restarting. To share your feedback or experiences for this round, please join us on Discord at {$this->civ13->discord_formatted}", $this->civ13->discord->username ?? 'Server'); }
@@ -1530,7 +1529,7 @@ class GameServer
     /** Pulls and compiles master while the server is stopped (gaia_host and shard_group hosts only). */
     public function Update(?Message $message = null): PromiseInterface
     {
-        if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use {$this->key}manage with its per-action confirmation; legacy lifecycle controls are disabled for managed regions.")); }
+        if ($this->launcherManagementRequired || $this->launcherManagement !== null) { return reject(new \RuntimeException("Use `{$this->key}manage` for this region (direct start/stop/restart commands are disabled).")); }
         if ($this->hostUnavailable !== null) { return reject(new \RuntimeException('shard_group control unavailable: '.$this->hostUnavailable)); }
         if ($this->gaiaHost === null) { return reject(new \RuntimeException('Updating is only available for a gaia_host or shard_group server')); }
         return $this->gaiaHostRequest('update', $message);
@@ -2697,75 +2696,142 @@ class GameServer
 
     private function heartbeatEmbed(array $status): Embed
     {
+        $title = $this->following !== '' ? "{$this->name}: {$this->following}" : $this->name;
         $embed = $this->civ13->createEmbed()
-            ->addFieldValues($this->following !== '' ? "{$this->name}: {$this->following}" : $this->name, match ($status['state']) {
-                'advancing' => 'Heartbeat advancing',
-                'stale' => 'Stale heartbeat',
-                'off' => 'Off',
-                default => 'Unknown',
-            });
-        if (count($this->servers) < 2) {
-            $embed->addFieldValues('Observation', $status['reason'].($status['age'] === null ? '' : ' ('.ServerHeartbeat::formatAge($status['age']).' since last observed progress/baseline)'), false);
-        } else {
-            $embed->addFieldValues('Observation', self::serversSummary($this->servers), false);
+            ->setTitle($title)
+            ->addFieldValues('Status', self::statusLabel($status), true)
+            ->addFieldValues('Host', $this->displayHost(), true);
+        if (count($this->servers) >= 2) {
             foreach (self::serverFields($this->servers) as [$name, $value, $inline]) {
                 $embed->addFieldValues($name, $value, $inline);
             }
         }
 
-        return $embed->addFieldValues('Host', $this->displayHost(), true);
+        return $embed;
     }
 
-    /** "2 of 5 servers running; 3 off": every server of the host's groups in one line. */
-    public static function serversSummary(array $servers): string
+    /** Player-facing status label for one server observation. */
+    public static function statusLabel(array $status): string
     {
-        $counts = array_count_values(array_column($servers, 'state'));
-        $parts = [($counts['advancing'] ?? 0).' of '.count($servers).' servers running'];
-        foreach (['stale' => 'stale', 'off' => 'off', 'unknown' => 'not yet observed'] as $state => $label) {
-            if (($counts[$state] ?? 0) > 0) {
-                $parts[] = $counts[$state].' '.$label;
-            }
-        }
-
-        return implode('; ', $parts);
-    }
-
-    /** One server's observation: "Running, 3 players", "Off", "Stale heartbeat (5m)", ... */
-    public static function serverObservation(array $server): string
-    {
-        return match ($server['state']) {
-            'advancing' => 'Running, '.count($server['players']).(count($server['players']) === 1 ? ' player' : ' players'),
-            'stale' => 'Stale heartbeat'.(($server['age'] ?? null) === null ? '' : ' ('.ServerHeartbeat::formatAge($server['age']).')'),
-            'off' => 'Off',
-            default => match ($server['reason']) {
-                ServerHeartbeat::MISSING => 'No heartbeat file',
-                ServerHeartbeat::MALFORMED => 'Heartbeat unreadable',
-                default => 'Waiting for a heartbeat',
-            },
+        return match ($status['state'] ?? '') {
+            'advancing' => 'Online',
+            'stale', 'off' => 'Offline',
+            default => ($status['reason'] ?? '') === ServerHeartbeat::MISSING ? 'Offline' : 'Unknown',
         };
     }
 
-    /** @return list<array{0:string, 1:string, 2:bool}> Embed fields (name, value, inline) for every server. */
+    /** "2 of 25 servers online": concise summary across a host's servers. */
+    public static function serversSummary(array $servers): string
+    {
+        $online = count(array_filter($servers, static fn (array $server): bool => ($server['state'] ?? '') === 'advancing'));
+
+        return "{$online} of ".count($servers).' servers online';
+    }
+
+    /** One server's player-facing status: "Online, 3 players", "Offline", or "Unknown". */
+    public static function serverObservation(array $server): string
+    {
+        return match ($server['state'] ?? '') {
+            'advancing' => 'Online, '.count($server['players'] ?? []).(count($server['players'] ?? []) === 1 ? ' player' : ' players'),
+            'stale', 'off' => 'Offline',
+            default => ($server['reason'] ?? '') === ServerHeartbeat::MISSING ? 'Offline' : 'Unknown',
+        };
+    }
+
+    /**
+     * Embed fields (name, value, inline) for a multi-server group: running servers first,
+     * sorted by most players descending, followed by compact Checking and Offline summaries.
+     *
+     * @return list<array{0:string, 1:string, 2:bool}>
+     */
     public static function serverFields(array $servers): array
     {
-        $name = static fn (array $server): string => trim((string) ($server['name'] ?? '')) !== '' ? substr(trim((string) $server['name']), 0, 256) : 'Server';
-        if (count($servers) <= self::SERVER_FIELDS) {
-            return array_map(static fn (array $server): array => [$name($server), self::serverObservation($server), true], $servers);
+        $cleanName = static function (array $server): string {
+            $raw = trim((string) ($server['name'] ?? ''));
+            $plain = str_replace(['\\', '*', '_', '~', '`', '|', '>'], '', $raw !== '' ? $raw : 'Server');
+
+            return mb_strcut($plain !== '' ? $plain : 'Server', 0, 128, 'UTF-8');
+        };
+
+        $online = [];
+        $checking = [];
+        $offline = [];
+        foreach (array_values($servers) as $index => $server) {
+            $state = $server['state'] ?? '';
+            if ($state === 'advancing') {
+                $online[] = ['index' => $index, 'name' => $cleanName($server), 'players' => count($server['players'] ?? [])];
+            } elseif ($state === 'off' || $state === 'stale' || ($server['reason'] ?? '') === ServerHeartbeat::MISSING) {
+                $offline[] = $cleanName($server);
+            } else {
+                $checking[] = $cleanName($server);
+            }
         }
+
+        usort($online, static fn (array $a, array $b): int => ($b['players'] <=> $a['players']) ?: ($a['index'] <=> $b['index']));
+
+        $lines = [];
+        foreach ($online as $entry) {
+            $count = $entry['players'];
+            $lines[] = "🟢 **{$entry['name']}** — {$count} ".($count === 1 ? 'player' : 'players');
+        }
+        if ($checking !== []) {
+            $lines[] = self::compactServerGroup('⚪', 'Checking', $checking);
+        }
+        if ($offline !== []) {
+            $lines[] = self::compactServerGroup('⚫', 'Offline', $offline);
+        }
+        if ($lines === []) {
+            $lines[] = 'No servers configured.';
+        }
+
         $fields = [];
         $value = '';
-        foreach ($servers as $server) {
-            $line = '**'.str_replace(['\\', '*', '_', '~', '`', '|', '>'], '', $name($server)).'**: '.self::serverObservation($server);
+        foreach ($lines as $line) {
             if ($value !== '' && strlen($value) + 1 + strlen($line) > 1024) {
                 $fields[] = $value;
                 $value = '';
             }
-            $value = $value === '' ? substr($line, 0, 1024) : $value."\n".$line;
+            $value = $value === '' ? mb_strcut($line, 0, 1024, 'UTF-8') : $value."\n".$line;
         }
-        $fields[] = $value;
+        if ($value !== '') {
+            $fields[] = $value;
+        }
         $fields = array_slice($fields, 0, 3);
+        $header = 'Servers ('.count($online).'/'.count($servers).' online)';
 
-        return array_map(static fn (string $value, int $index): array => [$index === 0 ? 'Servers ('.count($servers).')' : "\u{200B}", $value, false], $fields, array_keys($fields));
+        return array_map(
+            static fn (string $chunk, int $index): array => [$index === 0 ? $header : "\u{200B}", $chunk, false],
+            $fields,
+            array_keys($fields)
+        );
+    }
+
+    /** Formats a compact single-line group ("⚫ **Offline (23):** North America, ...") within 1024 bytes. */
+    private static function compactServerGroup(string $dot, string $label, array $names): string
+    {
+        $prefix = "{$dot} **{$label} (".count($names).'):** ';
+        $full = $prefix.implode(', ', $names);
+        if (strlen($full) <= 1024) {
+            return $full;
+        }
+        $shown = [];
+        $total = count($names);
+        foreach ($names as $i => $name) {
+            $remaining = $total - ($i + 1);
+            $suffix = $remaining > 0 ? " (+{$remaining} more)" : '';
+            $candidate = $prefix.implode(', ', [...$shown, $name]).$suffix;
+            if (strlen($candidate) > 1024) {
+                $rest = $total - count($shown);
+                $line = $shown === []
+                    ? mb_strcut($prefix."{$total} servers", 0, 1024, 'UTF-8')
+                    : $prefix.implode(', ', $shown)." (+{$rest} more)";
+
+                return mb_strcut($line, 0, 1024, 'UTF-8');
+            }
+            $shown[] = $name;
+        }
+
+        return mb_strcut($prefix.implode(', ', $shown), 0, 1024, 'UTF-8');
     }
 
     /** Read only this locally configured server's host file; do not infer a fallback. */
@@ -2850,8 +2916,8 @@ class GameServer
             ->setTitle($this->name)
             ->addFieldValues('Server URL', "byond://{$this->ip}:{$this->port}", false)
             ->addFieldValues('Host', $this->displayHost(), true)
-            ->addFieldValues('Health', 'Unknown (no local heartbeat evidence)', true)
-            ->addFieldValues('Players (cached, unverified)', empty($this->players) ? 'N/A' : implode(', ', $this->players), true);
+            ->addFieldValues('Status', 'Unknown', true)
+            ->addFieldValues('Last Known Players', empty($this->players) ? 'N/A' : implode(', ', $this->players), true);
     }
     // Magic Methods
     /**

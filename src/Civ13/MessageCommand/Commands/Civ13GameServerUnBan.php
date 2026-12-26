@@ -40,7 +40,7 @@ class Civ13GameServerUnBan extends Civ13GameServerMessageCommand
         $admin = $this->authorName($message);
         return $this->civ13->unban($ckey, $admin, $this->gameserver->key)->then(
             fn () => $this->civ13->reply($message, "`$admin` queued an unban for `$ckey` from `{$this->gameserver->name}`."),
-            fn (\Throwable $error) => $this->civ13->reply($message, 'Unban failed; inspect the server request before retrying.')
+            fn (\Throwable $error) => $this->civ13->reply($message, 'Unban failed — the server may still have queued it. Check before trying again.')
         );
     }
 }

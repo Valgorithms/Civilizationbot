@@ -81,7 +81,7 @@ class GetRound extends Civ13MessageCommand
      */
     protected function createBuilder(Member $member, string $game_id, array $rounds, ?string $ckey = null): MessageBuilder
     {
-        $builder = Civ13::createBuilder(true)->setContent("Round data for game_id `$game_id`".($ckey ? " (ckey: `$ckey`)" : ''));
+        $builder = Civ13::createBuilder(true)->setContent("Round `$game_id`".($ckey ? " (ckey: `$ckey`)" : ''));
         foreach ($rounds as $server => $round) {
             $embed = $this->createEmbed(
                 $server,

@@ -23,7 +23,7 @@ foreach ([['99','22','33',false],['11','99','33',false],['11','22','99',false],[
     check(str_contains(line($m->handle($user,$guild,$channel,'status',$bot)), 'not authorized'), 'ACL denial');
 }
 check(count($calls)===0,'denial launches no processes');
-check(str_contains(line($m->handle('11','22','33','status')), 'players 2'), 'sanitized status');
+check(str_contains(line($m->handle('11','22','33','status')), '2 players'), 'sanitized status');
 check($calls[0][0] === [PHP_BINARY,'-I','-B',__FILE__,'--config',__FILE__,'status','--region=gaia'], 'exact shell-free region argv');
 foreach (['fresh-world','config-apply','epoch 9','force-unlock','help-start','stage;whoami','start --region=other','start extra'] as $invalid) {
     check(str_contains(line($m->handle('11','22','33',$invalid)), 'Unsupported'), 'reject '.$invalid);
@@ -36,13 +36,13 @@ foreach (array_diff(LauncherManagement::ACTIONS,['status']) as $action) {
     $own = match($action) { 'kill'=>['killed'=>true], 'freeze'=>['frozen'=>true], 'thaw'=>['thawed'=>true], default=>['accepted'=>true,'action'=>$action==='force-restart'?'start':$action] };
     $response = ['ok'=>true,(in_array($action,['kill','freeze','thaw'])?'done':'accepted')=>['gaia'=>$own]];
     $text = line($m->handle('11','22','33',$confirmation));
-    check(str_contains($text, in_array($action,['kill','freeze','thaw'])?'reports':'accepted, not completed'), 'receipt '.$action);
+    check(str_contains($text, in_array($action,['kill','freeze','thaw'])?'finished':'started (working in the background)'), 'receipt '.$action.': '.$text);
     check(count($calls)===$before+1,'one dispatch');
     check($calls[array_key_last($calls)][1]===($action==='force-restart'?210:60),'bounded timeout');
     check(str_contains(line($m->handle('11','22','33',$confirmation)),'invalid'),'no replay');
 }
 $m = $make(); $c = confirm($m,'thaw'); $response=['ok'=>true,'done'=>['gaia'=>['accepted'=>true,'action'=>'start','cold_start'=>true]]];
-check(str_contains(line($m->handle('11','22','33',$c)),'accepted, not completed'),'cold thaw is asynchronous');
+check(str_contains(line($m->handle('11','22','33',$c)),'started (working in the background)'),'cold thaw is asynchronous');
 $m=$make(); $c=confirm($m,'stop'); $now+=60;
 check(str_contains(line($m->handle('11','22','33',$c)),'expired'),'expiry');
 $c=confirm($m,'stop'); line($m->handle('11','22','33','cancel'));
@@ -52,7 +52,8 @@ check(str_contains(line($m->handle('11','22','33',$c)),'invalid'),'new preview s
 foreach ([['ok'=>true,'accepted'=>['other'=>['accepted'=>true,'action'=>'start']]], ['ok'=>true,'accepted'=>['gaia'=>['accepted'=>true,'action'=>'stop']]], ['accepted'=>['gaia'=>['accepted'=>true,'action'=>'start']]]] as $bad) {
     $m=$make(); $c=confirm($m,'start'); $response=$bad;
     $text=line($m->handle('11','22','33',$c)); check(!str_contains($text,'SECRET')&&!str_contains($text,'/private/path'),'raw output not leaked');
-    check(str_contains(line($m->handle('11','22','33','start')),'unknown'),'uncertain mutation latched');
+    $blocked=line($m->handle('11','22','33','start'));
+    check(str_contains($blocked,"wasn't confirmed") && str_contains($blocked,'gaiamanage acknowledge') && !str_contains($blocked,'{$this->command}'),'uncertain mutation latched and command interpolated: '.$blocked);
 }
 // A host precheck refusal happens before any effect: reported without its raw text, and not latched.
 $m=$make(); $c=confirm($m,'start'); $response=['ok'=>false,'refused'=>['gaia'=>'SECRET <@123> /private/path']];
@@ -62,22 +63,22 @@ check(str_contains(line($m->handle('11','22','33','start')),'Confirm with'),'pre
 // force-restart can kill the world before its start is refused: latched until acknowledged.
 $m=$make(); $c=confirm($m,'force-restart'); $response=['ok'=>false,'refused'=>['gaia'=>'x']];
 check(str_contains(line($m->handle('11','22','33',$c)),'may have stopped'),'force-restart refusal warns of partial effect');
-check(str_contains(line($m->handle('11','22','33','start')),'unknown'),'force-restart refusal latched');
+check(str_contains(line($m->handle('11','22','33','start')),"wasn't confirmed"),'force-restart refusal latched');
 $response=['ok'=>true,'regions'=>['gaia'=>['state'=>'stopped']]];
-check(str_contains(line($m->handle('11','22','33','status')),'state stopped'),'status allowed while latched');
+check(str_contains(line($m->handle('11','22','33','status')),'Region gaia: stopped'),'status allowed while latched');
 $c=confirm($m,'acknowledge');
 check(str_contains(line($m->handle('12','22','33',$c)),'invalid'),'acknowledge is actor-bound');
-check(str_contains(line($m->handle('11','22','33','start')),'unknown'),'still latched before confirmation');
+check(str_contains(line($m->handle('11','22','33','start')),"wasn't confirmed"),'still latched before confirmation');
 $before=count($calls);
-check(str_contains(line($m->handle('11','22','33',$c)),'cleared'),'confirmed acknowledge clears latch');
+check(str_contains(line($m->handle('11','22','33',$c)),'unlocked'),'confirmed acknowledge clears latch');
 check(count($calls)===$before,'acknowledge never runs the host');
 check(str_contains(line($m->handle('11','22','33','start')),'Confirm with: gaiamanage confirm start'),'mutations allowed after acknowledge, prompt names the command');
-check(str_contains(line($m->handle('11','22','33','acknowledge')),'No unknown'),'acknowledge without a latch is a no-op');
+check(str_contains(line($m->handle('11','22','33','acknowledge')),'Nothing is locked'),'acknowledge without a latch is a no-op');
 check(str_contains(line($m->handle('99','22','33','acknowledge')),'not authorized'),'acknowledge needs the ACL');
 $m=$make(fn()=>reject(new RuntimeException('PRIVATE /path'))); $c=confirm($m,'start');
 check(!str_contains(line($m->handle('11','22','33',$c)), 'PRIVATE'),'transport redacted');
 $d=new Deferred(); $m=$make(fn()=>$d->promise()); $c=confirm($m,'start'); $m->handle('11','22','33',$c);
-check(str_contains(line($m->handle('11','22','33','status')),'busy'),'concurrent request rejected');
+check(str_contains(line($m->handle('11','22','33','status')),'still running'),'concurrent request rejected');
 $d->resolve(['exit_code'=>0,'stdout'=>json_encode(['ok'=>true,'accepted'=>['gaia'=>['accepted'=>true,'action'=>'start']]])]);
 foreach (['-other','other --foo','../gaia','GAIA',''] as $region) {
     try { new LauncherManagement($policy,PHP_BINARY,__FILE__,__FILE__,$region,$executor); throw new LogicException('accepted invalid region'); } catch (InvalidArgumentException $expected) {}
@@ -110,7 +111,7 @@ check(str_contains(end($bot->captured),'disabled'),'disabled command');
 $server->launcherManagement=$make();
 $response=['ok'=>true,'regions'=>['gaia'=>['state'=>'awake','world'=>['clients'=>0],'busy'=>true,'operation'=>['phase'=>'done'],'stage'=>['phase'=>'compiling','pending'=>false]]]];
 $command($message,'fixturemanage',['message_content'=>'fixturemanage status']);
-check(str_contains(end($bot->captured),'stage phase compiling') && str_contains(end($bot->captured),'busy yes'),'command extracts text and stage status');
+check(str_contains(end($bot->captured),'update stage: compiling') && str_contains(end($bot->captured),'busy: yes'),'command extracts text and stage status: '.end($bot->captured));
 $message->fixture['webhook_id']='44';
 $command($message,'fixturemanage',['message_content'=>'fixturemanage status']);
 check(str_contains(end($bot->captured),'not authorized'),'webhook denied by production command');
@@ -119,7 +120,7 @@ $command($message,'fixturemanage',['message_content'=>'fixturemanage status']);
 check(str_contains(end($bot->captured),'not authorized'),'bot denied by production command');
 foreach (['Host','Kill','Restart','Update'] as $method) {
     $error=null; $server->$method()->then(null,function($e)use(&$error){$error=$e;});
-    check($error instanceof RuntimeException && str_contains($error->getMessage(),'legacy lifecycle'),'legacy '.$method.' fails before side effects');
+    check($error instanceof RuntimeException && str_contains($error->getMessage(),'fixturemanage'),'legacy '.$method.' fails before side effects: '.($error?->getMessage() ?? 'none'));
 }
 $server->launcherManagement=null;
 (new ReflectionProperty(\Civ13\GameServer::class,'launcherManagementRequired'))->setValue($server,true);

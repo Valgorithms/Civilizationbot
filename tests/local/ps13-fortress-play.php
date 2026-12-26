@@ -237,13 +237,26 @@ try {
 
     // Verify parked fortress gracefully falls back to FortressDirectory.
     $parkedReply = text(settle($statusAction->run($slash($me, ['fortress' => 'Hammerdeep']))));
-    check(str_contains($parkedReply, 'Hammerdeep') && str_contains($parkedReply, 'asleep (parked)') && str_contains($parkedReply, 'lobby record'), 'Parked status falls back to FortressDirectory: '.$parkedReply);
+    check(str_contains($parkedReply, 'Hammerdeep') && str_contains($parkedReply, '**State** asleep') && ! str_contains($parkedReply, '(parked)') && str_contains($parkedReply, 'lobby'), 'Parked status falls back to FortressDirectory: '.$parkedReply);
     check(! str_contains($parkedReply, 'hiddenkey') && ! str_contains($parkedReply, 'applicant'), 'Parked status never leaks whitelist/requests');
 
-    // Verify /civ fortress list Components V2 card.
+    // Verify /civ fortress list Components V2 card (and running-most-players-first ordering).
     $listAction = new FortressListAction($fortress);
     $listReply = text(settle($listAction->run($slash($me))));
     check(str_contains($listReply, 'Boatmurdered') && str_contains($listReply, '5 online') && str_contains($listReply, 'Oilfurnace') && str_contains($listReply, 'Hammerdeep') && ! str_contains($listReply, 'hiddenkey'), 'Fortress list card overlays live player count and hides secrets');
+    $sortedForts = text(FortressListAction::card(
+        ['fortresses' => [
+            ['id' => '11111111', 'name' => 'AlphaHold', 'owner' => 'a', 'state' => 'running', 'public' => true, 'members' => 2, 'created' => null, 'queue_number' => 1],
+            ['id' => '22222222', 'name' => 'BetaHold', 'owner' => 'b', 'state' => 'running', 'public' => true, 'members' => 2, 'created' => null, 'queue_number' => 2],
+        ], 'max_running' => 2, 'allow_private' => true],
+        [
+            'fort1' => ['name' => 'AlphaHold', 'port' => 43001, 'kind' => 'PS13_FORT', 'fortress_id' => '11111111', 'players' => 1],
+            'fort2' => ['name' => 'BetaHold', 'port' => 43002, 'kind' => 'PS13_FORT', 'fortress_id' => '22222222', 'players' => 7],
+        ]
+    ));
+    $betaPos = strpos($sortedForts, 'BetaHold');
+    $alphaPos = strpos($sortedForts, 'AlphaHold');
+    check($betaPos !== false && $alphaPos !== false && $betaPos < $alphaPos, 'Fortress list did not sort running fortresses by most players first');
 
     // 3. /civ fortress orders: unlinked refusal, list, post (with repeat:), cancel (BYOND 1 boolean).
     $ordersAction = new FortressOrders($fortress);

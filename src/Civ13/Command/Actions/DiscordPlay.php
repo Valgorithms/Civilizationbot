@@ -109,7 +109,7 @@ final class DiscordPlay extends BaseAction
             $row = $this->entry->account($user);
             $by = $row !== null && $row['by'] !== '' ? " by <@{$row['by']}>" : '';
             $text .= "\n<@$user>: ".match ($row['state'] ?? null) {
-                'in' => 'got in by the account checks',
+                'in' => 'approved automatically',
                 'allowed' => "let in$by",
                 'refused' => "refused$by",
                 default => 'no decision yet',
