@@ -183,6 +183,7 @@ jobs:
       - run: php tests/local/cv2-phase1-fixes.php vendor/autoload.php
       - run: php tests/local/cv2-phase2-cards.php vendor/autoload.php
       - run: php tests/local/cv2-phase3-hub-staff.php vendor/autoload.php
+      - run: php tests/local/cv2-phase4-player.php vendor/autoload.php
       - run: php tests/local/cv2-phase5-staff.php vendor/autoload.php
   admin-sync-windows:
     if: github.event_name != 'workflow_dispatch' || !inputs.native_smoke

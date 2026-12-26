@@ -62,10 +62,11 @@ final class Hub
     /** Quick-launch actions shown on the home dashboard when registered and permitted for the viewer. */
     private const QUICK_LAUNCH = [
         'server.status' => 'Server status',
+        'verify' => 'Verify account',
         'world.overview' => 'World overview',
         'character.view' => 'My character',
-        'ask' => 'Ask for help',
         'panel' => 'Staff panel',
+        'ask' => 'Ask for help',
     ];
 
     public function home(?Member $member): Reply

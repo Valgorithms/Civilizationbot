@@ -439,93 +439,11 @@ class Slash
                 // 'default_member_permissions' => (string) new RolePermission($this->discord, ['view_audit_log' => true]),
             ]));*/
             
-            $server_choices = [];
-            foreach ($this->civ13->enabled_gameservers as &$gameserver) {
-                $server_choices[] = [
-                    'name' => $gameserver->name,
-                    'value' => $gameserver->key,
-                ];
-            }
-            $server_choices = array_slice($server_choices, 0, 25);
-            if ($server_choices) { // Only add the ranking commands if there are servers to choose from
-                // if ($command = $commands->get('name', 'rank')) $commands->delete($command);
-                if (! $commands->get('name', 'rank')) {
-                    $this->save($commands, new Command($this->discord, [
-                        'name' => 'rank',
-                        'description' => 'See your ranking on a Civ13 server',
-                        'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                        'options' => [
-                            [
-                                'name' => 'server',
-                                'description' => 'Which server to look up rankings for',
-                                'type' => Option::STRING,
-                                'required' => true,
-                                'choices' => $server_choices,
-                            ],
-                            [
-                                'name' => 'ckey',
-                                'description' => 'Byond.com username',
-                                'type' => Option::STRING,
-                                'required' => false,
-                            ],
-                        ],
-                    ]));
-                }
-
-                // if ($command = $commands->get('name', 'ranking')) $commands->delete($command);
-                if (! $commands->get('name', 'ranking')) {
-                    $this->save($commands, new Command($this->discord, [
-                        'name' => 'ranking',
-                        'description' => 'See the ranks of the top players on a Civ13 server',
-                        'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                        'options' => [
-                            [
-                                'name' => 'server',
-                                'description' => 'Which server to look up rankings for',
-                                'type' => Option::STRING,
-                                'required' => true,
-                                'choices' => $server_choices,
-                            ],
-                        ],
-                    ]));
-                }
-
-                // Deprecated: replaced by two-step confirmed `/civstaff panel`.
-                if ($command = $commands->get('name', 'restart_server')) {
+            // Deprecated legacy guild commands replaced by `/civ profile`, `/civ leaderboard`, `/civstaff panel`, and `/civ verify`.
+            foreach (['rank', 'ranking', 'restart_server', 'approveme', 'verifyme'] as $legacy) {
+                if ($command = $commands->get('name', $legacy)) {
                     $commands->delete($command);
                 }
-            }   // Remove the ranking commands if there are no servers to choose from
-            // if ($command = $commands->get('name', 'rank')) $commands->delete($command);
-            // if ($command = $commands->get('name', 'ranking')) $commands->delete($command);
-            // if ($command = $commands->get('name', 'restart_server')) $commands->delete($command);
-            
-            // if ($command = $commands->get('name', 'approveme')) $commands->delete($command);
-            // Reconciled every start so the optional ckey (in-game verification) reaches existing installs.
-            $approveme = [
-                'name' => 'approveme',
-                'description' => 'Civ13 verification: leave ckey empty for an in-game code',
-                'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                'options' => [
-                    [
-                        'name' => 'ckey',
-                        'description' => 'Byond.com username (leave empty to verify from inside the game)',
-                        'type' => Option::STRING,
-                        'required' => false,
-                    ],
-                ],
-            ];
-            if ($existing = $commands->get('name', 'approveme')) {
-                $approveme['id'] = $existing->id;
-            }
-            $this->save($commands, new Command($this->discord, $approveme));
-
-            // if ($command = $commands->get('name', 'verifyme')) $commands->delete($command);
-            if (! $commands->get('name', 'verifyme')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'verifyme',
-                    'description' => 'Civ14 verification process',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                ]));
             }
         });
     }
