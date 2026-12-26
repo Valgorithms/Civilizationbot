@@ -676,7 +676,7 @@ class Slash
                     }
                     return $request->then(
                         fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Server saved, restarted, and is ready.')),
-                        fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent("Restart failed or didn't finish cleanly. Check server status before trying again."))
+                        fn () => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Restart failed or timed out — outcome is unknown. Check server status and reconcile any pending supervisor operation before retrying.'))
                     );
                 });
             }

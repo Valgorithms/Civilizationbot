@@ -254,7 +254,9 @@ try {
             'fort2' => ['name' => 'BetaHold', 'port' => 43002, 'kind' => 'PS13_FORT', 'fortress_id' => '22222222', 'players' => 7],
         ]
     ));
-    check(strpos($sortedForts, 'BetaHold') < strpos($sortedForts, 'AlphaHold'), 'Fortress list did not sort running fortresses by most players first');
+    $betaPos = strpos($sortedForts, 'BetaHold');
+    $alphaPos = strpos($sortedForts, 'AlphaHold');
+    check($betaPos !== false && $alphaPos !== false && $betaPos < $alphaPos, 'Fortress list did not sort running fortresses by most players first');
 
     // 3. /civ fortress orders: unlinked refusal, list, post (with repeat:), cancel (BYOND 1 boolean).
     $ordersAction = new FortressOrders($fortress);

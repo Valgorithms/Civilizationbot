@@ -228,7 +228,7 @@ final class Panels
                     if ($server->hasGaiaHost() && str_starts_with($error->getMessage(), 'Refused: ')) {
                         return $i->updateOriginalResponse($this->plain("`{$method}` not started: ".mb_substr($error->getMessage(), 0, 300)));
                     }
-                    return $i->updateOriginalResponse($this->plain("`{$method}` failed or timed out. Check server status before trying again."));
+                    return $i->updateOriginalResponse($this->plain("`{$method}` failed or timed out — outcome is unknown. Check server status and reconcile any pending supervisor operation before retrying."));
                 }
             );
         });

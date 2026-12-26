@@ -86,8 +86,8 @@ final class LauncherManagement
     /** Clears the uncertain-outcome latch after an operator has inspected the host; a local-only, confirmed step. */
     private function acknowledge(string $key, ?string $token, int $now): string
     {
-        if (!$this->uncertain) { return 'Nothing is locked — actions are already available.'; }
         if ($this->busy) { return 'Another action is still running; wait for it to finish first.'; }
+        if (!$this->uncertain) { return 'Nothing is locked — actions are already available.'; }
         if ($token === null) {
             $token = bin2hex(random_bytes(12));
             $this->pending[$key] = ['action' => 'acknowledge', 'token' => $token, 'expires' => $now + 60];
