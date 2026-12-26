@@ -97,8 +97,10 @@ final class FortressListAction extends BaseAction
             if ($awakeById === []) {
                 $container->addComponent(TextDisplay::new('The Fortress lobby has no fortress list yet.'));
             } else {
+                $runningEntries = array_values($awakeById);
+                usort($runningEntries, static fn (array $a, array $b): int => (($b['players'] ?? -1) <=> ($a['players'] ?? -1)) ?: strcasecmp($a['name'], $b['name']));
                 $lines = [];
-                foreach ($awakeById as $entry) {
+                foreach ($runningEntries as $entry) {
                     $players = $entry['players'] !== null ? " · {$entry['players']} online" : '';
                     $lines[] = '🟢 **'.WorkOrders::escape($entry['name'])."** (`{$entry['fortress_id']}`) · running$players";
                 }
@@ -108,6 +110,25 @@ final class FortressListAction extends BaseAction
             $container->addComponent(TextDisplay::new('No fortresses yet. Found one from the Fortress lobby: press Ready and choose Embark.'));
         } else {
             $fortresses = $directory['fortresses'];
+            $stateOrder = ['running' => 0, 'loading' => 1, 'queued' => 2, 'parked' => 3];
+            $indexed = [];
+            foreach (array_values($fortresses) as $i => $fort) {
+                $live = $awakeById[strtolower((string) $fort['id'])] ?? null;
+                $indexed[] = ['index' => $i, 'fort' => $fort, 'players' => $live !== null ? ($live['players'] ?? -1) : -1];
+            }
+            usort($indexed, static function (array $a, array $b) use ($stateOrder): int {
+                $sa = $stateOrder[$a['fort']['state'] ?? 'parked'] ?? 3;
+                $sb = $stateOrder[$b['fort']['state'] ?? 'parked'] ?? 3;
+                if ($sa !== $sb) {
+                    return $sa <=> $sb;
+                }
+                if ($sa === 0 && $a['players'] !== $b['players']) {
+                    return $b['players'] <=> $a['players'];
+                }
+
+                return $a['index'] <=> $b['index'];
+            });
+            $fortresses = array_column($indexed, 'fort');
             $running = count(array_filter($fortresses, static fn (array $f): bool => $f['state'] === 'running'));
             $cap = $directory['max_running'] !== null ? " (up to {$directory['max_running']} running at once)" : '';
             $container->addComponent(TextDisplay::new(count($fortresses).' '.(count($fortresses) === 1 ? 'fortress' : 'fortresses').", $running running$cap."))

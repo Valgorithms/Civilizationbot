@@ -84,12 +84,13 @@ final class WorldOverview extends BaseAction
     {
         $container = Container::new()->setAccentColor(self::ACCENT)
             ->addComponent(TextDisplay::new("## World overview\n".self::updated($world)));
+        $ordered = self::ordered($world['regions'], $world['mainland']);
         // Discord allows 4,000 characters of text across a whole message, so both
         // sections share one budget; lines that do not fit are counted instead.
         $budget = self::TEXT_BUDGET;
         foreach (['Land' => 'Lands', 'Ocean' => 'Oceans'] as $kind => $heading) {
             $lines = [];
-            foreach ($world['regions'] as $region) {
+            foreach ($ordered as $region) {
                 if ($region['kind'] === $kind) {
                     $lines[] = self::line($region, $region['id'] === $world['mainland']);
                 }
@@ -111,10 +112,10 @@ final class WorldOverview extends BaseAction
         }
         $components = [$container];
         if ($controls) {
-            $pages = max(1, (int) ceil(count($world['regions']) / Registry::MAX_OPTIONS));
+            $pages = max(1, (int) ceil(count($ordered) / Registry::MAX_OPTIONS));
             $page = max(0, min($page, $pages - 1));
             $select = StringSelect::new(CustomId::pick(WorldRegion::KEY))->setPlaceholder($pages > 1 ? 'Open a region (page '.($page + 1)." of $pages)" : 'Open a region');
-            foreach (array_slice($world['regions'], $page * Registry::MAX_OPTIONS, Registry::MAX_OPTIONS, true) as $id => $region) {
+            foreach (array_slice($ordered, $page * Registry::MAX_OPTIONS, Registry::MAX_OPTIONS, true) as $id => $region) {
                 $select->addOption(SelectMenuOption::new(Reply::clip(str_replace('@', "@\u{200B}", $region['name']), 90), $id)->setDescription("{$region['kind']} · {$region['state']}"));
             }
             $components[] = ActionRow::new()->addComponent($select);
@@ -161,10 +162,52 @@ final class WorldOverview extends BaseAction
         return preg_replace('/([\\\\*_~`|#\[\]()-])/', '\\\\$1', $name) ?? '';
     }
 
+    /**
+     * Orders regions for display: Online first (most players descending, then mainland),
+     * followed by Asleep, Offline, and Unknown, preserving snapshot order on ties.
+     *
+     * @param  array<string, array> $regions
+     * @return array<string, array>
+     */
+    public static function ordered(array $regions, ?string $mainland = null): array
+    {
+        $rank = ['Online' => 0, 'Asleep' => 1, 'Offline' => 2];
+        $indexed = [];
+        $i = 0;
+        foreach ($regions as $id => $region) {
+            $indexed[] = ['id' => $id, 'index' => $i++, 'region' => $region];
+        }
+        usort($indexed, static function (array $a, array $b) use ($rank, $mainland): int {
+            $ra = $rank[$a['region']['state'] ?? ''] ?? 3;
+            $rb = $rank[$b['region']['state'] ?? ''] ?? 3;
+            if ($ra !== $rb) {
+                return $ra <=> $rb;
+            }
+            if ($ra === 0) {
+                $players = ($b['region']['players'] ?? -1) <=> ($a['region']['players'] ?? -1);
+                if ($players !== 0) {
+                    return $players;
+                }
+                $main = ($b['id'] === $mainland ? 1 : 0) <=> ($a['id'] === $mainland ? 1 : 0);
+                if ($main !== 0) {
+                    return $main;
+                }
+            }
+
+            return $a['index'] <=> $b['index'];
+        });
+        $out = [];
+        foreach ($indexed as $item) {
+            $out[$item['id']] = $item['region'];
+        }
+
+        return $out;
+    }
+
     public static function updated(array $world): string
     {
         return $world['fresh']
             ? "-# Updated <t:{$world['sampled_at']}:R>"
-            : "-# The host's last update was <t:{$world['sampled_at']}:R>, so states show as Unknown.";
+            : "-# Last updated <t:{$world['sampled_at']}:R> · live status unavailable";
     }
 }

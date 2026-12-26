@@ -106,7 +106,7 @@ final class FortressStatus extends BaseAction
                 'running' => 'running (live summary unavailable)',
                 'loading' => 'starting up',
                 'queued' => 'waiting for a slot (#'.((int) ($summary['queue_number'] ?? 0)).' in line)',
-                default => 'asleep (parked)',
+                default => 'asleep',
             };
             $vis = ($summary['public'] ?? true) ? 'public' : 'private';
             $members = (int) ($summary['members'] ?? 0);
@@ -118,9 +118,12 @@ final class FortressStatus extends BaseAction
             if (is_string($summary['created'] ?? null) && $summary['created'] !== '') {
                 $lines[] = '**Founded** '.WorkOrders::escape($summary['created']);
             }
+            $note = ($summary['state'] ?? 'parked') === 'running'
+                ? '-# Live summary is temporarily unavailable. Showing saved lobby info.'
+                : '-# Join this fortress from the lobby for live stats.';
             $container->addComponent(Separator::new())
                 ->addComponent(TextDisplay::new(implode("\n", $lines)))
-                ->addComponent(TextDisplay::new('-# Showing lobby record. Wake or join the fortress for live stats.'));
+                ->addComponent(TextDisplay::new($note));
         } else {
             $stats = [];
             $when = trim(($summary['season'] ?? '').(isset($summary['year']) && $summary['year'] !== null ? ', Year '.$summary['year'] : ''));

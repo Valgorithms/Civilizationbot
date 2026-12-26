@@ -67,4 +67,9 @@ $names = array_map(fn (int $i): string => 'player'.str_pad((string) $i, 20, '0',
 $many->observe([$up('Gaia', ...array_slice($names, 0, 40)), $up('Europe', ...array_slice($names, 40))], 0.0);
 check($many->field(true) === ['Online Players (80)', "**Gaia** (40)\n**Europe** (40)"], 'Oversized roster was not reduced to counts');
 
+// Regions with more players appear first, with Between regions last.
+$ordered = new RegionRoster();
+$ordered->observe([$up('Europe', 'carol'), $up('Gaia', 'alice', 'bob', 'dave'), $up('North America', 'erin', 'frank')], 0.0);
+check($ordered->field(true)[1] === "**Gaia** (3): alice, bob, dave\n**North America** (2): erin, frank\n**Europe** (1): carol", 'Roster did not sort regions by player count descending');
+
 echo "Region roster contracts passed\n";

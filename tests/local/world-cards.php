@@ -114,6 +114,7 @@ $load = fn (): PromiseInterface => WorldStatus::read($root, $now);
 $overview = new WorldOverview($load);
 $card = text(settle($overview->run(new Invocation(Invocation::SOURCE_SLASH, '7', null, [], null, null))));
 check(str_contains($card, '🟢 **Gaia** · mainland · Online · 12 players · 1013 · Summer') && str_contains($card, '### Oceans') && str_contains($card, 'Colonised (paused)'), 'the overview lists lands and oceans');
+check(strpos($card, 'Gaia') < strpos($card, 'Africa') && strpos($card, 'Africa') < strpos($card, 'Europe & Isles'), 'the overview lists online lands with most players first, before asleep lands');
 check(! str_contains($card, '@everyone') && str_contains($card, '\\\\*Africa\\\\*'), 'region names cannot ping or format');
 check(str_contains($card, CustomId::pick(WorldRegion::KEY)) && str_contains($card, CustomId::share(WorldOverview::KEY, 'all')), 'the overview has a region picker and Share');
 check(! str_contains(text(settle($overview->run(new Invocation(Invocation::SOURCE_SHARE, '7', null, [], null, null)))), 'civ:'), 'a shared overview has no controls');

@@ -46,13 +46,13 @@ final class LauncherManagement
         $key = $actor.':'.$guild.':'.$channel;
         $input = trim($input);
         $parts = preg_split('/\s+/', $input);
-        if ($input === '' || $input === 'help') { return resolve('Enabled region actions: '.implode(', ', $this->policy['actions']).'. Mutations require a one-use confirmation within 60 seconds.'); }
-        if ($input === 'cancel') { unset($this->pending[$key]); return resolve('Pending confirmation canceled. This does not cancel a submitted host operation.'); }
+        if ($input === '' || $input === 'help') { return resolve('Available actions: '.implode(', ', $this->policy['actions']).'. Changes require confirmation within 60 seconds.'); }
+        if ($input === 'cancel') { unset($this->pending[$key]); return resolve('Confirmation canceled. Any action already running on the host will continue.'); }
         $confirm = ($parts[0] ?? '') === 'confirm';
         $action = $confirm ? ($parts[1] ?? '') : ($parts[0] ?? '');
         if ($action === 'acknowledge' && count($parts) === ($confirm ? 3 : 1)) { return resolve($this->acknowledge($key, $confirm ? $parts[2] : null, $now)); }
-        if (!in_array($action, $this->policy['actions'], true) || count($parts) !== ($confirm ? 3 : 1)) { return resolve('Unsupported or disabled action. Use manage help; arbitrary arguments are not supported.'); }
-        if ($this->busy || ($this->uncertain && $action !== 'status')) { return resolve('Management is busy or an earlier outcome is unknown. Inspect the host receipt locally, then clear the block with {$this->command} acknowledge; no automatic retry will occur.'); }
+        if (!in_array($action, $this->policy['actions'], true) || count($parts) !== ($confirm ? 3 : 1)) { return resolve('Unsupported or disabled action. Use manage help to see available actions.'); }
+        if ($this->busy || ($this->uncertain && $action !== 'status')) { return resolve("Another action is still running, or the last result wasn't confirmed. Check the host, then run {$this->command} acknowledge to unlock."); }
         if ($action !== 'status') {
             if (!$confirm) {
                 $token = bin2hex(random_bytes(12));
@@ -86,25 +86,25 @@ final class LauncherManagement
     /** Clears the uncertain-outcome latch after an operator has inspected the host; a local-only, confirmed step. */
     private function acknowledge(string $key, ?string $token, int $now): string
     {
-        if (!$this->uncertain) { return 'No unknown or refused outcome is blocking new actions.'; }
-        if ($this->busy) { return 'A host request is still in flight; wait for it to finish before acknowledging.'; }
+        if (!$this->uncertain) { return 'Nothing is locked — actions are already available.'; }
+        if ($this->busy) { return 'Another action is still running; wait for it to finish first.'; }
         if ($token === null) {
             $token = bin2hex(random_bytes(12));
             $this->pending[$key] = ['action' => 'acknowledge', 'token' => $token, 'expires' => $now + 60];
-            return "Region {$this->region}: new actions are blocked after an unknown or refused outcome. Only clear this after checking status and the local host receipt. Confirm with: {$this->command} confirm acknowledge {$token} (with the bot's command prefix). Expires in 60 seconds.";
+            return "Region {$this->region}: actions are paused after an unconfirmed result. Only unlock after checking the host. Confirm with: {$this->command} confirm acknowledge {$token} (with the bot's command prefix). Expires in 60 seconds.";
         }
         $pending = $this->pending[$key] ?? null;
         if (!$pending || $pending['action'] !== 'acknowledge' || !hash_equals($pending['token'], $token)) { return 'Confirmation is invalid, expired or already used.'; }
         unset($this->pending[$key]);
         $this->uncertain = false;
-        return "Region {$this->region}: block cleared. This does not change or verify the host state.";
+        return "Region {$this->region}: unlocked. Check status to see the current host state.";
     }
 
     private function unknown(string $action): string
     {
         $this->busy = false;
         if ($action !== 'status') { $this->uncertain = true; }
-        return "No verified host result. Outcome may be unknown; inspect the local host receipt before retrying. New mutations are blocked until an operator runs {$this->command} acknowledge. No raw logs are disclosed.";
+        return "Couldn't confirm the result from the host. Check the host before retrying; further changes are paused until someone runs {$this->command} acknowledge.";
     }
 
     private function answer(string $action, array $result): string
@@ -116,9 +116,9 @@ final class LauncherManagement
         if (!$data['ok']) {
             if ($action === 'force-restart') {
                 $this->uncertain = true;
-                return "Host refused the request after it may have stopped the world. Inspect the local receipt and status, then clear the block with {$this->command} acknowledge.";
+                return "Host refused the request after it may have stopped the world. Check status and the host, then run {$this->command} acknowledge to unlock.";
             }
-            return 'Host refused the request (for example it is already in that state, busy or players are connected). Check status; the host receipt has the reason.';
+            return 'Host refused the request (it may already be in that state, busy, or have players online). Check status or the host log for details.';
         }
         if ($result['exit_code'] !== 0) { throw new \UnexpectedValueException('Inconsistent exit'); }
         if ($action === 'status') {
@@ -133,16 +133,16 @@ final class LauncherManagement
             $stage = in_array($stage, ['accepted', 'checking for updates', 'current', 'ready', 'preparing', 'compiling', 'failed'], true) ? $stage : 'unknown';
             $pending = is_bool($own['stage']['pending'] ?? null) ? ($own['stage']['pending'] ? 'yes' : 'no') : 'unknown';
             $busy = is_bool($own['busy'] ?? null) ? ($own['busy'] ? 'yes' : 'no') : 'unknown';
-            return "Region {$this->region}: state {$state}; players {$players}; busy {$busy}; lifecycle phase {$phase}; stage phase {$stage}, pending {$pending}. Status is not proof of deployment acceptance.";
+            return "Region {$this->region}: {$state}, {$players} players, busy: {$busy}, operation: {$phase}, update stage: {$stage} (pending: {$pending}).";
         }
         $synchronous = in_array($action, ['kill', 'freeze', 'thaw'], true);
         $own = $data[$synchronous ? 'done' : 'accepted'][$this->region] ?? null;
         if (!is_array($own) || isset($data['refused'][$this->region])) { throw new \UnexpectedValueException('Missing/contradictory region receipt'); }
         if ($synchronous && ($own[match ($action) { 'kill' => 'killed', 'freeze' => 'frozen', default => 'thawed' }] ?? null) === true) {
-            return "Region {$this->region}: host reports {$action} completed. Gameplay has not been verified.";
+            return "Region {$this->region}: {$action} finished.";
         }
         $expected = $action === 'force-restart' || $action === 'thaw' ? 'start' : $action;
         if (($own['accepted'] ?? null) !== true || ($own['action'] ?? null) !== $expected || ($action === 'thaw' && ($own['cold_start'] ?? null) !== true)) { throw new \UnexpectedValueException('Mismatched receipt'); }
-        return "Region {$this->region}: {$action} accepted, not completed. Check status and the host receipt before assuming the world is ready.";
+        return "Region {$this->region}: {$action} started (working in the background). Check status to follow progress.";
     }
 }

@@ -131,8 +131,8 @@ namespace {
         foreach ([0, 200, 400] as $now) {
             $off = fields($battle->generateServerstatusEmbed());
         }
-        check(($off['Nomads'] ?? null) === 'Off', 'A kept-down Battle did not read Off');
-        check(($off['Observation'] ?? null) === Civ13\GameServer::NOT_RUNNING && ! str_contains(json_encode($off), 'on purpose'), 'Battle did not read Not running: '.json_encode($off));
+        check(($off['Status'] ?? null) === 'Offline', 'A kept-down Battle did not read Offline');
+        check(! array_key_exists('Observation', $off) && ! str_contains(json_encode($off), 'on purpose') && ! str_contains(json_encode($off), 'Stale heartbeat'), 'Battle leaked internal observation text: '.json_encode($off));
         check($battle->players === [] && Civ13\PlayercountChannel::label((new ReflectionProperty($battle, 'worlds'))->getValue($battle)) === 'offline', 'A kept-down world kept players or a count');
 
         // The TDM front door (region_group tdm.json, the Barracks) shows Fortress Mode while TDM is dormant.
@@ -145,14 +145,16 @@ namespace {
         $front->generateServerstatusEmbed(); // baseline
         file_put_contents($fortRoot.'/lobby/serverdata.txt', $ps13('501', 'val', 'Fortress lobby'));
         file_put_contents($fortRoot.'/fort1/serverdata.txt', $ps13('501', 'urist&zon', 'Boatmurdered'));
-        $following = fields($front->generateServerstatusEmbed());
-        check(($following['Nomads: Fortress Mode'] ?? null) === 'Heartbeat advancing', 'The TDM front door did not follow Fortress Mode: '.json_encode($following));
+        $followingEmbed = $front->generateServerstatusEmbed();
+        $followingRaw = json_decode(json_encode($followingEmbed, JSON_THROW_ON_ERROR), true);
+        $following = fields($followingEmbed);
+        check(($followingRaw['title'] ?? null) === 'Nomads: Fortress Mode' && ($following['Status'] ?? null) === 'Online', 'The TDM front door did not follow Fortress Mode: '.json_encode($followingRaw));
+        check(! array_key_exists('Nomads: Fortress Mode', $following) && ! array_key_exists('Observation', $following), 'Front door duplicated its header or leaked Observation: '.json_encode($following));
         check(($following['Map'] ?? null) === 'Fortress lobby', 'Fortress Mode status did not describe the lobby');
-        check(($following['Online Players (3)'] ?? null) === "**Fortress lobby** (1): val\n**Fort 1** (2): urist, zon", 'Fortress Mode players were not listed by world: '.json_encode($following));
-        // Every server on the host has its own field: Fortress Mode's worlds and TDM's, which are off.
-        check(($following['Fortress lobby'] ?? null) === 'Running, 1 player' && ($following['Fort 1'] ?? null) === 'Running, 2 players', 'Fortress Mode servers lacked their own fields: '.json_encode($following));
-        check(($following['Barracks'] ?? null) === 'Off' && ($following['Battle'] ?? null) === 'Off', 'TDM servers were not listed as Off beside Fortress Mode: '.json_encode($following));
-        check(($following['Observation'] ?? null) === '2 of 4 servers running; 2 off', 'The observation did not cover every server: '.json_encode($following));
+        check(($following['Online Players (3)'] ?? null) === "**Fort 1** (2): urist, zon\n**Fortress lobby** (1): val", 'Fortress Mode players were not listed with most players first: '.json_encode($following));
+        // Running servers appear first ordered by player count descending, followed by compact Offline list.
+        $serversText = $following['Servers (2/4 online)'] ?? '';
+        check(str_starts_with($serversText, "🟢 **Fort 1** — 2 players\n🟢 **Fortress lobby** — 1 player\n⚫ **Offline (2):** Barracks, Battle"), 'Servers list did not order running servers by most players first: '.$serversText);
         check(Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '3', 'The player-count channel did not count Fortress Mode');
         check($front->players === [], 'Fortress Mode players were fed to TDM moderation and staff presence');
         check(! array_key_exists($tdmRoot.'/battle', (new ReflectionProperty($front, 'shardHeartbeats'))->getValue($front)), 'Kept-down Battle was still watched');
@@ -180,8 +182,8 @@ namespace {
         file_put_contents($tdmFile, '{"root": ');
         touch($tdmFile, time() + 2000001);
         file_put_contents($fortRoot.'/lobby/serverdata.txt', $ps13('504', 'val', 'Fortress lobby'));
-        $torn = fields($front->generateServerstatusEmbed());
-        check(isset($torn['Nomads: Fortress Mode']), 'A torn group file dropped the Fortress Mode selection: '.json_encode($torn));
+        $tornRaw = json_decode(json_encode($front->generateServerstatusEmbed(), JSON_THROW_ON_ERROR), true);
+        check(($tornRaw['title'] ?? null) === 'Nomads: Fortress Mode', 'A torn group file dropped the Fortress Mode selection: '.json_encode($tornRaw));
 
         // Only the Barracks kept down (a launcher keep_down): it reads Off, Battle's players still count.
         $partial = $tdm(false);
@@ -193,7 +195,7 @@ namespace {
             file_put_contents($tdmRoot.'/battle/serverdata.txt', record((string) $realtime, 'fighter'));
             $part = fields($front->generateServerstatusEmbed());
         }
-        check(($part['Nomads'] ?? null) === 'Off' && $front->players === ['fighter'], 'A kept-down Barracks hid the awake Battle: '.json_encode($part));
+        check(($part['Status'] ?? null) === 'Offline' && $front->players === ['fighter'], 'A kept-down Barracks hid the awake Battle: '.json_encode($part));
         check(Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '1', 'Battle players were not counted beside an Off Barracks');
 
         // Switch back: TDM runs, Fortress Mode is kept down. Battle and the Barracks are watched again.
@@ -203,13 +205,15 @@ namespace {
             file_put_contents($tdmRoot.'/battle/serverdata.txt', record((string) $realtime, 'a'));
             file_put_contents($tdmRoot.'/barracks/serverdata.txt', record((string) $realtime, 'b'));
             $back = fields($battle->generateServerstatusEmbed());
-            $barracks = fields($front->generateServerstatusEmbed());
+            $barracksEmbed = $front->generateServerstatusEmbed();
+            $barracksRaw = json_decode(json_encode($barracksEmbed, JSON_THROW_ON_ERROR), true);
+            $barracks = fields($barracksEmbed);
         }
-        check(($back['Nomads'] ?? null) === 'Heartbeat advancing', 'Battle did not come back: '.json_encode($back));
-        check(($barracks['Nomads'] ?? null) === 'Unknown' || ($barracks['Nomads'] ?? null) === 'Heartbeat advancing', 'The front door kept following Fortress Mode: '.json_encode($barracks));
-        check(! isset($barracks['Nomads: Fortress Mode']) && array_keys((new ReflectionProperty($front, 'shardHeartbeats'))->getValue($front)) === [$tdmRoot.'/battle'], 'The front door did not watch TDM again');
-        check(($barracks['Battle'] ?? null) === 'Running, 1 player' && ($barracks['Fortress lobby'] ?? null) === 'Off' && ($barracks['Fort 1'] ?? null) === 'Off', 'TDM status did not list every server: '.json_encode($barracks));
-        check(! isset($barracks['Barracks']) || in_array($barracks['Barracks'], ['Running, 1 player', 'Waiting for a heartbeat'], true), 'The Barracks field misread: '.json_encode($barracks));
+        check(($back['Status'] ?? null) === 'Online', 'Battle did not come back: '.json_encode($back));
+        check(in_array($barracks['Status'] ?? null, ['Unknown', 'Online'], true), 'The front door kept following Fortress Mode: '.json_encode($barracks));
+        check(($barracksRaw['title'] ?? null) === 'Nomads' && array_keys((new ReflectionProperty($front, 'shardHeartbeats'))->getValue($front)) === [$tdmRoot.'/battle'], 'The front door did not watch TDM again');
+        $barracksServers = $barracks['Servers (2/4 online)'] ?? ($barracks['Servers (1/4 online)'] ?? '');
+        check(str_contains($barracksServers, '🟢 **Battle** — 1 player') && str_contains($barracksServers, '⚫ **Offline (2):** Fort 1, Fortress lobby'), 'TDM status did not list every server cleanly: '.json_encode($barracks));
 
         // A Fortress world woken while TDM runs is observed on its own, not called off, and never counted.
         $fortAwake = $fort(true);
@@ -221,26 +225,40 @@ namespace {
             file_put_contents($tdmRoot.'/barracks/serverdata.txt', record((string) $realtime, 'b'));
             $mixed = fields($front->generateServerstatusEmbed());
         }
-        check(($mixed['Fort 1'] ?? null) === 'Running, 1 player' && ($mixed['Fortress lobby'] ?? null) === 'Off', 'An awake Fortress world beside TDM misread: '.json_encode($mixed));
+        $mixedServers = $mixed['Servers (3/4 online)'] ?? '';
+        check(str_contains($mixedServers, '🟢 **Fort 1** — 1 player') && str_contains($mixedServers, '⚫ **Offline (1):** Fortress lobby'), 'An awake Fortress world beside TDM misread: '.json_encode($mixed));
         check(! in_array('urist', $front->players, true) && Civ13\PlayercountChannel::label((new ReflectionProperty($front, 'worlds'))->getValue($front)) === '2', 'The other game was counted in the TDM channel');
         $write($fortFile, $fort(true));
 
-        // Without an alternate group, a kept-down world is still Off, and the reason names no other game.
+        // Without an alternate group, a kept-down world is still Offline, with no internal Observation field.
         $write($tdmFile, $tdm(true));
         (new ReflectionProperty($battle, 'alternateGroupFile'))->setValue($battle, '');
         $plain = fields($battle->generateServerstatusEmbed());
-        check(($plain['Nomads'] ?? null) === 'Off' && ($plain['Observation'] ?? null) === Civ13\GameServer::NOT_RUNNING && ! isset($plain['Online Players (1)']), 'A kept-down world without an alternate misread: '.json_encode($plain));
+        check(($plain['Status'] ?? null) === 'Offline' && ! array_key_exists('Observation', $plain) && ! isset($plain['Online Players (1)']), 'A kept-down world without an alternate misread: '.json_encode($plain));
 
-        // Large groups: past SERVER_FIELDS servers the list moves to "Servers" fields, one line each.
+        // Large groups: running servers sorted by most players first, offline/stale/missing collapsed cleanly, no heartbeat jargon.
+        $persistence = [
+            ['name' => 'Gateway', 'state' => 'advancing', 'reason' => '', 'age' => 5.0, 'players' => []],
+            ['name' => 'North America', 'state' => 'stale', 'reason' => '', 'age' => 6960.0, 'players' => []],
+            ['name' => 'Gaia', 'state' => 'advancing', 'reason' => '', 'age' => 5.0, 'players' => ['a', 'b', 'c']],
+            ['name' => 'Europe', 'state' => 'advancing', 'reason' => '', 'age' => 5.0, 'players' => ['d']],
+            ['name' => 'Southern Ocean', 'state' => 'unknown', 'reason' => Civ13\ServerHeartbeat::MISSING, 'age' => null, 'players' => []],
+        ];
+        $persistenceFields = Civ13\GameServer::serverFields($persistence);
+        check($persistenceFields[0][0] === 'Servers (3/5 online)', 'Wrong Persistence header: '.$persistenceFields[0][0]);
+        check($persistenceFields[0][1] === "🟢 **Gaia** — 3 players\n🟢 **Europe** — 1 player\n🟢 **Gateway** — 0 players\n⚫ **Offline (2):** North America, Southern Ocean", 'Persistence server ordering/formatting wrong: '.$persistenceFields[0][1]);
+        check(! str_contains($persistenceFields[0][1], 'Stale') && ! str_contains($persistenceFields[0][1], 'heartbeat'), 'Heartbeat jargon leaked into Persistence server list');
+
         $many = [];
         for ($i = 1; $i <= 40; $i++) {
-            $many[] = ['name' => "Region $i", 'state' => $i % 3 === 0 ? 'off' : 'advancing', 'reason' => '', 'age' => null, 'players' => $i % 3 === 0 ? [] : ['p'.$i]];
+            $many[] = ['name' => "Region $i", 'state' => $i % 3 === 0 ? 'off' : 'advancing', 'reason' => '', 'age' => null, 'players' => $i % 3 === 0 ? [] : ($i === 10 ? ['p1', 'p2', 'p3'] : ['p'.$i])];
         }
         $listed = Civ13\GameServer::serverFields($many);
-        check(count($listed) <= 3 && $listed[0][0] === 'Servers (40)' && str_contains($listed[0][1], '**Region 1**: Running, 1 player') && str_contains($listed[0][1], '**Region 3**: Off'), 'A large group did not fold into Servers fields: '.json_encode($listed));
+        check(count($listed) <= 3 && $listed[0][0] === 'Servers (27/40 online)' && str_starts_with($listed[0][1], '🟢 **Region 10** — 3 players') && str_contains(implode("\n", array_column($listed, 1)), '⚫ **Offline (13):** Region 3'), 'A large group did not fold into Servers fields sorted by players: '.json_encode($listed));
         check(array_reduce($listed, fn (bool $ok, array $field): bool => $ok && strlen($field[1]) <= 1024, true), 'A Servers field passed 1024 characters');
-        check(Civ13\GameServer::serversSummary($many) === '27 of 40 servers running; 13 off', 'Summary miscounted: '.Civ13\GameServer::serversSummary($many));
-        check(Civ13\GameServer::serverObservation(['state' => 'stale', 'reason' => '', 'age' => 300.0, 'players' => []]) === 'Stale heartbeat (5m)', 'A stale server did not show its age');
+        check(Civ13\GameServer::serversSummary($many) === '27 of 40 servers online', 'Summary miscounted: '.Civ13\GameServer::serversSummary($many));
+        check(Civ13\GameServer::serverObservation(['state' => 'stale', 'reason' => '', 'age' => 300.0, 'players' => []]) === 'Offline', 'A stale server did not render as Offline');
+        check(Civ13\GameServer::serverObservation(['state' => 'unknown', 'reason' => Civ13\ServerHeartbeat::MISSING, 'age' => null, 'players' => []]) === 'Offline', 'A server with no heartbeat file did not render as Offline');
         check(! array_key_exists('following', $front->__toArray()) && ! array_key_exists('heartbeatPath', $front->__toArray()), 'Switch observation leaked into serialization');
     } finally {
         foreach ([$tdmRoot.'/barracks', $tdmRoot.'/battle', $fortRoot.'/lobby', $fortRoot.'/fort1'] as $dir) {

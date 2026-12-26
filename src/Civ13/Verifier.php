@@ -52,7 +52,7 @@ class Verifier
     /** Display-only copy of the last good hosted list. Never consulted for access, admin or authority decisions. */
     private ?CollectionInterface $displayCache = null;
     private ?string $displayCacheHash = null;
-    private const READ_ONLY_MESSAGE = 'Desktop uses the hosted Civilizationbot verification source. Complete verification with the primary bot.';
+    private const READ_ONLY_MESSAGE = 'Verification is handled by the primary Civ13 bot. Please run `/approveme` with the primary bot instead.';
     public CollectionInterface $verified; // This probably needs a default value for Collection, maybe make it a Repository instead?
     public CollectionInterface $pending;
     /** Seconds between two looks at a BYOND profile for one player of the page inside Discord. */
@@ -793,7 +793,7 @@ class Verifier
                 break;
             case 400: //DB rejects processing (likely duplicate entry) or ckey/discord weren't passed properly (highly unlikely)
                 $this->getVerified(false);
-                $error = 'The database rejected the request due to a bad request. This issue is usually temporary and resolves itself immediately with a second attempt.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
+                $error = 'The verification website couldn\'t process that request. This is usually temporary — try again in a moment.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
                 break;
             case 401:
                 $error = 'I do not currently have the necessary authorization from the website to complete your request. Please try again later.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
@@ -824,7 +824,7 @@ class Verifier
                 $error = 'The website could not be found or is misconfigured. Please try again later.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
                 break;
             case 502: // NGINX's PHP-CGI workers are unavailable
-                $error = 'The website\'s PHP-CGI workers are currently unavailable. Please try again later.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
+                $error = 'The verification website is temporarily unavailable. Please try again later.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
                 break;
             case 503: // Database unavailable
                 $error = 'The website timed out while attempting to process the request because the database is currently unreachable. Please try again later.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
@@ -922,7 +922,7 @@ class Verifier
                     $message = 'The method used to access the website is not allowed. Please check the configuration of the website.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>. Reason: $response";
                     break;
                 case 502: // NGINX's PHP-CGI workers are unavailable
-                    $message = "The website's PHP-CGI workers are currently unavailable. Please try again later.".PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
+                    $message = 'The verification website is temporarily unavailable. Please try again later.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";
                     break;
                 case 503: // Database unavailable
                     $message = 'The website timed out while attempting to process the request because the database is currently unreachable. Please try again later.'.PHP_EOL."If this error persists, contact <@{$this->civ13->technician_id}>.";

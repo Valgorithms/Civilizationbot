@@ -39,7 +39,7 @@ class UnBan extends Civ13MessageCommand
 
                 return $this->civ13->unban($account, $admin)->then(
                     fn () => $this->civ13->reply($message, "`$admin` queued an unban for <@$ckey>, who has no BYOND key linked."),
-                    fn (\Throwable $error) => $this->civ13->reply($message, 'Unban failed; some destinations may already have queued the request.')
+                    fn (\Throwable $error) => $this->civ13->reply($message, 'Unban failed — some servers may still have received it.')
                 );
             }
         }
@@ -57,7 +57,7 @@ class UnBan extends Civ13MessageCommand
         $admin = $this->authorName($message);
         return $this->civ13->unban($ckey, $admin)->then(
             fn () => $this->civ13->reply($message, "`$admin` queued an unban for `$ckey`."),
-            fn (\Throwable $error) => $this->civ13->reply($message, 'Unban failed; some destinations may already have queued the request.')
+            fn (\Throwable $error) => $this->civ13->reply($message, 'Unban failed — some servers may still have received it.')
         );
     }
 }

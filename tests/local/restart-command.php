@@ -84,9 +84,9 @@ try {
             if (!$settled || count($interaction->replies) !== 1) { throw new RuntimeException('Restart lost terminal control outcome'); }
             $reply = $interaction->replies[0];
             if ($outcome === 'success') {
-                $expected = $route === 'native' ? 'save-safe restart and readiness' : 'Completion and gameplay readiness have not been observed';
-                if (!str_contains($reply, $expected)) { throw new RuntimeException('Restart confused native readiness and legacy scheduling'); }
-            } elseif (!str_contains(strtolower($reply), $outcome === 'unavailable' && $route === 'native' ? 'unavailable' : ($route === 'native' ? 'rejected' : 'failed'))) { throw new RuntimeException('Restart failure became a success reply'); }
+                $expected = $route === 'native' ? 'restarted, and is ready' : 'Restart scheduled for';
+                if (!str_contains($reply, $expected)) { throw new RuntimeException('Restart confused native readiness and legacy scheduling: '.$reply); }
+            } elseif (!str_contains(strtolower($reply), $outcome === 'unavailable' && $route === 'native' ? "isn't available" : 'failed')) { throw new RuntimeException('Restart failure became a success reply: '.$reply); }
         }
     }
     echo "PASS production restart slash route: private acknowledgement first, deferred completion, route-specific readiness, rejection and unavailable adapters\n";
