@@ -17,11 +17,11 @@ use Civ13\Civ13;
 use Civ13\MessageCommand\Civ13MessageCommand;
 use Civ13\Polls;
 use Discord\Parts\Channel\Message;
-use Discord\Parts\Channel\Poll\Poll as DiscordPoll;
+use Discord\Parts\Channel\Message\Poll\PollCreateRequest;
 use React\Promise\PromiseInterface;
 
 /**
- * Handles the "poll" command.
+ * Handles the "poll" command using Discord native polls (presets or `Question | Option 1 | Option 2`).
  */
 class Poll extends Civ13MessageCommand
 {
@@ -31,7 +31,7 @@ class Poll extends Civ13MessageCommand
     public function __invoke(Message $message, string $command, array $message_filtered): PromiseInterface
     {
         return Polls::getPoll($this->civ13->discord, self::messageWithoutCommand($command, $message_filtered))->then(
-            static fn (DiscordPoll $poll): PromiseInterface => $message->reply(Civ13::createBuilder()->setPoll($poll)),
+            static fn (PollCreateRequest $poll): PromiseInterface => $message->reply(Civ13::createBuilder()->setPoll($poll)),
             static fn (\Throwable $error): PromiseInterface => $message->react('👎')->then(static fn () => $message->reply($error->getMessage()))
         );
     }

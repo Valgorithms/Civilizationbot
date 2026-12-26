@@ -120,7 +120,7 @@ final class Panels
                     // Recheck staff at execution, after the asynchronous acknowledgement.
                     if (!$this->isStaff($i->member)) { return $i->updateOriginalResponse($this->plain('You no longer have permission.')); }
                     return $this->civ13->verifier->refreshHosted()->then(function (array $status) use ($i): PromiseInterface {
-                    $message = ($status['available'] ? 'Hosted verification refreshed.' : 'Hosted verification unavailable; retained list is STALE and cannot authorize.')
+                    $message = ($status['available'] ? 'Hosted verification refreshed.' : 'Could not refresh the verification list right now; access checks are paused until it reconnects.')
                         .' Last successful refresh: '.($status['last_success_utc'] ?? 'never')
                         .'; records: '.($status['records'] ?? 'unavailable')
                         .($status['coalesced'] ? '; shared recent/in-progress refresh (10-second limit).' : '');
@@ -510,7 +510,25 @@ final class Panels
             return [];
         }
 
-        return array_values(array_filter(array_map('trim', explode("\n", $raw)), static fn ($m) => $m !== ''));
+        $maps = [];
+        foreach (preg_split('/\r\n|\r|\n/', $raw) ?: [] as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '' || str_starts_with($trimmed, '//')) {
+                continue;
+            }
+            $tokens = preg_split('/\s+/', str_replace('"', '', $trimmed)) ?: [];
+            if (str_starts_with($trimmed, '#define')) {
+                if (isset($tokens[2]) && ($map = trim($tokens[2])) !== '' && ! str_starts_with($map, '//')) {
+                    $maps[$map] = true;
+                }
+                continue;
+            }
+            if (count($tokens) === 1 && ($map = trim($tokens[0])) !== '') {
+                $maps[$map] = true;
+            }
+        }
+
+        return array_keys($maps);
     }
 
     private function modalValue(Interaction $i, string $customId): ?string

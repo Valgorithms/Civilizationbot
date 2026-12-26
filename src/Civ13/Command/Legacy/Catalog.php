@@ -66,7 +66,7 @@ final class Catalog
         'listadmins' => ['Admin list', 'Sends each server\'s admin list as a file.', null],
         'factionlist' => ['Faction list', 'Sends each server\'s faction list as a file.', null],
         'getrounds' => ['Rounds played', 'Lists the rounds a verified player took part in.', ['A Discord ID or ckey', true]],
-        'poll' => ['Post a poll', 'Posts a ready-made Discord poll.', ['The poll\'s name', true]],
+        'poll' => ['Post a poll', 'Posts a Discord native poll (preset name or `Question | Option 1 | Option 2`).', ['Preset name or Question | Option 1 | Option 2', true]],
         'civ13logs' => ['Game logs', 'Browses a server\'s log folders and sends a log file.', ['server;folder;file (empty lists servers)', false]],
         'civ13playerlogs' => ['Player logs', 'Sends a server\'s player log file.', ['The server key', true]],
         'campaignveterans' => ['Campaign veterans', 'Lists the ckeys of campaign veterans.', null],
@@ -74,7 +74,6 @@ final class Catalog
         'release' => ['End parole', 'Takes a member off parole and logs it.', ['A Discord ID or mention', true]],
 
         // Ambassadors
-        'cv2poll' => ['Server poll', 'Starts or stops the bot\'s Components V2 poll.', ['start or stop', true]],
         'tests' => ['Staff tests', 'Lists, adds, posts and removes questions of staff application tests.', ['e.g. list key, add key question, post key 3', false]],
         'fullbancheck' => ['Ban check everyone', 'Runs a ban check on every verified member.', null],
         'updatebans' => ['Sync bans', 'Copies bans between servers from their player logs.', null],

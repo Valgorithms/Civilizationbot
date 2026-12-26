@@ -469,11 +469,19 @@ class Slash
                 ]));
             }
 
-            // if ($command = $commands->get('name', 'parole')) $commands->delete($command);
             if (! $commands->get('name', 'parole')) {
                 $this->save($commands, new Command($this->discord, [
                     'type' => Command::USER,
                     'name' => 'parole',
+                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
+                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
+                ]));
+            }
+
+            if (! $commands->get('name', 'release')) {
+                $this->save($commands, new Command($this->discord, [
+                    'type' => Command::USER,
+                    'name' => 'release',
                     'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
                     'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
                 ]));
@@ -525,6 +533,7 @@ class Slash
                     'value' => $gameserver->key,
                 ];
             }
+            $server_choices = array_slice($server_choices, 0, 25);
             if ($server_choices) { // Only add the ranking commands if there are servers to choose from
                 // if ($command = $commands->get('name', 'rank')) $commands->delete($command);
                 if (! $commands->get('name', 'rank')) {
@@ -735,7 +744,7 @@ class Slash
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("<@{$interaction->data->target_id}> is not currently verified with a byond username or it does not exist in the cache yet"), true);
             }
 
-            return $interaction->acknowledge()->then(function () use ($interaction, $item) { // wait until the bot says "Is thinking..."
+            return $interaction->acknowledgeWithResponse(true)->then(function () use ($interaction, $item) { // wait until the bot says "Is thinking..."
                 $content = '';
                 $reason = 'unknown';
                 $found = false;
@@ -769,13 +778,13 @@ class Slash
                     }
                 }
                 if (strlen($content) <= 2000) {
-                    return $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent($content), true);
+                    return $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent($content));
                 }
                 if (strlen($content) <= 4096) {
-                    return $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->addEmbed($this->civ13->createEmbed()->setDescription($content)));
+                    return $interaction->updateOriginalResponse(Civ13::createBuilder()->addEmbed($this->civ13->createEmbed()->setDescription($content)));
                 }
 
-                return $this->respondWithMessage($interaction, Civ13::createBuilder()->addFileFromContent($item['ss13'].'_bans.json', $content), true);
+                return $interaction->updateOriginalResponse(Civ13::createBuilder()->addFileFromContent($item['ss13'].'_bans.txt', $content));
             });
         });
 
@@ -818,20 +827,14 @@ class Slash
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("<@{$interaction->data->target_id}> is not currently verified with a byond username or it does not exist in the cache yet"), true);
             }
 
-            return $interaction->acknowledge()->then(function () use ($interaction, $item) { // wait until the bot says "Is thinking..."
+            return $interaction->acknowledgeWithResponse(true)->then(function () use ($interaction, $item) {
                 if ($interaction->user->id !== $this->civ13->technician_id) {
-                    return $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent("You do not have permission to unverify <@{$interaction->data->target_id}>"), true);
+                    return $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent("You do not have permission to unverify <@{$interaction->data->target_id}>"));
                 }
 
-                return $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent('Unverifying `'.($item['ss13'] ?? $item['discord']).'`...'))->then(function ($message) use ($interaction, $item) {
-                    $content = $this->civ13->verifier->unverify($item['ss13'] ?? $item['discord']);
-                    $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Processed request to unverify `'.($item['ss13'] ?? $item['discord']).'`.'));
-                    if (! $content['success']) {
-                        return $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent($content['message']), true);
-                    }
+                $content = $this->civ13->verifier->unverify($item['ss13'] ?? $item['discord']);
 
-                    return $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent($content['message']), true);
-                });
+                return $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent($content['message']));
             });
         });
         
@@ -913,92 +916,11 @@ class Slash
         $this->discord->listenCommand(
             'ckeyinfo',
             fn (Interaction $interaction): PromiseInterface => ($item = $this->civ13->verifier->get('discord', $interaction->data->target_id))
-            ? $interaction->acknowledge()->then(
-                fn (): PromiseInterface => // wait until the bot says "Is thinking..."
-                $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent("Generating ckeyinfo for `{$item['ss13']}`..."), true)->then(
-                    fn (Message $message): PromiseInterface => $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->addEmbed($this->civ13->ckeyinfoEmbed($item['ss13'])), true)->then(
-                        fn (Message $message): PromiseInterface => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent("Generated ckeyinfo for `{$item['ss13']}`."))
-                    )
-                )
+            ? $interaction->acknowledgeWithResponse(true)->then(
+                fn (): PromiseInterface => $interaction->updateOriginalResponse(Civ13::createBuilder()->addEmbed($this->civ13->ckeyinfoEmbed($item['ss13'])))
             )
             : $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("<@{$interaction->data->target_id}> is not currently verified with a byond username or it does not exist in the cache yet"), true)
         );
-
-        $this->discord->listenCommand('statistics', function (Interaction $interaction): PromiseInterface { // TODO: Review this and make it actually useful
-            if (! $item = $this->civ13->verifier->get('discord', $interaction->data->target_id)) {
-                return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("<@{$interaction->data->target_id}> is not currently verified with a byond username or it does not exist in the cache yet"), true);
-            }
-
-            return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('Currently disabled'), true);
-            
-            $game_ids = [];
-            $ips = [];
-            $regions = [];
-            // $cids = [];
-            $players = [];
-            $embed = $this->civ13->createEmbed()->setTitle($item['ss13']);
-            if ($user = $this->civ13->verifier->getVerifiedUser($item)) {
-                $embed->setAuthor("{$user->username} ({$user->id})", $user->avatar);
-            }
-            foreach ($this->civ13->enabled_gameservers as &$server) {
-                $collection = $server->getRoundsCollection();
-                foreach ($collection as $round) {
-                    $game_id = $round['game_id'] ?? null;
-                    $p = $round['players'] ?? [];
-                    $s = $round['start'] ?? null;
-                    $e = $round['end'] ?? null;
-                    if (isset($p[$item['ss13']])) {
-                        if ($game_id && ! in_array($game_id, $game_ids)) {
-                            $game_ids[] = $game_id;
-                        }
-                        if (isset($p[$item['ss13']]['ip']) && $p[$item['ss13']]['ip']) {
-                            foreach ($p[$item['ss13']]['ip'] as $ip) {
-                                if (! in_array($ip, $ips)) {
-                                    $ips[] = $ip;
-                                }
-                            }
-                        }
-                        $start_time = $p[$item['ss13']]['login']; // Formatted as [H:i:s]
-                        $end_time = isset($p[$item['ss13']]['logout']) ? $p[$item['ss13']]['logout'] : null;
-                        // if (isset($p[$item['ss13']]['cid']) && $p[$item['ss13']]['cid']) foreach ($p[$item['ss13']]['cid'] as $cid) if (! in_array($cid, $cids)) $cids[] = $cid;
-
-                        // Get players played with
-                        foreach (array_keys($p) as $ckey) {
-                            if ($ckey === $item['ss13']) {
-                                continue;
-                            }
-                            $s_t = $p[$ckey]['login'];
-                            $e_t = isset($p[$ckey]['logout']) ? $p[$ckey]['logout'] : null;
-                            // TODO: Only add if the player was online at the same time
-                            $p[] = $ckey;
-                        }
-                    }
-                }
-            }
-            
-            if (isset($this->civ13->ages[$item['ss13']])) {
-                $embed->addFieldValues('Created', $this->civ13->ages[$item['ss13']], true);
-            }
-            foreach ($ips as $ip) {
-                if (! in_array($region = $this->civ13->getIpData($ip)['countryCode'] ?? 'unknown', $regions)) {
-                    $regions[] = $region;
-                }
-            }
-            if (! empty($regions)) {
-                $embed->addFieldValues('Region Codes', implode(', ', $regions), true);
-            }
-            // $embed->addFieldValues('Known IP addresses', count($ips));
-            // $embed->addFieldValues('Known Computer IDs', count($cids));
-            $embed
-                ->addFieldValues('Games Played', count($game_ids), true)
-                ->addFieldValues('Unique Players Played With', count($players), true);
-
-            $messagebuilder = (Civ13::createBuilder())
-                ->setContent("Statistics for `{$item['ss13']}` starting from <t:1688464620:D>")
-                ->addEmbed($embed);
-
-            return $this->respondWithMessage($interaction, $messagebuilder, true);
-        });
         
         $this->discord->listenCommand(
             'panic_bunker',
@@ -1050,7 +972,7 @@ class Slash
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('The member is either not currently verified with a byond username or do not exist in the cache yet'), true);
             }
             if ($target_team === 'random') {
-                $target_team = array_rand(Civ13::faction_teams);
+                $target_team = Civ13::faction_teams[array_rand(Civ13::faction_teams)];
             }
             if ($target_team === 'none') {
                 $this->civ13->removeRoles($target_member, $this->civ13->faction_ids, true); // Multiple roles COULD be removed so we should PATCH
@@ -1069,18 +991,28 @@ class Slash
         });
 
         $this->discord->listenCommand('rank', function (Interaction $interaction): PromiseInterface {
-            if (! isset($interaction->data->options['ckey']) || ! $ckey = $interaction->data->options['ckey']->value ?? $this->civ13->verifier->get('discord', $interaction->member->id)['ss13'] ?? null) {
+            if (! isset($interaction->data->options['server']) || ! isset($this->civ13->enabled_gameservers[$interaction->data->options['server']->value])) {
+                return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('No matching server found.'), true);
+            }
+            $rawCkey = isset($interaction->data->options['ckey'])
+                ? (string) $interaction->data->options['ckey']->value
+                : ($this->civ13->verifier->get('discord', $interaction->member->id)['ss13'] ?? null);
+            if (! $rawCkey) {
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("<@{$interaction->member->id}> is not currently verified with a byond username or it does not exist in the cache yet"), true);
             }
-            if (is_numeric($ckey = Civ13::sanitizeInput($ckey)) && ! $ckey = $this->civ13->verifier->get('discord', $ckey)['ss13']) {
-                return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("The Byond username or Discord ID `{$interaction->data->options['ckey']->value}` is not currently verified with a Byond username or it does not exist in the cache yet"), true);
+            $ckey = Civ13::sanitizeInput($rawCkey);
+            if (is_numeric($ckey)) {
+                $linked = $this->civ13->verifier->get('discord', $ckey)['ss13'] ?? null;
+                if (! $linked) {
+                    return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent("The Byond username or Discord ID `$rawCkey` is not currently verified with a Byond username or it does not exist in the cache yet"), true);
+                }
+                $ckey = $linked;
             }
 
-            return $interaction->acknowledge()->then(
-                fn (): PromiseInterface => // wait until the bot says "Is thinking..."
-                $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent("Generating rank for `$ckey`..."), true)->then(
-                    fn ($message): PromiseInterface => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent($this->civ13->enabled_gameservers[$interaction->data->options['server']->value]->getRank($ckey)))
-                )
+            $serverKey = $interaction->data->options['server']->value;
+
+            return $interaction->acknowledgeWithResponse(true)->then(
+                fn (): PromiseInterface => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent($this->civ13->enabled_gameservers[$serverKey]->getRank($ckey)))
             );
         });
         
@@ -1142,13 +1074,8 @@ class Slash
                 return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('This account is currently under investigation.'));
             }
             if (! $item = $this->civ13->verifier->get('discord', $interaction->member->id)) {
-                return $interaction->acknowledge()->then(
-                    fn (): PromiseInterface => // wait until the bot says "Is thinking..."
-                    $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent('Working...'))->then(
-                        fn (Message $message): PromiseInterface => $this->sendFollowUpMessage($interaction, Civ13::createBuilder()->setContent($this->civ13->verifier->process($ckey, $interaction->member->id, $interaction->member)), true)->then(
-                            fn (Message $message): PromiseInterface => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent('Verified request received. Please check my response for further instructions.'))
-                        )
-                    )
+                return $interaction->acknowledgeWithResponse(true)->then(
+                    fn (): PromiseInterface => $interaction->updateOriginalResponse(Civ13::createBuilder()->setContent($this->civ13->verifier->process($ckey, $interaction->member->id, $interaction->member)))
                 );
             }
 
@@ -1159,7 +1086,11 @@ class Slash
 
         $this->discord->listenCommand(
             'verifyme',
-            fn (Interaction $interaction): PromiseInterface => $this->respondWithMessage($interaction, (new Civ14Verify($this->civ13))->createBuilder($interaction->member), true)
+            fn (Interaction $interaction): PromiseInterface => $interaction->acknowledgeWithResponse(true)->then(
+                fn (): PromiseInterface => (new Civ14Verify($this->civ13))->createBuilderAsync($interaction->member)->then(
+                    fn (MessageBuilder $builder): PromiseInterface => $interaction->updateOriginalResponse($builder)
+                )
+            )
         );
     }
 }
