@@ -118,6 +118,18 @@ final class CommandService
         if (isset($services['staff_panel'])) {
             $this->registry->add(new Actions\StaffPanel($services['staff_panel']));
         }
+        if (isset($services['staff_player'])) {
+            $this->registry->add(new Actions\StaffPlayer($services['staff_player']));
+        }
+        if (isset($services['staff_logs'])) {
+            $this->registry->add(new Actions\StaffLogs($services['staff_logs']));
+        }
+        if (isset($services['staff_lists'])) {
+            $this->registry->add(new Actions\StaffLists($services['staff_lists']));
+        }
+        if (isset($services['staff_poll'])) {
+            $this->registry->add(new Actions\StaffPoll($services['staff_poll']));
+        }
         $this->registry->add(...$actions);
         if (isset($services['help'])) {
             // Help may suggest the public commands, never staff ones.
@@ -405,6 +417,10 @@ final class CommandService
                 'help' => self::playerHelp($civ13),
                 'entry' => $civ13->discordEntry(),
                 'staff_panel' => self::staffPanelOps($civ13),
+                'staff_player' => self::staffPlayerOps($civ13),
+                'staff_logs' => self::staffLogsOps($civ13),
+                'staff_lists' => self::staffListsOps($civ13),
+                'staff_poll' => static fn (): \Discord\Discord => $civ13->discord,
             ] + (self::hasFortressServer($civ13) ? ['fortress' => self::fortressPlay($civ13)] : []) + [
                 'messages' => fn (Invocation $invocation, string $content) => Legacy\HubMessage::make([
                     'content' => $content,
@@ -720,6 +736,345 @@ final class CommandService
                 }
 
                 return \React\Promise\resolve(null);
+            },
+        ];
+    }
+
+    /** Builds the injected operations array for `/civstaff player` from a live {@see \Civ13\Civ13} instance. */
+    public static function staffPlayerOps(\Civ13\Civ13 $civ13): array
+    {
+        return [
+            'inspect' => static function (string $query) use ($civ13): ?array {
+                $clean = \Civ13\Civ13::sanitizeInput($query);
+                if ($clean === '') {
+                    return null;
+                }
+
+                $verificationUnavailable = false;
+                if (ctype_digit($clean)) {
+                    $item = null;
+                    try {
+                        $item = ($civ13->verifier ?? null)?->get('discord', $clean) ?: null;
+                    } catch (\Civ13\Exceptions\VerifierException) {
+                        $verificationUnavailable = true;
+                    } catch (\Throwable) {
+                        $item = null;
+                    }
+                    if (! is_array($item) || empty($item['ss13'])) {
+                        return null;
+                    }
+                    $ckey = \Civ13\Civ13::sanitizeInput((string) $item['ss13']);
+                } else {
+                    $ckey = $clean;
+                }
+
+                if ($ckey === '') {
+                    return null;
+                }
+
+                $info = $civ13->ckeyinfo($ckey);
+                $directVerified = null;
+                if (! $verificationUnavailable) {
+                    try {
+                        $directVerified = ($civ13->verifier ?? null)?->get('ss13', $ckey) ?: null;
+                    } catch (\Civ13\Exceptions\VerifierException) {
+                        $verificationUnavailable = true;
+                    } catch (\Throwable) {
+                        $directVerified = null;
+                    }
+                }
+
+                $bans = [];
+                $lowerCkey = strtolower($ckey);
+                foreach ($civ13->enabled_gameservers ?? [] as $gameserver) {
+                    $basedir = (string) ($gameserver->basedir ?? '');
+                    if ($basedir === '' || ! is_file($banPath = $basedir.\Civ13\Civ13::bans) || ! ($fh = @fopen($banPath, 'r'))) {
+                        continue;
+                    }
+                    while (($line = fgets($fh, 4096)) !== false) {
+                        $parts = explode(';', trim(str_replace('|||', '', $line)));
+                        if (count($parts) >= 9 && strtolower($parts[8]) === $lowerCkey) {
+                            $bans[] = [
+                                'server' => (string) ($gameserver->name ?: $gameserver->key),
+                                'type' => (string) ($parts[0] ?? ''),
+                                'admin' => (string) ($parts[4] ?? ''),
+                                'date' => (string) ($parts[5] ?? ''),
+                                'duration' => (string) ($parts[7] ?? ''),
+                                'reason' => (string) ($parts[3] ?? ''),
+                            ];
+                        }
+                    }
+                    fclose($fh);
+                }
+
+                $rounds = [];
+                foreach ($civ13->enabled_gameservers ?? [] as $gameserver) {
+                    $count = count($gameserver->getRounds([$ckey]));
+                    if ($count > 0) {
+                        $rounds[(string) ($gameserver->name ?: $gameserver->key)] = $count;
+                    }
+                }
+
+                $ckeys = array_values(array_unique(array_map('strval', (array) ($info['ckeys'] ?? []))));
+                $discords = array_values(array_unique(array_map('strval', (array) ($info['discords'] ?? []))));
+                if (is_array($directVerified) && ! empty($directVerified['discord']) && ! in_array((string) $directVerified['discord'], $discords, true)) {
+                    $discords[] = (string) $directVerified['discord'];
+                }
+
+                $permitted = isset($civ13->permitted[$ckey]);
+                $paroled = isset($civ13->paroled[$ckey]);
+                $banned = (bool) ($info['banned'] ?? false) || $bans !== [];
+                $hasAge = isset($civ13->ages[$ckey]);
+
+                if ($ckeys === [] && $discords === [] && ! $banned && ! $permitted && ! $paroled && $rounds === [] && ! $hasAge) {
+                    return null;
+                }
+                if ($ckeys === []) {
+                    $ckeys = [$ckey];
+                }
+
+                $ages = [];
+                foreach ($ckeys as $c) {
+                    if (isset($civ13->ages[$c]) && is_string($civ13->ages[$c])) {
+                        $ages[$c] = $civ13->ages[$c];
+                    }
+                }
+
+                $ips = array_values(array_unique(array_map('strval', (array) ($info['ips'] ?? []))));
+                $cids = array_values(array_unique(array_map('strval', (array) ($info['cids'] ?? []))));
+                $regions = [];
+                foreach ($ips as $ip) {
+                    $cc = $civ13->ip_data[$ip]['countryCode'] ?? ($civ13->getIpData($ip)['countryCode'] ?? null);
+                    if (is_string($cc) && $cc !== '') {
+                        $regions[] = $cc;
+                    }
+                }
+                $regions = array_values(array_unique($regions));
+
+                $avatarUrl = null;
+                try {
+                    $user = ($civ13->verifier ?? null)?->getVerifiedUser($ckey);
+                    if ($user !== null && is_string($user->avatar ?? null) && $user->avatar !== '') {
+                        $avatarUrl = $user->avatar;
+                    }
+                } catch (\Throwable) {
+                    $avatarUrl = null;
+                }
+
+                return [
+                    'ckey' => $ckey,
+                    'ckeys' => $ckeys,
+                    'discords' => $discords,
+                    'ips' => $ips,
+                    'cids' => $cids,
+                    'regions' => $regions,
+                    'verified' => $discords !== [] || (bool) ($info['verified'] ?? false),
+                    'verification_unavailable' => $verificationUnavailable || (bool) ($info['verification_unavailable'] ?? false),
+                    'banned' => $banned,
+                    'altbanned' => (bool) ($info['altbanned'] ?? false),
+                    'permitted' => $permitted,
+                    'paroled' => $paroled,
+                    'age' => $ages[$ckey] ?? null,
+                    'ages' => $ages,
+                    'avatar_url' => $avatarUrl,
+                    'bans' => $bans,
+                    'rounds' => $rounds,
+                ];
+            },
+            'centcom' => static function (string $ckey): array {
+                $raw = \Byond\Byond::bansearch_centcom($ckey, false);
+                if (! is_string($raw) || $raw === '') {
+                    return ['status' => 'error', 'entries' => [], 'raw' => null];
+                }
+                $decoded = json_decode($raw, true);
+                if (! is_array($decoded)) {
+                    return ['status' => 'error', 'entries' => [], 'raw' => $raw];
+                }
+                if ($decoded === []) {
+                    return ['status' => 'empty', 'entries' => [], 'raw' => $raw];
+                }
+                $entries = [];
+                foreach ($decoded as $row) {
+                    if (! is_array($row)) {
+                        continue;
+                    }
+                    $entries[] = [
+                        'server' => (string) ($row['server'] ?? $row['sourceName'] ?? $row['serverName'] ?? 'Unknown'),
+                        'reason' => (string) ($row['reason'] ?? ''),
+                        'bannedOn' => (string) ($row['bannedOn'] ?? $row['date'] ?? ''),
+                        'expires' => (string) ($row['expires'] ?? $row['expiration'] ?? ''),
+                        'active' => (bool) ($row['active'] ?? false),
+                    ];
+                }
+
+                return ['status' => $entries === [] ? 'empty' : 'ok', 'entries' => $entries, 'raw' => $raw];
+            },
+            'toggle_parole' => static function (string $ckey, string $staffId, bool $enable) use ($civ13): string {
+                $civ13->paroleCkey($ckey, $staffId, $enable);
+                $admin = $staffId;
+                try {
+                    $staffItem = ($civ13->verifier ?? null)?->getVerifiedItem($staffId);
+                    if (is_array($staffItem) && ! empty($staffItem['ss13'])) {
+                        $admin = (string) $staffItem['ss13'];
+                    }
+                    if ($civ13->canWriteDiscordRoles() && ($member = ($civ13->verifier ?? null)?->getVerifiedMember($ckey))) {
+                        $roleId = $civ13->role_ids['Paroled'] ?? null;
+                        if ($roleId) {
+                            if ($enable && ! $member->roles->has($roleId)) {
+                                $civ13->addDiscordRole($member, $roleId, "`{$admin}` paroled `{$ckey}`");
+                            } elseif (! $enable && $member->roles->has($roleId)) {
+                                $civ13->removeDiscordRole($member, $roleId, "`{$admin}` released `{$ckey}`");
+                            }
+                        }
+                    }
+                    $logChannelId = $civ13->channel_ids['parole_logs'] ?? null;
+                    if ($logChannelId && ($channel = $civ13->discord->getChannel($logChannelId))) {
+                        $verb = $enable ? 'placed on parole' : 'released from parole';
+                        $channel->sendMessage("`{$ckey}` has been {$verb} by `{$admin}` (<@{$staffId}>).");
+                    }
+                } catch (\Throwable) {
+                    // File persistence in paroleCkey() already completed.
+                }
+
+                return $enable
+                    ? "`{$ckey}` has been placed on parole."
+                    : "`{$ckey}` has been released from parole.";
+            },
+            'toggle_permit' => static function (string $ckey, bool $enable) use ($civ13): string {
+                $civ13->permitCkey($ckey, $enable);
+
+                return $enable
+                    ? "`{$ckey}` is now permitted to bypass BYOND account restrictions."
+                    : "Permit revoked for `{$ckey}`.";
+            },
+            'unban' => static fn (string $ckey, string $staffName): PromiseInterface => $civ13->unban($ckey, $staffName),
+        ];
+    }
+
+    /** Builds the injected operations array for `/civstaff logs` from a live {@see \Civ13\Civ13} instance. */
+    public static function staffLogsOps(\Civ13\Civ13 $civ13): array
+    {
+        $resolvePath = static function (string $serverKey, array $segments) use ($civ13): ?string {
+            $server = $civ13->enabled_gameservers[$serverKey] ?? null;
+            if ($server === null || ! isset($server->basedir)) {
+                return null;
+            }
+            $baseReal = realpath($server->basedir.\Civ13\Civ13::log_basedir);
+            if ($baseReal === false || ! is_dir($baseReal)) {
+                return null;
+            }
+            $path = $baseReal;
+            foreach ($segments as $seg) {
+                if (! is_string($seg) || ! Actions\StaffLogs::validSegment($seg)) {
+                    return null;
+                }
+                $path .= DIRECTORY_SEPARATOR.$seg;
+            }
+            $targetReal = realpath($path);
+            if ($targetReal === false) {
+                return null;
+            }
+            if ($targetReal !== $baseReal && ! str_starts_with($targetReal, $baseReal.DIRECTORY_SEPARATOR)) {
+                return null;
+            }
+
+            return $targetReal;
+        };
+
+        return [
+            'servers' => static function () use ($civ13): array {
+                $out = [];
+                foreach ($civ13->enabled_gameservers ?? [] as $server) {
+                    $out[] = [
+                        'key' => (string) $server->key,
+                        'name' => (string) ($server->name ?: $server->key),
+                    ];
+                }
+
+                return $out;
+            },
+            'list' => static function (string $serverKey, array $segments) use ($resolvePath): array {
+                $dir = $resolvePath($serverKey, $segments);
+                if ($dir === null || ! is_dir($dir)) {
+                    return ['dirs' => [], 'files' => []];
+                }
+                $entries = array_values(array_diff(@scandir($dir) ?: [], ['.', '..']));
+                $dirs = [];
+                $files = [];
+                foreach ($entries as $entry) {
+                    if (! Actions\StaffLogs::validSegment($entry)) {
+                        continue;
+                    }
+                    $full = $dir.DIRECTORY_SEPARATOR.$entry;
+                    if (is_dir($full)) {
+                        $dirs[] = $entry;
+                    } elseif (is_file($full)) {
+                        $files[] = $entry;
+                    }
+                }
+                rsort($dirs, SORT_NATURAL | SORT_FLAG_CASE);
+                rsort($files, SORT_NATURAL | SORT_FLAG_CASE);
+
+                return ['dirs' => $dirs, 'files' => $files];
+            },
+            'read_file' => static function (string $serverKey, array $segments) use ($resolvePath): ?array {
+                if ($segments === []) {
+                    return null;
+                }
+                $file = $resolvePath($serverKey, $segments);
+                if ($file === null || ! is_file($file) || ! is_readable($file)) {
+                    return null;
+                }
+                $maxBytes = 8 * 1024 * 1024;
+                $size = @filesize($file);
+                $fh = @fopen($file, 'rb');
+                if ($fh === false) {
+                    return null;
+                }
+                try {
+                    if (is_int($size) && $size > $maxBytes) {
+                        fseek($fh, -$maxBytes, SEEK_END);
+                    }
+                    $bytes = (string) stream_get_contents($fh, $maxBytes);
+                } finally {
+                    fclose($fh);
+                }
+
+                return [
+                    'name' => basename($file),
+                    'bytes' => $bytes,
+                ];
+            },
+        ];
+    }
+
+    /** Builds the injected operations array for `/civstaff lists` from a live {@see \Civ13\Civ13} instance. */
+    public static function staffListsOps(\Civ13\Civ13 $civ13): array
+    {
+        return [
+            'servers' => static function () use ($civ13): array {
+                $out = [];
+                foreach ($civ13->enabled_gameservers ?? [] as $server) {
+                    $admins = $server->listadmins();
+                    $bans = $server->listbans();
+                    $out[] = [
+                        'key' => (string) $server->key,
+                        'name' => (string) ($server->name ?: $server->key),
+                        'admins' => is_string($admins) && $admins !== '' ? $admins : null,
+                        'bans' => is_string($bans) && $bans !== '' ? $bans : null,
+                    ];
+                }
+
+                return $out;
+            },
+            'verified_count' => static function () use ($civ13): int {
+                try {
+                    return isset($civ13->verifier, $civ13->verifier->verified)
+                        ? $civ13->verifier->verified->count()
+                        : 0;
+                } catch (\Throwable) {
+                    return 0;
+                }
             },
         ];
     }

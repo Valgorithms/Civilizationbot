@@ -739,9 +739,9 @@ class HttpServiceManager
                 \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, $thread),
                 ['content' => mb_substr($text, 0, 2000), 'allowed_mentions' => $none]
             ),
-            postCard: static fn (string $thread, string $handle, string $kind): PromiseInterface => $http->post(
+            postCard: static fn (string $thread, string $handle, string $kind, ?string $ckey = null): PromiseInterface => $http->post(
                 \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, $thread),
-                self::ticketCard($handle, $kind)
+                self::ticketCard($handle, $kind, $ckey)
             ),
             addMember: static fn (string $thread, string $user): PromiseInterface => $http->put(
                 \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::THREAD_MEMBER, $thread, $user)
@@ -770,27 +770,70 @@ class HttpServiceManager
                 \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, (string) $dm->id),
                 ['content' => mb_substr($text, 0, 2000), 'allowed_mentions' => $none]
             )),
+            save: fn (array $state): bool => $this->civ13->VarSave('tickets_state.json', $state),
+            initialState: $this->civ13->VarLoad('tickets_state.json'),
         );
     }
 
-    /** The ticket's first message: a Components V2 card with claim and close buttons (custom IDs ticket:<action>:<handle>). */
-    public static function ticketCard(string $handle, string $kind): array
-    {
-        $button = static fn (string $action, string $label, int $style): array => ['type' => 2, 'style' => $style, 'label' => $label, 'custom_id' => "ticket:{$action}:{$handle}"];
+    /** The ticket's first message: a Components V2 card with claim, close, and optional Player Dossier buttons. */
+    public static function ticketCard(
+        string $handle,
+        string $kind,
+        ?string $ckey = null,
+        ?string $statusLine = null,
+        string $state = 'open',
+    ): array {
+        $closed = $state !== 'open';
+        $button = static function (string $action, string $label, int $style) use ($handle, $closed): array {
+            $b = ['type' => 2, 'style' => $style, 'label' => $label, 'custom_id' => "ticket:{$action}:{$handle}"];
+            if ($closed) {
+                $b['disabled'] = true;
+            }
+
+            return $b;
+        };
+
+        $accent = match ($state) {
+            'resolved' => 0x2ecc71,
+            'closed' => 0x4f545c,
+            'rejected' => 0xd83c3e,
+            default => 0x5865f2,
+        };
+
+        $content = ($kind === 'mhelp' ? '### Mentor help' : '### Admin help')
+            ."\nReplies posted here reach the player in game. Close the ticket with a button when it is done.";
+        if ($statusLine !== null && trim($statusLine) !== '') {
+            $content .= "\n\n".trim($statusLine);
+        }
+
+        $buttons = [
+            $button('claim', 'Claim', 2),
+            $button('resolved', 'Resolved', 3),
+            $button('closed', 'Close', 2),
+            $button('rejected', 'Reject', 4),
+        ];
+
+        if ($ckey !== null) {
+            $lowerCkey = strtolower(trim($ckey));
+            if ($lowerCkey !== '' && \Civ13\Command\CustomId::validValue('o_'.$lowerCkey)) {
+                $buttons[] = [
+                    'type' => 2,
+                    'style' => 2,
+                    'label' => 'Player Dossier',
+                    'custom_id' => \Civ13\Command\CustomId::act(\Civ13\Command\Actions\StaffPlayer::KEY, 'o_'.$lowerCkey),
+                ];
+            }
+        }
 
         return [
             'flags' => 1 << 15, // IS_COMPONENTS_V2
             'allowed_mentions' => ['parse' => []],
             'components' => [[
                 'type' => 17, // Container
+                'accent_color' => $accent,
                 'components' => [
-                    ['type' => 10, 'content' => ($kind === 'mhelp' ? '### Mentor help' : '### Admin help')."\nReplies posted here reach the player in game. Close the ticket with a button when it is done."],
-                    ['type' => 1, 'components' => [
-                        $button('claim', 'Claim', 2),
-                        $button('resolved', 'Resolved', 3),
-                        $button('closed', 'Close', 2),
-                        $button('rejected', 'Reject', 4),
-                    ]],
+                    ['type' => 10, 'content' => $content],
+                    ['type' => 1, 'components' => $buttons],
                 ],
             ]],
         ];
@@ -832,7 +875,17 @@ class HttpServiceManager
                 return;
             }
             $name = (string) ($interaction->member->nick ?? $interaction->user->global_name ?? $interaction->user->username);
-            $reply($this->tickets->button($handle, $action, $name) ?? 'This ticket is no longer tracked (the bot restarted). Close it in game.');
+            $result = $this->tickets->button($handle, $action, $name);
+            $reply($result ?? 'This ticket is no longer tracked (the bot restarted). Close it in game.');
+            if ($result !== null && ($ticket = $this->tickets->ticket($handle)) !== null && $interaction->channel_id && ($interaction->message->id ?? null)) {
+                $statusLine = $action === 'claim'
+                    ? "Claimed by **{$name}**"
+                    : ucfirst($ticket['state'])." by **{$name}**";
+                $this->discord->getHttpClient()->patch(
+                    \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGE, (string) $interaction->channel_id, (string) $interaction->message->id),
+                    self::ticketCard($handle, $ticket['kind'], $ticket['ckey'], $statusLine, $ticket['state'])
+                )->then(null, fn (\Throwable $e) => $this->logger->debug('Ticket card update skipped: '.$e->getMessage()));
+            }
         });
     }
 

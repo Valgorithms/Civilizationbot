@@ -197,7 +197,7 @@ namespace {
         check($bot->ready && $bot->verifier->ready && $bot->moderator->ready && $initCalls === 1, 'Real init path did not finish');
         check(!isset($bot->slash, $bot->panels), 'Delayed bootstrap ran early');
         // Pre-seed deprecated legacy global commands to prove startup actively deletes them from the Discord API.
-        foreach (['ping', 'help', 'players', 'staffpanel', 'playerpanel'] as $legacy) {
+        foreach (['ping', 'help', 'players', 'staffpanel', 'playerpanel', 'ban', 'bancheck_ckey', 'bansearch_centcom'] as $legacy) {
             $discord->globalCommands->saved[$legacy] = new Discord\Parts\Interactions\Command\Command($discord, ['name' => $legacy]);
         }
         $loop->fireBootstrap();
@@ -206,7 +206,7 @@ namespace {
         foreach (['civ', 'civstaff'] as $name) {
             check(isset($discord->globalCommands->saved[$name]), 'Missing unified hub command: '.$name);
         }
-        foreach (['ping', 'help', 'players', 'staffpanel', 'playerpanel'] as $legacy) {
+        foreach (['ping', 'help', 'players', 'staffpanel', 'playerpanel', 'ban', 'bancheck_ckey', 'bansearch_centcom'] as $legacy) {
             check(! isset($discord->globalCommands->saved[$legacy]), 'Deprecated legacy global command was not deleted: '.$legacy);
         }
         foreach (['unban', 'parole', 'release', 'permit', 'revoke'] as $name) {

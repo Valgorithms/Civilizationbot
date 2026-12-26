@@ -15,6 +15,11 @@ namespace Civ13\MessageCommand\Commands;
 
 use Civ13\Civ13;
 use Civ13\MessageCommand\Civ13MessageCommand;
+use Discord\Builders\Components\Container;
+use Discord\Builders\Components\File;
+use Discord\Builders\Components\Separator;
+use Discord\Builders\Components\TextDisplay;
+use Discord\Builders\MessageBuilder;
 use Discord\Parts\Channel\Message;
 use React\Promise\PromiseInterface;
 
@@ -23,6 +28,41 @@ use React\Promise\PromiseInterface;
  */
 class Tests extends Civ13MessageCommand
 {
+    public const ACCENT = 0x5865f2;
+    public const INLINE_LIMIT = 3500;
+
+    /** Builds a numbered Components V2 card for a test's questions (or a plain-text numbered `.txt` attachment when >3,500 chars). */
+    public static function buildListCard(string $testKey, array $questions): MessageBuilder
+    {
+        $count = count($questions);
+        $lines = [];
+        $n = 1;
+        foreach ($questions as $question) {
+            $lines[] = $n.'. '.trim((string) $question);
+            $n++;
+        }
+        $body = $lines !== [] ? implode("\n", $lines) : '*This test has no questions yet.*';
+
+        $builder = Civ13::createBuilder(true)->setAllowedMentions(['parse' => []]);
+        $container = Container::new()->setAccentColor(self::ACCENT)
+            ->addComponent(TextDisplay::new("## 📝 Test · `{$testKey}`\nNumber of questions: **{$count}**"))
+            ->addComponent(Separator::new());
+
+        if (mb_strlen($body) <= self::INLINE_LIMIT) {
+            $container->addComponent(TextDisplay::new($body));
+
+            return $builder->addComponent($container);
+        }
+
+        $safeName = ListAdmins::safeFilename($testKey, '.txt');
+        $container
+            ->addComponent(TextDisplay::new("This test exceeds the inline message limit and is attached as a numbered plain-text list (`{$safeName}`)."))
+            ->addComponent(File::new($safeName));
+
+        return $builder
+            ->addComponent($container)
+            ->addFileFromContent($safeName, $body."\n");
+    }
     /**
      * @inheritDoc
      */
@@ -46,7 +86,7 @@ class Tests extends Civ13MessageCommand
         }
         switch ($tokens[0]) {
             case 'list':
-                return $message->reply(Civ13::createBuilder()->addFileFromContent("$test_key.txt", var_export($this->civ13->tests[$test_key], true))->setContent('Number of questions: '.count(array_keys($this->civ13->tests[$test_key]))));
+                return $message->reply(self::buildListCard($test_key, $this->civ13->tests[$test_key]));
             case 'delete':
                 if (isset($tokens[2])) {
                     return $this->civ13->reply($message, 'Invalid format! Please use the format `tests delete {test_key}`');

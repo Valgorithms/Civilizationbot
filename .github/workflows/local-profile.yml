@@ -22,6 +22,10 @@ on:
       - 'src/Civ13/HostedVerificationSource.php'
       - 'src/Civ13/HostedVerificationSnapshot.php'
       - 'src/Civ13/Verifier.php'
+      - 'src/Civ13/Command/**'
+      - 'src/Civ13/Polls.php'
+      - 'src/Civ13/Tickets.php'
+      - 'src/Discord/Stats.php'
       - 'src/Civ13/Slash.php'
       - 'src/Civ13/Panels.php'
       - 'src/Civ13/MessageCommand/Commands/AdminListUpdate.php'
@@ -179,6 +183,7 @@ jobs:
       - run: php tests/local/cv2-phase1-fixes.php vendor/autoload.php
       - run: php tests/local/cv2-phase2-cards.php vendor/autoload.php
       - run: php tests/local/cv2-phase3-hub-staff.php vendor/autoload.php
+      - run: php tests/local/cv2-phase5-staff.php vendor/autoload.php
   admin-sync-windows:
     if: github.event_name != 'workflow_dispatch' || !inputs.native_smoke
     strategy:
