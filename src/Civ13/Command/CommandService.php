@@ -60,13 +60,13 @@ final class CommandService
             new Actions\Ping(),
         );
         if (isset($services['status'])) {
-            $this->registry->add(new Actions\ServerStatus($services['status']));
+            $this->registry->add(new Actions\ServerStatus($services['status'], isset($services['world']), isset($services['fortress'])));
         }
         if (isset($services['lookup'])) {
             $this->registry->add(new Actions\Whois($services['lookup']));
         }
         if (isset($services['characters'])) {
-            $this->registry->add(new Actions\CharacterView($services['characters'], $services['web'] ?? null));
+            $this->registry->add(new Actions\CharacterView($services['characters'], $services['web'] ?? null, isset($services['pictures']), isset($services['world'])));
         }
         if (isset($services['world'])) {
             $this->registry->add(
@@ -381,7 +381,7 @@ final class CommandService
         return new self(
             fn ($member, array $ranks): bool => self::memberHasRank($civ13->role_ids, $member, $ranks),
             [
-                'status' => fn () => $civ13->createServerstatusEmbed(),
+                'status' => fn () => $civ13->createServerstatusCard(),
                 'lookup' => function (string $id) use ($civ13): ?array {
                     try {
                         return ($civ13->verifier ?? null)?->get('discord', $id) ?: null;

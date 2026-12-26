@@ -167,9 +167,15 @@ final class FortressStatus extends BaseAction
         $components = [$container];
         if ($controls) {
             $token = $id !== '' && CustomId::validValue(strtolower($id)) ? strtolower($id) : 'active';
-            $components[] = ActionRow::new()
-                ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(self::KEY, $token))->setLabel('Refresh'))
-                ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::share(self::KEY, $token))->setLabel('Share'));
+            $row = ActionRow::new()
+                ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(self::KEY, $token))->setLabel('Refresh'));
+            if ($live) {
+                $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(FortressOrders::KEY, 'list'))->setLabel('Orders'));
+                $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(FortressLook::KEY, 'dwarf'))->setLabel('Look'));
+            }
+            $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::run(FortressListAction::KEY))->setLabel('All fortresses'));
+            $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::share(self::KEY, $token))->setLabel('Share'));
+            $components[] = $row;
         }
 
         return Reply::v2($components);

@@ -82,9 +82,18 @@ final class WorldOverview extends BaseAction
     /** @param int $page Which 25 regions the picker offers. */
     public static function card(array $world, bool $controls, int $page = 0): Reply
     {
-        $container = Container::new()->setAccentColor(self::ACCENT)
-            ->addComponent(TextDisplay::new("## World overview\n".self::updated($world)));
         $ordered = self::ordered($world['regions'], $world['mainland']);
+        $onlineRegions = 0;
+        $totalPlayers = 0;
+        foreach ($ordered as $region) {
+            if (($region['state'] ?? '') === 'Online') {
+                $onlineRegions++;
+                $totalPlayers += max(0, (int) ($region['players'] ?? 0));
+            }
+        }
+        $summary = '**'.$onlineRegions.' '.($onlineRegions === 1 ? 'region' : 'regions').' online · '.$totalPlayers.' '.($totalPlayers === 1 ? 'player' : 'players').'**';
+        $container = Container::new()->setAccentColor(self::ACCENT)
+            ->addComponent(TextDisplay::new("## World overview\n{$summary}\n".self::updated($world)));
         // Discord allows 4,000 characters of text across a whole message, so both
         // sections share one budget; lines that do not fit are counted instead.
         $budget = self::TEXT_BUDGET;
@@ -119,7 +128,8 @@ final class WorldOverview extends BaseAction
                 $select->addOption(SelectMenuOption::new(Reply::clip(str_replace('@', "@\u{200B}", $region['name']), 90), $id)->setDescription("{$region['kind']} · {$region['state']}"));
             }
             $components[] = ActionRow::new()->addComponent($select);
-            $buttons = ActionRow::new();
+            $buttons = ActionRow::new()
+                ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::run(self::KEY))->setLabel('Refresh'));
             if ($pages > 1) {
                 $buttons->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(self::KEY, (string) (($page + 1) % $pages)))->setLabel('More regions'));
             }

@@ -191,22 +191,26 @@ namespace {
         check($server->players === ['player'], 'Confirmed player cache not populated');
         $server->playLink = Civ13\ServerPlayLink::fromConfig(['url' => 'https://join.example.org/nomads/play'], 'nomads', 'byond');
         $withoutRound = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
-        check($withoutRound['components'][0]['components'][0]['url'] === $server->playLink->url, 'Fresh heartbeat without round metadata lost Play');
+        check((($withoutRound['flags'] ?? 0) & 32768) === 32768, 'Live round/status board must set IS_COMPONENTS_V2 flag');
+        check(($withoutRound['components'][0]['type'] ?? null) === 17 && ($withoutRound['components'][0]['components'][0]['type'] ?? null) === 9 && ($withoutRound['components'][0]['components'][0]['accessory']['url'] ?? null) === $server->playLink->url, 'Fresh heartbeat without round metadata lost CV2 Section Play accessory');
         $server->current_round = 'fixture';
         $server->rounds = ['fixture' => ['start' => 'fixture', 'players' => [], 'log' => '/fixture']];
         $currentRoundWire = json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR);
         $currentRoundDecoded = json_decode($currentRoundWire, true);
-        $currentRoundFields = array_column($currentRoundDecoded['embeds'][0]['fields'], 'value', 'name');
-        check(($currentRoundDecoded['embeds'][0]['title'] ?? null) === 'Nomads' && ! array_key_exists('Nomads', $currentRoundFields), 'Current-round embed duplicated the server header');
-        check(($currentRoundFields['Status'] ?? null) === 'Online' && ! array_key_exists('Observation', $currentRoundFields), 'Current-round renderer bypassed health state or leaked Observation');
-        check($currentRoundDecoded['content'] === 'Round `fixture`' && ! str_contains($currentRoundWire, 'Heartbeat advancing'), 'Current-round content or status contained internal jargon');
-        $playWire = $currentRoundDecoded;
-        check($playWire['components'][0]['components'][0]['label'] === 'Log', 'Existing Log button lost');
-        check($playWire['components'][1]['components'][0]['url'] === 'https://join.example.org/nomads/play', 'Round Play button wrong');
+        check((($currentRoundDecoded['flags'] ?? 0) & 32768) === 32768 && ($currentRoundDecoded['components'][0]['type'] ?? null) === 17, 'Current-round board must be a Components V2 Container');
+        check(($currentRoundDecoded['components'][0]['accent_color'] ?? null) === 0x2ecc71, 'Online live board should use green accent color');
+        $headerSection = $currentRoundDecoded['components'][0]['components'][0];
+        check(($headerSection['type'] ?? null) === 9 && ($headerSection['accessory']['url'] ?? null) === 'https://join.example.org/nomads/play' && ($headerSection['accessory']['label'] ?? null) === 'Play', 'Round board header Section Play link button wrong');
+        check(str_contains($headerSection['components'][0]['content'] ?? '', '## Nomads') && str_contains($headerSection['components'][0]['content'] ?? '', '**Online**'), 'Current-round header missing server name or Online status');
+        check(str_contains($currentRoundWire, 'Round `fixture`') && ! str_contains($currentRoundWire, 'Heartbeat advancing') && ! str_contains($currentRoundWire, 'Observation'), 'Current-round board missing round id or leaked internal jargon');
+        $lastChild = end($currentRoundDecoded['components'][0]['components']);
+        check(($lastChild['type'] ?? null) === 9 && ($lastChild['accessory']['label'] ?? null) === 'Log', 'Existing Log button Section accessory lost');
         $server->civ13->enabled_gameservers = [$server];
         $server->civ13->civ14_enabled_gameservers = [];
         $aggregate = json_decode(json_encode($server->civ13->createServerstatusEmbed(), JSON_THROW_ON_ERROR), true);
         check($aggregate['components'][0]['components'][0]['label'] === 'Play Nomads', 'Aggregate Play button missing');
+        $aggregateV2 = json_decode(json_encode($server->civ13->createServerstatusCard(), JSON_THROW_ON_ERROR), true);
+        check((($aggregateV2['flags'] ?? 0) & 32768) === 32768 && ($aggregateV2['components'][0]['components'][0]['accessory']['url'] ?? null) === 'https://join.example.org/nomads/play', 'CV2 aggregate server status card missing Play Section accessory');
 
         $originalTimezone = date_default_timezone_get();
         try {
@@ -219,15 +223,14 @@ namespace {
             ] as [$start, $expected]) {
                 $server->rounds['fixture']['start'] = $start;
                 $before = $server->rounds;
-                $payload = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
-                $roundFields = array_column($payload['embeds'][0]['fields'], 'value', 'name');
-                check($roundFields['Start'] === $expected, 'Production round embed did not serialize the timestamp/fallback');
-                check($roundFields['End'] === 'Ongoing', 'Start formatting changed the End field');
+                $payloadJson = json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR);
+                check(str_contains($payloadJson, '**Start:** '.$expected), 'Production round card did not serialize the timestamp/fallback: '.$expected);
+                check(str_contains($payloadJson, '**End:** Ongoing'), 'Start formatting changed the End field');
                 check($server->rounds === $before, 'Display formatting rewrote recorded round metadata');
             }
             unset($server->rounds['fixture']['start']);
-            $payload = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
-            check(array_column($payload['embeds'][0]['fields'], 'value', 'name')['Start'] === 'Unknown', 'Missing Start did not render Unknown');
+            $payloadJson = json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR);
+            check(str_contains($payloadJson, '**Start:** Unknown'), 'Missing Start did not render Unknown');
         } finally {
             date_default_timezone_set($originalTimezone);
         }
@@ -236,8 +239,9 @@ namespace {
         foreach ([45, 75, 105, 135] as $now) { ($timer->getCallback())(); }
         $stale = fields($server->generateServerstatusEmbed());
         check($stale['Status'] === 'Offline' && ! isset($stale['Players (1)']) && $server->players === [], 'Frozen game retained current players or failed to show Offline');
-        $staleRound = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
-        check(array_column($staleRound['embeds'][0]['fields'], 'value', 'name')['Status'] === 'Offline' && ! str_contains(json_encode($staleRound), 'Stale heartbeat'), 'Persistent round embed retained stale live data or leaked heartbeat jargon');
+        $staleRoundJson = json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR);
+        $staleRoundDecoded = json_decode($staleRoundJson, true);
+        check(str_contains($staleRoundJson, '**Offline**') && ($staleRoundDecoded['components'][0]['accent_color'] ?? null) === 0x4f545c && ! str_contains($staleRoundJson, 'Stale heartbeat'), 'Persistent round card retained stale live data or leaked heartbeat jargon');
 
         $repository = new class {
             public int $saves = 0;
@@ -304,8 +308,8 @@ namespace {
             file_put_contents($path, record('303', 'c'));
             $grouped = fields($server->generateServerstatusEmbed());
             check(($grouped['Online Players (3)'] ?? null) === "**Gaia** (2): alice, bob\n**North America** (1): c", 'Status embed did not list players by region with most players first: '.($grouped['Online Players (3)'] ?? 'null'));
-            $round = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
-            check(in_array('Online Players (3)', array_column($round['embeds'][0]['fields'], 'name'), true), 'Round embed did not count every region');
+            $roundJson = json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR);
+            check(str_contains($roundJson, 'Online Players (3)'), 'Round card did not count every region');
             check(($grouped['Map'] ?? null) === 'fixture', 'A plain front door borrowed another region\'s map');
             // A GATEWAY front door is empty: its players and map are the group's, from the mainland.
             // No `mainland` key: shard_group.py's default is the first region (Gaia here, as in tdm.json).
@@ -318,8 +322,8 @@ namespace {
             $gate = fields($server->generateServerstatusEmbed());
             check(($gate['Map'] ?? null) === 'Gaia' && ($gate['Online Players (3)'] ?? null) === "**Gaia** (2): alice, bob\n*Between regions* (1): c", 'Gateway status did not describe the mainland'); // c just left North America: kept between regions
             check($server->players === ['alice', 'bob', 'c'] && $server->localServerPlayerCount() === 3, 'Players behind the gateway were not counted');
-            $gateRound = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
-            check(array_column($gateRound['embeds'][0]['fields'], 'value', 'name')['Map'] === 'Gaia', 'Gateway round embed showed the empty gateway map');
+            $gateRoundJson = json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR);
+            check(str_contains($gateRoundJson, 'Gaia') && ! str_contains($gateRoundJson, '· Gateway'), 'Gateway round card showed the empty gateway map');
             // The gateway's own heartbeat is unreadable: the running mainland still fills the fields.
             file_put_contents($sibling.'/serverdata.txt', record('24', 'alice&bob', false, 'Gaia'));
             file_put_contents($path, 'torn');
@@ -350,7 +354,7 @@ namespace {
         check(fields($server->generateServerstatusEmbed())['Status'] === 'Unknown' && ! file_exists($path), 'Missing data failed closed or was recreated');
         check($server->players === [], 'Missing data retained players');
         $missingWire = json_decode(json_encode($server->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
-        check($missingWire['components'][0]['components'][0]['url'] === $server->playLink->url, 'Unknown heartbeat lost configured join link');
+        check(($missingWire['components'][0]['components'][0]['accessory']['url'] ?? null) === $server->playLink->url, 'Unknown heartbeat lost configured join link');
 
         $remote = server($root.'/never-created', $clock, '192.0.2.1');
         (new ReflectionProperty($remote, 'heartbeat'))->setValue($remote, new Civ13\ServerHeartbeat('unused', $clock, static function (): never { throw new RuntimeException('Remote directory was read'); }));

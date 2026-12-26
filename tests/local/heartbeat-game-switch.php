@@ -159,12 +159,13 @@ namespace {
         check($front->players === [], 'Fortress Mode players were fed to TDM moderation and staff presence');
         check(! array_key_exists($tdmRoot.'/battle', (new ReflectionProperty($front, 'shardHeartbeats'))->getValue($front)), 'Kept-down Battle was still watched');
 
-        // The round embed shows Fortress Mode's live status, not the stored TDM round.
+        // The round card shows Fortress Mode's live status, not the stored TDM round.
         (new ReflectionProperty($front, 'current_round'))->setValue($front, 'tdm-round-1');
         (new ReflectionProperty($front, 'rounds'))->setValue($front, ['tdm-round-1' => ['start' => 1700000000, 'players' => ['old' => []]]]);
-        $roundWire = json_decode(json_encode($front->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR), true);
-        $roundFields = array_column($roundWire['embeds'][0]['fields'], 'value', 'name');
-        check(! isset($roundFields['Start']) && ! isset($roundFields['Participating Players (1)']) && ($roundFields['Map'] ?? null) === 'Fortress lobby', 'The round embed mixed a TDM round into Fortress Mode: '.json_encode($roundFields));
+        $roundJson = json_encode($front->createCurrentRoundEmbedMessageBuilder(), JSON_THROW_ON_ERROR);
+        $roundWire = json_decode($roundJson, true);
+        check((($roundWire['flags'] ?? 0) & 32768) === 32768 && ($roundWire['components'][0]['type'] ?? null) === 17, 'Game-switch round board must be a CV2 Container');
+        check(! str_contains($roundJson, '**Start:**') && ! str_contains($roundJson, 'Participating Players') && str_contains($roundJson, 'Fortress lobby'), 'The round card mixed a TDM round into Fortress Mode: '.$roundJson);
         // A fort slot kept down in an awake group is Off and its frozen players are not counted.
         $fortDown = $fort(false);
         $fortDown['regions'][0]['keep_down'] = true;

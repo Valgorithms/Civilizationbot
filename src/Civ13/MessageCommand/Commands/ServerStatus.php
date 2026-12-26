@@ -27,6 +27,6 @@ class ServerStatus extends Civ13MessageCommand
      */
     public function __invoke(Message $message, string $command, array $message_filtered): PromiseInterface
     {
-        return $message->reply($this->civ13->createServerstatusEmbed());
+        return $message->reply($this->civ13->createServerstatusCard());
     }
 }

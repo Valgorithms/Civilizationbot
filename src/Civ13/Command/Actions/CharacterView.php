@@ -50,15 +50,19 @@ final class CharacterView extends BaseAction
     private const SKILLS_SHOWN = 12;
     private \Closure $load;
     private ?WebProfiles $web;
+    private bool $hasLook;
+    private bool $hasWorld;
 
     /**
      * @param callable(string): (array{ckey: string, slots: array<int, array{summary: ?array, portraits: ?array, equipment?: ?array}>}|PromiseInterface) $load
      *        Characters for a Discord user ID, or a promise of them; throws or rejects with InvalidArgumentException carrying a message for the user.
      */
-    public function __construct(callable $load, ?WebProfiles $web = null)
+    public function __construct(callable $load, ?WebProfiles $web = null, bool $hasLook = false, bool $hasWorld = false)
     {
         $this->load = \Closure::fromCallable($load);
         $this->web = $web;
+        $this->hasLook = $hasLook;
+        $this->hasWorld = $hasWorld;
     }
 
     public function path(): array
@@ -111,7 +115,7 @@ final class CharacterView extends BaseAction
 
             $shown = $this->web?->shown($found['ckey']);
 
-            return self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE, $item, $shown, $notice);
+            return self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE, $item, $shown, $notice, $this->hasLook, $this->hasWorld);
         });
     }
 
@@ -137,7 +141,7 @@ final class CharacterView extends BaseAction
      * @return PromiseInterface<Reply>
      */
     /** @param ?list<int> $shown Slots shown on the civ13.com profile page, or null when this bot can't show any. */
-    public static function card(int $slot, array $slots, bool $controls, ?int $item = null, ?array $shown = null, ?string $notice = null): PromiseInterface
+    public static function card(int $slot, array $slots, bool $controls, ?int $item = null, ?array $shown = null, ?string $notice = null, bool $hasLook = false, bool $hasWorld = false): PromiseInterface
     {
         $facings = self::facings($slots[$slot] ?? []);
         $jobs = [];
@@ -164,8 +168,8 @@ final class CharacterView extends BaseAction
             });
         }
 
-        return $chain->then(function () use ($slot, $slots, $controls, $item, $shown, $notice, &$images) {
-            return self::build($slot, $slots, $controls, $images, $item, $shown, $notice);
+        return $chain->then(function () use ($slot, $slots, $controls, $item, $shown, $notice, $hasLook, $hasWorld, &$images) {
+            return self::build($slot, $slots, $controls, $images, $item, $shown, $notice, $hasLook, $hasWorld);
         });
     }
 
@@ -185,7 +189,7 @@ final class CharacterView extends BaseAction
      * @param array<string, string>                                  $images Drawn PNGs by file name.
      * @param ?int                                                   $item   The equipment entry being examined, if any.
      */
-    private static function build(int $slot, array $slots, bool $controls, array $images, ?int $item = null, ?array $shown = null, ?string $notice = null): Reply
+    private static function build(int $slot, array $slots, bool $controls, array $images, ?int $item = null, ?array $shown = null, ?string $notice = null, bool $hasLook = false, bool $hasWorld = false): Reply
     {
         $summary = $slots[$slot]['summary'] ?? [];
         $facings = self::facings($slots[$slot] ?? []);
@@ -306,6 +310,12 @@ final class CharacterView extends BaseAction
             $row = ActionRow::new()->addComponent(
                 Button::new(Button::STYLE_SECONDARY, CustomId::share($key, $item === null ? (string) $slot : "$slot-i$item"))->setLabel('Share in this channel')
             );
+            if ($hasLook && $slot >= 1 && $slot <= 4) {
+                $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::act(CharacterLook::KEY, (string) $slot))->setLabel('Look around'));
+            }
+            if ($hasWorld) {
+                $row->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::run(WorldOverview::KEY))->setLabel('World'));
+            }
             if ($shown !== null) {
                 $on = in_array($slot, $shown, true);
                 $row->addComponent(Button::new($on ? Button::STYLE_SUCCESS : Button::STYLE_SECONDARY, CustomId::act($key, "w$slot"))->setLabel($on ? 'Hide from website' : 'Show on website'));
