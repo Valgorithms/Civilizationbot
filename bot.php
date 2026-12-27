@@ -359,10 +359,15 @@ $options = [
         '2+' => '981963719804346418', // LowPopStart
         '15+' => '981963721817620511', // 15+ Popping
         '30+' => '981963696895062106', // 30+ Popping
-        /* Server pings (Deprecated) */
-        //'tdm' => '753768519203684445',
-        //'nomads' => '753768513671397427',
-        //'pers' => '753768492834095235',
+        /* Game Roles */
+        'TDM' => '753768519203684445',
+        'Nomads' => '753768513671397427',
+        'Persistence' => '1564841892145922120',
+        'Fortress' => '1583982461757554769',
+        'Hotel Delphine' => '1586544091028660326',
+        'Outbreak' => '1586544093276676136',
+        'Deep Crew' => '1586544095323754729',
+        'Kepler Station' => '1586544097584349336',
     ],
 ];
 $options['welcome_message'] = 'Welcome to the Civ13 Discord Server! Please read the rules and verify your account using the `/approveme` slash command (Civ13; leave the ckey empty to get a code you can enter in game with the **Verify Discord** verb in the OOC tab) or the `/verifyme` slash command (Civ14).'; // . ' Failure to verify in a timely manner will result in an automatic removal from the server.';
@@ -470,14 +475,15 @@ $civ13_server_settings = [ // Server specific settings, listed in the order in w
         'legacy_relay' => false,
         'basedir' => '/home/valithor/VPS/civ13-rp',
         'play' => ['url' => 'https://civ13.com/persistence/'], // Gaia gateway :1714 (docs/server-play-button.md)
+        'role_id' => '1564841892145922120',
         // Primary channels
         'discussion' => '799951945346711552',
-        'playercount' => '1090788345082298369',
+        'playercount' => '1564841220583460895',
         // Chat relay channels
-        'ooc' => '1139614228408455388',
-        'lobby' => '1139614248222343282',
-        'asay' => '1139614266299785278',
-        'ic' => '1139614281512529941',
+        'ooc' => '1564849101705842799',
+        'lobby' => '1564849103769309246',
+        'asay' => '1564849105572991029',
+        'ic' => '1564849108844544231',
         // Log channels
         'transit' => '1139614542700216420',
         'adminlog' => '1139614564577722448',
@@ -567,6 +573,12 @@ if (is_file($tdm_group)) {
             'shard_group' => array_merge($tdm_shard_group(basename($fortress_front['basedir'])), ['config' => $fortress_group]),
             'shard_of' => 'tdm',
             // Fortress chronicles and fortresses founded, woken and put to sleep; '' posts them in discussion.
+            'discussion' => '1586543951911854130',
+            'playercount' => '1586543188116504619',
+            'ooc' => '1586543954474569939',
+            'lobby' => '1586543956999675967',
+            'asay' => '1586543960237805719',
+            'ic' => '1586543962846662797',
             'fortress_chronicle' => '1583978109504458883',
         ]);
         unset($civ13_server_settings['fortress']['region_group'], $civ13_server_settings['fortress']['deploy'], $civ13_server_settings['fortress']['alternate_group'], $civ13_server_settings['fortress']['admin_file']);
