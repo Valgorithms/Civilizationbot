@@ -11,6 +11,8 @@ use Discord\Builders\Components\Separator;
 use Discord\Builders\Components\TextDisplay;
 use Discord\Builders\MessageBuilder;
 use Discord\Parts\Channel\Message\AllowedMentions;
+use Psr\Http\Message\ResponseInterface;
+use React\Http\Browser;
 use React\Promise\PromiseInterface;
 use React\Socket\Connector;
 
@@ -20,10 +22,13 @@ use function React\Promise\resolve;
  * Keeps Discord player-count status channels and live Components V2 status cards updated for
  * extra/beside servers that are not full GameServer instances (for example Aurora's Fortress Mode,
  * Hotel Delphine, Outbreak, Deep Crew shard groups, and single-world BYOND Topic servers such as
- * Kepler Station).
+ * Kepler Station, and the Magic card game server, which answers over loopback HTTP).
  */
 final class StatusChannelWatcher
 {
+    /** How the card game server's ids for its computer opponent begin: it is no player. */
+    private const CARD_SERVER_COMPUTER = 'practice-bot';
+
     /** @var array<int, array<string, mixed>> */
     private array $targets;
     /**
@@ -57,19 +62,23 @@ final class StatusChannelWatcher
     private ?\Closure $reader;
     /** @var ?\Closure(string, int): PromiseInterface */
     private ?\Closure $topicProbe;
+    /** @var ?\Closure(string, int): PromiseInterface */
+    private ?\Closure $cardServerProbe;
 
     /**
      * @param list<array<string, mixed>> $targets
      * @param ?\Closure(): float $clock
      * @param ?\Closure(string): (string|false|null) $reader
      * @param ?\Closure(string, int): PromiseInterface $topicProbe Returns PromiseInterface<array<string, mixed>|int|null> (status array or player count, or null when offline).
+     * @param ?\Closure(string, int): PromiseInterface $cardServerProbe The same for card_server targets.
      */
-    public function __construct(array $targets, ?\Closure $clock = null, ?\Closure $reader = null, ?\Closure $topicProbe = null)
+    public function __construct(array $targets, ?\Closure $clock = null, ?\Closure $reader = null, ?\Closure $topicProbe = null, ?\Closure $cardServerProbe = null)
     {
         $this->targets = array_values($targets);
         $this->clock = $clock;
         $this->reader = $reader;
         $this->topicProbe = $topicProbe;
+        $this->cardServerProbe = $cardServerProbe;
     }
 
     /** Attach passive heartbeat polling (15s), channel renames (30s initial + 600s), and live CV2 status cards (30s initial + 60s). */
@@ -78,7 +87,13 @@ final class StatusChannelWatcher
         if ($targets === []) {
             return null;
         }
-        $watcher = new self($targets, null, null, static fn (string $host, int $port): PromiseInterface => self::probeByondTopicAsync($civ13->loop, $host, $port));
+        $watcher = new self(
+            $targets,
+            null,
+            null,
+            static fn (string $host, int $port): PromiseInterface => self::probeByondTopicAsync($civ13->loop, $host, $port),
+            static fn (string $host, int $port): PromiseInterface => self::probeCardServerAsync($civ13->loop, $host, $port),
+        );
         $watcher->pollHeartbeats();
         $civ13->loop->addPeriodicTimer(15, static function () use ($watcher): void {
             $watcher->pollHeartbeats();
@@ -173,13 +188,8 @@ final class StatusChannelWatcher
                 }
                 continue;
             }
-            if (is_array($target['byond_topic'] ?? null) && $this->topicProbe !== null) {
-                $host = (string) ($target['byond_topic']['host'] ?? '127.0.0.1');
-                $port = (int) ($target['byond_topic']['port'] ?? 0);
-                if ($port < 1 || $port > 65535) {
-                    continue;
-                }
-                ($this->topicProbe)($host, $port)->then(static function (int|array|null $status) use ($channel, $rename): void {
+            if (($probe = $this->probeFor($target)) !== null) {
+                $probe()->then(static function (int|array|null $status) use ($channel, $rename): void {
                     $players = is_array($status) ? ($status['players'] ?? null) : $status;
                     $label = is_int($players) ? (string) max(0, $players) : PlayercountChannel::OFFLINE;
                     if (($newName = PlayercountChannel::rename($channel->name, $label)) !== null) {
@@ -188,6 +198,26 @@ final class StatusChannelWatcher
                 });
             }
         }
+    }
+
+    /**
+     * The status question for a target that is asked over the network, or null when it has none.
+     *
+     * @param array<string, mixed> $target
+     */
+    private function probeFor(array $target): ?\Closure
+    {
+        foreach (['byond_topic' => $this->topicProbe, 'card_server' => $this->cardServerProbe] as $source => $probe) {
+            if ($probe === null || ! is_array($target[$source] ?? null)) {
+                continue;
+            }
+            $host = (string) ($target[$source]['host'] ?? '127.0.0.1');
+            $port = (int) ($target[$source]['port'] ?? 0);
+
+            return $port < 1 || $port > 65535 ? null : static fn () => $probe($host, $port);
+        }
+
+        return null;
     }
 
     /**
@@ -224,14 +254,9 @@ final class StatusChannelWatcher
                 $this->upsertStatusCard($channel, $channelId, $builder, $loadMessageId, $saveMessageId, $onError);
                 continue;
             }
-            if (is_array($target['byond_topic'] ?? null) && $this->topicProbe !== null) {
-                $host = (string) ($target['byond_topic']['host'] ?? '127.0.0.1');
-                $port = (int) ($target['byond_topic']['port'] ?? 0);
-                if ($port < 1 || $port > 65535) {
-                    continue;
-                }
+            if (($probe = $this->probeFor($target)) !== null) {
                 $this->cardUpdateInFlight[$channelId] = true;
-                ($this->topicProbe)($host, $port)->then(
+                $probe()->then(
                     function (int|array|null $status) use ($target, $channel, $channelId, $loadMessageId, $saveMessageId, $onError): void {
                         unset($this->cardUpdateInFlight[$channelId]);
                         $builder = $this->createStatusMessageBuilder($target, $channel->name, $status);
@@ -428,6 +453,50 @@ final class StatusChannelWatcher
         $status = self::parseByondTopicStatus($raw);
 
         return $status === null ? null : $status['players'];
+    }
+
+    /**
+     * Count the people and games in the card game server's list of matches, or null if it isn't one.
+     * Names and ids in the list are only counted, never kept.
+     *
+     * @return ?array{players: int, games: int, waiting: int}
+     */
+    public static function parseCardServerMatches(?string $raw): ?array
+    {
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        if (! is_array($data) || ($data['ok'] ?? null) !== true || ! is_array($data['matches'] ?? null)) {
+            return null;
+        }
+        $people = [];
+        $games = $waiting = 0;
+        foreach ($data['matches'] as $match) {
+            if (! is_array($match)) {
+                continue;
+            }
+            ($match['stage'] ?? null) === 'waiting' ? $waiting++ : $games++;
+            foreach (is_array($match['players'] ?? null) ? $match['players'] : [] as $player) {
+                $id = is_array($player) ? ($player['id'] ?? null) : null;
+                if (is_string($id) && $id !== '' && ! str_starts_with($id, self::CARD_SERVER_COMPUTER)) {
+                    $people[strtolower($id)] = true;
+                }
+            }
+        }
+
+        return ['players' => count($people), 'games' => $games, 'waiting' => $waiting];
+    }
+
+    /** Ask the card game server on this machine for its matches. The list needs no token. */
+    private static function probeCardServerAsync(\React\EventLoop\LoopInterface $loop, string $host, int $port, float $timeout = 3.0): PromiseInterface
+    {
+        $browser = (new Browser(new Connector(['tcp' => true, 'tls' => false, 'unix' => false, 'dns' => false, 'timeout' => $timeout], $loop), $loop))
+            ->withTimeout($timeout)
+            ->withFollowRedirects(false)
+            ->withResponseBuffer(1048576);
+
+        return $browser->get("http://{$host}:{$port}/api/v1/matches")->then(
+            static fn (ResponseInterface $response): ?array => $response->getStatusCode() === 200 ? self::parseCardServerMatches((string) $response->getBody()) : null,
+            static fn (\Throwable $e): ?array => null,
+        );
     }
 
     /** Non-blocking BYOND Topic "?status" probe via React\Socket\Connector. */
@@ -688,6 +757,12 @@ final class StatusChannelWatcher
                 if ($gameStateLabel !== null) {
                     $details[] = "**State:** {$gameStateLabel}";
                 }
+            }
+            if (is_int($status['games'] ?? null)) {
+                $details[] = "**Games:** {$status['games']}";
+            }
+            if (is_int($status['waiting'] ?? null) && $status['waiting'] > 0) {
+                $details[] = "**Waiting for an opponent:** {$status['waiting']}";
             }
             if (is_string($status['security_level'] ?? null) && $status['security_level'] !== '') {
                 $details[] = '**Security:** '.ucfirst($status['security_level']);

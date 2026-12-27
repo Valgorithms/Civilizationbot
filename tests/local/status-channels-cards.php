@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Offline Components V2 status card & message persistence contract test for StatusChannelWatcher.
 // Uses explicit DiscordPHP dependencies via autoloader with temporary files and fake Discord channels.
-// Never loads .env, connects to Discord, or opens network sockets.
+// Never loads .env or connects to Discord. Its only socket is a stand-in card game server on 127.0.0.1.
 $loader = require ($argv[1] ?? __DIR__.'/../../vendor/autoload.php');
 $loader->addPsr4('Civ13\\', __DIR__.'/../../src/Civ13/', true);
 
@@ -316,6 +316,46 @@ try {
     $watcher->pollHeartbeats();
     $watcher->updateStatusCards($getChannel, $loadId, $saveId, $onError);
     cardCheck($channels['1586543190067118204']->sends === 2 && $savedIds['1586543190067118204'] !== $deletedId, 'Missing message must re-send and persist new ID');
+
+    // The card game server's card, from its real answer over loopback HTTP; then the same after it stops.
+    $loop = React\EventLoop\Loop::get();
+    $socket = new React\Socket\SocketServer('127.0.0.1:0', [], $loop);
+    $answer = json_encode(['ok' => true, 'matches' => [
+        ['stage' => 'waiting', 'players' => [['id' => 'dana', 'name' => 'Dana']]],
+        ['stage' => 'main', 'practice' => true, 'players' => [['id' => 'erin', 'name' => 'Erin'], ['id' => 'practice-bot', 'name' => 'Practice Bot']]],
+    ]]);
+    $asked = [];
+    (new React\Http\HttpServer($loop, static function ($request) use ($answer, &$asked) {
+        $asked[] = $request->getMethod().' '.$request->getUri()->getPath();
+
+        return new React\Http\Message\Response(200, ['Content-Type' => 'application/json'], $answer);
+    }))->listen($socket);
+    $cardPort = (int) parse_url((string) $socket->getAddress(), PHP_URL_PORT);
+    $ask = new ReflectionMethod(StatusChannelWatcher::class, 'probeCardServerAsync');
+    $wait = static function (PromiseInterface $promise) use ($loop): mixed {
+        $result = 'no answer';
+        $promise->then(static function (mixed $value) use (&$result, $loop): void {
+            $result = $value;
+            $loop->stop();
+        });
+        $guard = $loop->addTimer(10, static fn () => $loop->stop());
+        $loop->run();
+        $loop->cancelTimer($guard);
+
+        return $result;
+    };
+    $cardStatus = $wait($ask->invoke(null, $loop, '127.0.0.1', $cardPort));
+    cardCheck($cardStatus === ['players' => 2, 'games' => 1, 'waiting' => 1], 'Card server answer must be counted: '.json_encode($cardStatus));
+    cardCheck($asked === ['GET /api/v1/matches'], 'Card server must only be asked for its matches');
+    $cardTarget = ['channel' => '1586891906141397185', 'card_server' => ['host' => '127.0.0.1', 'port' => $cardPort], 'name' => 'MTG'];
+    $cardJson = json_encode($watcher->createStatusMessageBuilder($cardTarget, 'mtg-2', $cardStatus), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    cardCheck(str_contains($cardJson, '## MTG') && str_contains($cardJson, '🟢 **Online**') && str_contains($cardJson, 'Online Players (2)'), 'MTG card must show Online with its players');
+    cardCheck(str_contains($cardJson, '**Games:** 1') && str_contains($cardJson, '**Waiting for an opponent:** 1'), 'MTG card must show games and open tables');
+    cardCheck(! str_contains($cardJson, 'Dana') && ! str_contains($cardJson, 'erin'), 'MTG card must not name players');
+    $socket->close();
+    cardCheck($wait($ask->invoke(null, $loop, '127.0.0.1', $cardPort)) === null, 'A stopped card server must read as offline');
+    $cardJson = json_encode($watcher->createStatusMessageBuilder($cardTarget, 'mtg-offline', null), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    cardCheck(str_contains($cardJson, '⚫ **Offline**'), 'MTG card must show Offline when the server is stopped');
 
     // 6. Send failure reports error and retries cleanly on next tick.
     $failChannel = new FakeStatusChannel('1586543199999999999', 'retry-0');
