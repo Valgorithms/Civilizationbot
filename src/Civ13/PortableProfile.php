@@ -170,6 +170,10 @@ final class PortableProfile
             if (!is_array($entry)) {
                 throw new \InvalidArgumentException('Each status_channels entry must be an object');
             }
+            $allowedKeys = ['channel', 'region_group', 'byond_topic', 'name', 'host', 'play'];
+            if (array_diff(array_keys($entry), $allowedKeys) !== []) {
+                throw new \InvalidArgumentException('status_channels entry contains unsupported fields');
+            }
             $channel = $entry['channel'] ?? null;
             if (!is_string($channel) || preg_match('/^[0-9]{17,20}$/D', $channel) !== 1) {
                 throw new \InvalidArgumentException('status_channels entry requires an explicit Discord channel ID');
@@ -179,19 +183,39 @@ final class PortableProfile
             if ($hasGroup === $hasTopic) {
                 throw new \InvalidArgumentException('status_channels entry requires exactly one of region_group or byond_topic');
             }
+            $item = ['channel' => $channel];
             if ($hasGroup) {
                 if (!self::absoluteAdminFile($entry['region_group'])) {
                     throw new \InvalidArgumentException('status_channels region_group must be an explicit absolute path');
                 }
-                $clean[] = ['channel' => $channel, 'region_group' => $entry['region_group']];
-                continue;
+                $item['region_group'] = $entry['region_group'];
+            } else {
+                $topic = $entry['byond_topic'];
+                if (!is_array($topic) || ($topic['host'] ?? null) !== '127.0.0.1'
+                    || !is_int($topic['port'] ?? null) || $topic['port'] < 1 || $topic['port'] > 65535) {
+                    throw new \InvalidArgumentException('status_channels byond_topic requires loopback host 127.0.0.1 and valid port');
+                }
+                $item['byond_topic'] = ['host' => '127.0.0.1', 'port' => $topic['port']];
             }
-            $topic = $entry['byond_topic'];
-            if (!is_array($topic) || ($topic['host'] ?? null) !== '127.0.0.1'
-                || !is_int($topic['port'] ?? null) || $topic['port'] < 1 || $topic['port'] > 65535) {
-                throw new \InvalidArgumentException('status_channels byond_topic requires loopback host 127.0.0.1 and valid port');
+            foreach (['name' => 80, 'host' => 120] as $field => $maxLen) {
+                if (array_key_exists($field, $entry)) {
+                    $val = $entry[$field];
+                    if (!is_string($val) || trim($val) === '' || strlen($val) > $maxLen || preg_match('/[\x00-\x1F\x7F]/', $val) === 1) {
+                        throw new \InvalidArgumentException("status_channels {$field} must be a non-empty single-line string");
+                    }
+                    $item[$field] = trim($val);
+                }
             }
-            $clean[] = ['channel' => $channel, 'byond_topic' => ['host' => '127.0.0.1', 'port' => $topic['port']]];
+            if (array_key_exists('play', $entry)) {
+                if (!class_exists(ServerPlayLink::class)) {
+                    require_once __DIR__.'/ServerPlayLink.php';
+                }
+                $link = ServerPlayLink::fromConfig($entry['play'], $channel, 'byond');
+                if ($link !== null) {
+                    $item['play'] = ['url' => $link->url];
+                }
+            }
+            $clean[] = $item;
         }
         return $clean;
     }
