@@ -449,7 +449,10 @@ class HttpServiceManager
         if (!is_string($data['round'] ?? null) || !preg_match('/^[A-Za-z0-9_-]{1,80}$/D', $data['round'])) {
             return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
         }
-        if (!isset($gameserver->discussion) || !$channel = $this->discord->getChannel($gameserver->discussion)) {
+        $channelId = isset($gameserver->lobby) && $gameserver->lobby !== ''
+            ? $gameserver->lobby
+            : ($gameserver->discussion ?? '');
+        if ($channelId === '' || !$channel = $this->discord->getChannel($channelId)) {
             return new HttpResponse(HttpResponse::STATUS_SERVICE_UNAVAILABLE);
         }
         try { $gameserver->logNewRound($data['round'], '['.date('H:i:s').']'); }

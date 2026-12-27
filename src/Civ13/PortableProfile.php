@@ -146,8 +146,54 @@ final class PortableProfile
         // Admin-file authority is opt-in here, never inherited through ambient options.
         $options['admin_file_sync'] = self::adminFileSyncOptions($profile, $options);
         $options['access_file_sync'] = self::accessFileSyncOptions($profile, $options);
+        $options['status_channels'] = self::statusChannelOptions($options);
         $options['webserver_url'] = '127.0.0.1';
         return $options;
+    }
+
+    /**
+     * Validate optional extra status channels (beside shard groups or loopback BYOND Topic servers).
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function statusChannelOptions(array $options): array
+    {
+        if (!array_key_exists('status_channels', $options)) {
+            return [];
+        }
+        $raw = $options['status_channels'];
+        if (!is_array($raw) || count($raw) > 32) {
+            throw new \InvalidArgumentException('status_channels must be an array of at most 32 entries');
+        }
+        $clean = [];
+        foreach ($raw as $entry) {
+            if (!is_array($entry)) {
+                throw new \InvalidArgumentException('Each status_channels entry must be an object');
+            }
+            $channel = $entry['channel'] ?? null;
+            if (!is_string($channel) || preg_match('/^[0-9]{17,20}$/D', $channel) !== 1) {
+                throw new \InvalidArgumentException('status_channels entry requires an explicit Discord channel ID');
+            }
+            $hasGroup = array_key_exists('region_group', $entry);
+            $hasTopic = array_key_exists('byond_topic', $entry);
+            if ($hasGroup === $hasTopic) {
+                throw new \InvalidArgumentException('status_channels entry requires exactly one of region_group or byond_topic');
+            }
+            if ($hasGroup) {
+                if (!self::absoluteAdminFile($entry['region_group'])) {
+                    throw new \InvalidArgumentException('status_channels region_group must be an explicit absolute path');
+                }
+                $clean[] = ['channel' => $channel, 'region_group' => $entry['region_group']];
+                continue;
+            }
+            $topic = $entry['byond_topic'];
+            if (!is_array($topic) || ($topic['host'] ?? null) !== '127.0.0.1'
+                || !is_int($topic['port'] ?? null) || $topic['port'] < 1 || $topic['port'] > 65535) {
+                throw new \InvalidArgumentException('status_channels byond_topic requires loopback host 127.0.0.1 and valid port');
+            }
+            $clean[] = ['channel' => $channel, 'byond_topic' => ['host' => '127.0.0.1', 'port' => $topic['port']]];
+        }
+        return $clean;
     }
 
     /** Existing HTTP is preview-only. HTTPS must be explicitly selected, never guessed or probed. */

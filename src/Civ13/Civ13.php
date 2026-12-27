@@ -467,7 +467,8 @@ class Civ13
         $this->messageServiceManager = new MessageServiceManager($this);
         $adminSync = $options['admin_file_sync'];
         $accessSync = $options['access_file_sync'];
-        $this->discord->on('init', function (Discord $discord) use ($adminSync, $accessSync) {
+        $statusChannels = $options['status_channels'];
+        $this->discord->on('init', function (Discord $discord) use ($adminSync, $accessSync, $statusChannels) {
             $this->ready = true;
             $this->resolveRoleIds(); // before anything copies role_ids (admin and access sync)
             // Verifier's earlier init listener has assigned the read-only verifier by now.
@@ -481,6 +482,7 @@ class Civ13
                 }
             }
             $this->initializeAccessFileSync($accessSync);
+            StatusChannelWatcher::attach($this, $statusChannels);
             $this->logger->info("Logged in as {$this->discord->username} {$this->discord->user}");
             $this->logger->info('------');
             //$this->commandServiceManager = new CommandServiceManager($this->discord, $this->httpServiceManager, $this->messageServiceManager, $this);
@@ -551,6 +553,7 @@ class Civ13
                 'calendar_sync',
                 'game_ready_events',
                 'launcher_directory_status_targets',
+                'status_channels',
                 'social_lobbies',
                 'ic_badwords',
                 'minimum_age',
@@ -603,6 +606,7 @@ class Civ13
                 'calendar_sync' => ['enabled' => false],
                 'game_ready_events' => ['enabled' => false],
                 'launcher_directory_status_targets' => [],
+                'status_channels' => [],
                 'social_lobbies' => [],
                 'ic_badwords' => [],
                 'legacy' => true,
@@ -659,6 +663,7 @@ class Civ13
             ->setAllowedTypes('launcher_directory', 'array')
             ->setAllowedTypes('calendar_sync', 'array')
             ->setAllowedTypes('launcher_directory_status_targets', 'array')
+            ->setAllowedTypes('status_channels', 'array')
             ->setAllowedTypes('ic_badwords', 'array')
             ->setAllowedTypes('legacy', 'bool')
             ->setAllowedTypes('moderate', 'bool')
