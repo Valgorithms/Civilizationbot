@@ -11,12 +11,14 @@ on:
       - 'src/Civ13/RoundStartTimestamp.php'
       - 'src/Civ13/ServerHeartbeat.php'
       - 'src/Civ13/PlayercountChannel.php'
+      - 'src/Civ13/StatusChannelWatcher.php'
       - 'src/Civ13/GameGroupSwitch.php'
       - 'src/Civ13/PortableProfile.php'
       - 'src/Civ13/RegionRoster.php'
       - 'src/Civ13/TownListing.php'
       - 'tests/local/town-listing.php'
       - 'tests/local/heartbeat*.php'
+      - 'tests/local/status-channels*.php'
       - 'src/Civ13/RegionApprovedList.php'
       - 'src/Civ13/Verifier.php'
       - 'tests/local/region-approved-list.php'
@@ -69,3 +71,6 @@ jobs:
       - run: php tests/local/karma-snapshot.php
       - run: php -l src/Civ13/ServerPlayLink.php
       - run: php tests/local/play-link.php
+      - run: php -l src/Civ13/StatusChannelWatcher.php
+      - run: php tests/local/status-channels.php
+      - run: php tests/local/status-channels-cards.php

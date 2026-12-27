@@ -45,9 +45,35 @@ $packet = StatusChannelWatcher::encodeByondTopic('?status');
 check(str_starts_with($packet, "\x00\x83"), 'BYOND Topic header must start with 0x00 0x83');
 check(str_ends_with($packet, "?status\x00"), 'BYOND Topic packet must end with null-terminated query');
 
-$payload = "version=%2ftg%2fStation+13&mode=extended&players=7&map_name=Romulus+Facility\x00";
+$payload = "version=%2ftg%2fStation+13&mode=extended&players=7&map_name=Romulus+Facility&round_id=42&round_duration=4500&security_level=blue&gamestate=3&map_age=Nominal+%28100%2F100%29&enter=1&host=Kepler+Host\x00";
 $rawResp = "\x00\x83".pack('n', strlen($payload) + 1)."\x06".$payload;
 check(StatusChannelWatcher::parseByondTopicPlayers($rawResp) === 7, 'Must parse players=7 from TG ?status response');
+$parsedTopic = StatusChannelWatcher::parseByondTopicStatus($rawResp);
+check($parsedTopic !== null && $parsedTopic['players'] === 7, 'Must parse structured BYOND Topic status');
+check($parsedTopic['map_name'] === 'Romulus Facility', 'Must decode map_name from Topic response');
+check($parsedTopic['mode'] === 'extended', 'Must decode mode from Topic response');
+check($parsedTopic['round_id'] === '42', 'Must decode round_id from Topic response');
+check($parsedTopic['round_duration'] === 4500, 'Must decode round_duration from Topic response');
+check($parsedTopic['security_level'] === 'blue', 'Must decode security_level from Topic response');
+check($parsedTopic['gamestate'] === 3, 'Must decode gamestate from Topic response');
+check($parsedTopic['map_age'] === 'Nominal (100/100)', 'Must decode map_age from Topic response');
+check($parsedTopic['enter'] === true, 'Must decode enter flag from Topic response');
+check($parsedTopic['host'] === 'Kepler Host', 'Must decode host from Topic response');
+
+// 1b. Civ13/PS13 serverdata ckey_list (& and , delimiters) & named fields
+check(
+    StatusChannelWatcher::parseServerdataPlayers('<b>Server Status</b>: Online;ckey_list=Alice&bob&alice;realtime=100;') === ['alice', 'bob'],
+    'Must split &-delimited ckey_list and deduplicate'
+);
+check(
+    StatusChannelWatcher::parseServerdataPlayers('<b>Server Status</b>: Online;ckey_list=alice,bob&carol;realtime=100;') === ['alice', 'bob', 'carol'],
+    'Must split both , and & ckey_list delimiters'
+);
+$hotelFields = StatusChannelWatcher::parseServerdataFields(
+    '<b>Server Status</b>: Online;<b>Address</b>: byond://127.0.0.1:2021;<b>Map</b>: Hotel Delphine;<b>Gamemode</b>: Hotel Delphine;<b>Players</b>: 0;realtime=1000;round_timer=01:15;map=Hotel Delphine;epoch=1713;season=Spring;ckey_list=;allow_vote_restart=1;<b>Joining</b>: Opens at round start;towns=;'
+);
+check($hotelFields['map'] === 'Hotel Delphine' && $hotelFields['epoch'] === '1713' && $hotelFields['season'] === 'Spring', 'Must extract map/epoch/season from serverdata');
+check($hotelFields['round_timer'] === '01:15' && $hotelFields['joining'] === 'Opens at round start', 'Must extract round_timer and Joining status');
 
 $zeroPayload = "version=%2ftg%2fStation+13&players=0\x00";
 $zeroResp = "\x00\x83".pack('n', strlen($zeroPayload) + 1)."\x06".$zeroPayload;
@@ -144,8 +170,8 @@ try {
             'channel_ids' => [],
             'role_ids' => [],
             'status_channels' => [
-                ['channel' => '1586543188116504619', 'region_group' => $fortGroup],
-                ['channel' => '1586543195129647114', 'byond_topic' => ['host' => '127.0.0.1', 'port' => 1925]],
+                ['channel' => '1586543188116504619', 'region_group' => $fortGroup, 'name' => 'Fortress Mode', 'host' => 'Aurora', 'play' => ['url' => 'https://civ13.com/fortress/']],
+                ['channel' => '1586543195129647114', 'byond_topic' => ['host' => '127.0.0.1', 'port' => 1925], 'name' => 'Kepler Station'],
             ],
         ],
         'servers' => [
@@ -161,6 +187,9 @@ try {
     $loaded = PortableProfile::load($pFile);
     $opts = PortableProfile::runtimeOptions($loaded);
     check(count($opts['status_channels']) === 2, 'Valid status_channels must survive runtimeOptions');
+    check(($opts['status_channels'][0]['name'] ?? null) === 'Fortress Mode', 'Optional name must survive runtimeOptions');
+    check(($opts['status_channels'][0]['host'] ?? null) === 'Aurora', 'Optional host must survive runtimeOptions');
+    check(($opts['status_channels'][0]['play']['url'] ?? null) === 'https://civ13.com/fortress/', 'Optional play URL must survive runtimeOptions');
 
     // Negative controls
     $badCases = [
@@ -170,6 +199,9 @@ try {
         'both sources' => [['channel' => '1586543188116504619', 'region_group' => $fortGroup, 'byond_topic' => ['host' => '127.0.0.1', 'port' => 1925]]],
         'neither source' => [['channel' => '1586543188116504619']],
         'relative region_group' => [['channel' => '1586543188116504619', 'region_group' => 'relative/fortress.json']],
+        'unknown field' => [['channel' => '1586543188116504619', 'region_group' => $fortGroup, 'bogus' => true]],
+        'non-https play URL' => [['channel' => '1586543188116504619', 'region_group' => $fortGroup, 'play' => ['url' => 'http://civ13.com/fortress/']]],
+        'multiline name' => [['channel' => '1586543188116504619', 'region_group' => $fortGroup, 'name' => "Hotel\nDelphine"]],
     ];
     foreach ($badCases as $label => $badList) {
         $bad = $baseProfile;
