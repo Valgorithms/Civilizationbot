@@ -157,6 +157,36 @@ try {
     check(!isset($renames['1586543192176852992']), 'Unchanged outbreak-offline must not rename again');
     check(($renames['1586543195129647114'] ?? null) === 'kepler-offline', 'Offline Kepler must rename to kepler-offline');
 
+    // The card game server: people are counted once, its computer opponent never.
+    $matches = json_encode(['ok' => true, 'matches' => [
+        ['stage' => 'waiting', 'players' => [['id' => 'Alice']]],
+        ['stage' => 'main', 'practice' => true, 'players' => [['id' => 'alice'], ['id' => 'practice-bot']]],
+        ['stage' => 'main', 'practice' => false, 'players' => [['id' => 'bob'], ['id' => 'carol']]],
+    ]]);
+    check(StatusChannelWatcher::parseCardServerMatches($matches) === ['players' => 3, 'games' => 2, 'waiting' => 1], 'Must count distinct people, games and open tables');
+    check(StatusChannelWatcher::parseCardServerMatches('{"ok":true,"matches":[]}') === ['players' => 0, 'games' => 0, 'waiting' => 0], 'An idle card server has no players');
+    foreach ([null, '', 'not json', '[]', '{"ok":false,"matches":[]}', '{"ok":true}'] as $bad) {
+        check(StatusChannelWatcher::parseCardServerMatches($bad) === null, 'Anything but a list of matches is no answer');
+    }
+    $cardStatus = StatusChannelWatcher::parseCardServerMatches($matches);
+    $cardChannel = (object) ['id' => '1586891906141397185', 'name' => 'mtg-offline'];
+    $cardWatcher = new StatusChannelWatcher(
+        [['channel' => '1586891906141397185', 'card_server' => ['host' => '127.0.0.1', 'port' => 45304]]],
+        null,
+        null,
+        static fn () => throw new RuntimeException('A card server must not get a BYOND question'),
+        static function (string $host, int $port) use (&$cardStatus): SyncPromise {
+            check($host === '127.0.0.1' && $port === 45304, 'Unexpected card server address');
+            return new SyncPromise($cardStatus);
+        }
+    );
+    $renameCard = static function (object $channel, string $name): void { $channel->name = $name; };
+    $cardWatcher->updateChannels(static fn () => $cardChannel, $renameCard);
+    check($cardChannel->name === 'mtg-3', 'A card server with 3 people must rename to mtg-3');
+    $cardStatus = null;
+    $cardWatcher->updateChannels(static fn () => $cardChannel, $renameCard);
+    check($cardChannel->name === 'mtg-offline', 'A silent card server must rename to mtg-offline');
+
     // 3. PortableProfile status_channels validation
     file_put_contents($root.'/separate.env', 'TOKEN=synthetic');
     $baseProfile = [
@@ -172,6 +202,7 @@ try {
             'status_channels' => [
                 ['channel' => '1586543188116504619', 'region_group' => $fortGroup, 'name' => 'Fortress Mode', 'host' => 'Aurora', 'play' => ['url' => 'https://civ13.com/fortress/']],
                 ['channel' => '1586543195129647114', 'byond_topic' => ['host' => '127.0.0.1', 'port' => 1925], 'name' => 'Kepler Station'],
+                ['channel' => '1586891906141397185', 'card_server' => ['host' => '127.0.0.1', 'port' => 45304], 'name' => 'MTG'],
             ],
         ],
         'servers' => [
@@ -186,14 +217,18 @@ try {
     file_put_contents($pFile, json_encode($baseProfile));
     $loaded = PortableProfile::load($pFile);
     $opts = PortableProfile::runtimeOptions($loaded);
-    check(count($opts['status_channels']) === 2, 'Valid status_channels must survive runtimeOptions');
+    check(count($opts['status_channels']) === 3, 'Valid status_channels must survive runtimeOptions');
     check(($opts['status_channels'][0]['name'] ?? null) === 'Fortress Mode', 'Optional name must survive runtimeOptions');
     check(($opts['status_channels'][0]['host'] ?? null) === 'Aurora', 'Optional host must survive runtimeOptions');
     check(($opts['status_channels'][0]['play']['url'] ?? null) === 'https://civ13.com/fortress/', 'Optional play URL must survive runtimeOptions');
 
+    check(($opts['status_channels'][2]['card_server'] ?? null) === ['host' => '127.0.0.1', 'port' => 45304], 'card_server must survive runtimeOptions');
+
     // Negative controls
     $badCases = [
         'non-loopback byond_topic' => [['channel' => '1586543195129647114', 'byond_topic' => ['host' => 'civ13.com', 'port' => 1925]]],
+        'non-loopback card_server' => [['channel' => '1586891906141397185', 'card_server' => ['host' => 'civ13.com', 'port' => 45304]]],
+        'card_server beside byond_topic' => [['channel' => '1586891906141397185', 'card_server' => ['host' => '127.0.0.1', 'port' => 45304], 'byond_topic' => ['host' => '127.0.0.1', 'port' => 1925]]],
         'invalid port' => [['channel' => '1586543195129647114', 'byond_topic' => ['host' => '127.0.0.1', 'port' => 70000]]],
         'bad snowflake' => [['channel' => 'not-a-channel', 'region_group' => $fortGroup]],
         'both sources' => [['channel' => '1586543188116504619', 'region_group' => $fortGroup, 'byond_topic' => ['host' => '127.0.0.1', 'port' => 1925]]],

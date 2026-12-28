@@ -152,7 +152,7 @@ final class PortableProfile
     }
 
     /**
-     * Validate optional extra status channels (beside shard groups or loopback BYOND Topic servers).
+     * Validate optional extra status channels (beside shard groups, loopback BYOND Topic servers or the loopback card game server).
      *
      * @return list<array<string, mixed>>
      */
@@ -170,7 +170,7 @@ final class PortableProfile
             if (!is_array($entry)) {
                 throw new \InvalidArgumentException('Each status_channels entry must be an object');
             }
-            $allowedKeys = ['channel', 'region_group', 'byond_topic', 'name', 'host', 'play'];
+            $allowedKeys = ['channel', 'region_group', 'byond_topic', 'card_server', 'name', 'host', 'play'];
             if (array_diff(array_keys($entry), $allowedKeys) !== []) {
                 throw new \InvalidArgumentException('status_channels entry contains unsupported fields');
             }
@@ -178,24 +178,24 @@ final class PortableProfile
             if (!is_string($channel) || preg_match('/^[0-9]{17,20}$/D', $channel) !== 1) {
                 throw new \InvalidArgumentException('status_channels entry requires an explicit Discord channel ID');
             }
-            $hasGroup = array_key_exists('region_group', $entry);
-            $hasTopic = array_key_exists('byond_topic', $entry);
-            if ($hasGroup === $hasTopic) {
-                throw new \InvalidArgumentException('status_channels entry requires exactly one of region_group or byond_topic');
+            $sources = array_values(array_intersect(['region_group', 'byond_topic', 'card_server'], array_keys($entry)));
+            if (count($sources) !== 1) {
+                throw new \InvalidArgumentException('status_channels entry requires exactly one of region_group, byond_topic or card_server');
             }
+            $source = $sources[0];
             $item = ['channel' => $channel];
-            if ($hasGroup) {
+            if ($source === 'region_group') {
                 if (!self::absoluteAdminFile($entry['region_group'])) {
                     throw new \InvalidArgumentException('status_channels region_group must be an explicit absolute path');
                 }
                 $item['region_group'] = $entry['region_group'];
             } else {
-                $topic = $entry['byond_topic'];
-                if (!is_array($topic) || ($topic['host'] ?? null) !== '127.0.0.1'
-                    || !is_int($topic['port'] ?? null) || $topic['port'] < 1 || $topic['port'] > 65535) {
-                    throw new \InvalidArgumentException('status_channels byond_topic requires loopback host 127.0.0.1 and valid port');
+                $address = $entry[$source];
+                if (!is_array($address) || ($address['host'] ?? null) !== '127.0.0.1'
+                    || !is_int($address['port'] ?? null) || $address['port'] < 1 || $address['port'] > 65535) {
+                    throw new \InvalidArgumentException("status_channels {$source} requires loopback host 127.0.0.1 and valid port");
                 }
-                $item['byond_topic'] = ['host' => '127.0.0.1', 'port' => $topic['port']];
+                $item[$source] = ['host' => '127.0.0.1', 'port' => $address['port']];
             }
             foreach (['name' => 80, 'host' => 120] as $field => $maxLen) {
                 if (array_key_exists($field, $entry)) {

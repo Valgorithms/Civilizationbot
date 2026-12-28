@@ -368,6 +368,8 @@ $options = [
         'Outbreak' => '1586544093276676136',
         'Deep Crew' => '1586544095323754729',
         'Kepler Station' => '1586544097584349336',
+        'Sol Zero' => '1586889023253905551',
+        'MTG' => '1586889173351010487',
     ],
 ];
 $options['welcome_message'] = 'Welcome to the Civ13 Discord Server! Please read the rules and verify your account using the `/approveme` slash command (Civ13; leave the ckey empty to get a code you can enter in game with the **Verify Discord** verb in the OOC tab) or the `/verifyme` slash command (Civ14).'; // . ' Failure to verify in a timely manner will result in an automatic removal from the server.';
