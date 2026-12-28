@@ -46,7 +46,7 @@ class Civ14Verify extends Civ13MessageCommand
     protected const string STEP_THREE_TODO = '3. Earn at least one medal by playing the game.';
     protected const string STEP_THREE_DONE = '3. You have earned at least one medal.';
 
-    protected const string INITIAL = 'Run `/verifyme` again once you finish the remaining steps.';
+    protected const string INITIAL = 'Run `/civ verify` again once you finish the remaining steps.';
     protected const string ROLE_ADDED = 'You have been granted the **SS14 Verified** role.';
     protected const string ROLE_EXISTS = 'You already have the **SS14 Verified** role.';
     protected const string UNAVAILABLE = 'SS14 verification is not available right now.';

@@ -88,7 +88,7 @@ class Civ13GameServerMedals extends Civ13GameServerMessageCommand
     {
         if (! $ckey = self::messageWithoutCommand($command, $message_filtered, true, true)) {
             if (! $ckey = $this->authorCkey($message)) {
-                return $this->civ13->reply($message, 'Please register your SS13 account using the `/approveme` command, or try `civ13medals [ckey]`.');
+                return $this->civ13->reply($message, 'Please register your SS13 account using the `/civ verify` command, or try `civ13medals [ckey]`.');
             } // With no ckey given, a verified member sees their own medals
         }
         if (! $msg = self::medals($message->guild, $this->gameserver->basedir.Civ13::awards, $ckey)) {

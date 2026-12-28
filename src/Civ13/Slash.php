@@ -888,7 +888,7 @@ class Slash
             }
             if (! isset($interaction->data->options['ckey'])) { // In-game verification: a private single-use code
                 if ($this->civ13->verifier->readOnly) {
-                    return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('Run `/approveme` with CivilizationBot for your in-game verification code; that code works on every Civ13 server.'), true);
+                    return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('Run `/civ verify` with CivilizationBot for your in-game verification code; that code works on every Civ13 server.'), true);
                 }
                 if (isset($this->civ13->softbanned[$interaction->member->id])) {
                     return $this->respondWithMessage($interaction, Civ13::createBuilder()->setContent('This account is currently under investigation.'), true);

@@ -76,7 +76,7 @@ class Civ14Medals extends Civ13MessageCommand
     {
         if (! $id = self::messageWithoutCommand($command, $message_filtered)) {
             if (! $item = $this->civ13->ss14verifier->get('discord', $message->author->id)) {
-                return $this->civ13->reply($message, 'Please register your SS14 account using the `/verifyme` command.');
+                return $this->civ13->reply($message, 'Please register your SS14 account using the `/civ verify` command.');
             }
             $id = $item['ss14'] ?? null;
         }

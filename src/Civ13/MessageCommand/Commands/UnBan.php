@@ -49,7 +49,7 @@ class UnBan extends Civ13MessageCommand
         }
         $ckey = $item['ss13'];
         if (isset($this->civ13->verifier) && ! $message->member->roles->has($this->civ13->role_ids['Ambassador']) && ! $this->civ13->verifier->isVerified($ckey)) {
-            return $this->civ13->reply($message, "No verified data found for ID `$ckey`. Byond user must verify with `approveme` first.");
+            return $this->civ13->reply($message, "No verified data found for ID `$ckey`. Byond user must verify with `/civ verify` first.");
         }
         if (! isset($this->civ13->ages[$ckey]) && ! Byond::isValidCkey($ckey)) {
             return $this->civ13->reply($message, "Byond username `$ckey` does not exist.");

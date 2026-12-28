@@ -193,7 +193,7 @@ final class CommandService
 
             return $found->then(function (?string $ckey) use ($root) {
                 if (! $ckey) {
-                    throw new \InvalidArgumentException('Your Discord account isn\'t linked to a game account yet. Use Verify Discord in game, or `/approveme`.');
+                    throw new \InvalidArgumentException('Your Discord account isn\'t linked to a game account yet. Use Verify Discord in game, or `/civ verify`.');
                 }
 
                 return \Civ13\Character\CharacterRecords::slots($root, $ckey)->then(fn (array $slots) => ['ckey' => $ckey, 'slots' => $slots]);

@@ -2,7 +2,7 @@
 
 Players can link their BYOND key to Discord without editing their BYOND profile.
 
-1. In Discord, the player runs `/approveme` **without** a ckey. CivilizationBot replies
+1. In Discord, the player runs `/civ verify` and clicks **Get in-game code**. CivilizationBot replies
    privately with a single-use code such as `ABCD-EFGH`, valid for 10 minutes.
 2. In any Civ13 server, the player opens the OOC tab, clicks **Verify Discord** and types the code.
 3. The game POSTs `{"ckey","code"}` as JSON to its own bot at `<WEBHOOK_ADDRESS>/discord_verify`
@@ -42,11 +42,12 @@ A desktop bot relays the request like the one above, with `vouched` for that las
 
 Both bots need the same random secret as `INGAME_VERIFY_TOKEN`: in the primary bot's `.env` and
 in the desktop profile's environment file. Without it the primary bot refuses relays (403) and the
-desktop bot tells players to use `/approveme` in Discord instead. The secret itself is never sent and
+desktop bot tells players to use `/civ verify` in Discord instead. The secret itself is never sent and
 the ckey and code are encrypted end to end, so someone watching the plain-HTTP `http://civ13.com:55555`
 source sees neither and cannot redeem the code for their own account; a changed byte, the wrong
 direction, a stale (over 60 seconds) or swapped message is refused. An `https://` source works too.
 Anyone holding the secret could link any ckey to a Discord user with a live code, so keep it out of
 logs and chat.
 
-`/approveme` is re-registered on every start so existing installs get the optional ckey.
+`/civ verify` replaced the `/approveme` and `/verifyme` slash commands, which the bot deletes from the
+Civ13 Discord on every start.
