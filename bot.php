@@ -372,7 +372,7 @@ $options = [
         'MTG' => '1586889173351010487',
     ],
 ];
-$options['welcome_message'] = 'Welcome to the Civ13 Discord Server! Please read the rules and verify your account using the `/approveme` slash command (Civ13; leave the ckey empty to get a code you can enter in game with the **Verify Discord** verb in the OOC tab) or the `/verifyme` slash command (Civ14).'; // . ' Failure to verify in a timely manner will result in an automatic removal from the server.';
+$options['welcome_message'] = 'Welcome to the Civ13 Discord Server! Please read the rules and verify your account using the `/civ verify` slash command. For Civ13, click **Get in-game code**, then enter the code in game with the **Verify Discord** verb in the OOC tab. For Civ14, follow the steps it shows.'; // . ' Failure to verify in a timely manner will result in an automatic removal from the server.';
 /*
 foreach (['а', 'б', 'в', 'г', 'д', 'е', 'ё', 'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п', 'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я', 'і', 'ї', 'є'] as $char) { // // Ban use of Cyrillic characters
     $arr = ['word' => $char, 'duration' => '999 years', 'reason' => 'только английский.', 'category' => 'language', 'method' => 'str_contains', 'warnings' => 2];

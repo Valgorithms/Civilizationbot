@@ -1395,7 +1395,7 @@ class HttpServiceManager
         $url = InGameVerification::relayUrl($this->civ13->verifier->verify_url);
         $key = $this->civ13->options['ingame_verify_key'] ?? '';
         if ($url === null || !is_string($key) || $key === '') {
-            return \React\Promise\resolve(['ok' => false, 'message' => 'Verifying from this server is not set up yet. Use /approveme in Discord instead.']);
+            return \React\Promise\resolve(['ok' => false, 'message' => 'Verifying from this server is not set up yet. Use /civ verify in Discord instead.']);
         }
         $body = InGameVerification::seal($key, 'request', $payload);
         $nonce = InGameVerification::nonceOf($body);
@@ -1415,11 +1415,11 @@ class HttpServiceManager
             }
             $this->logger->warning('In-game verification relay refused', ['status' => $response->getStatusCode()]);
 
-            return ['ok' => false, 'message' => 'The main Civ13 bot refused the request. Try again later, or use /approveme in Discord.'];
+            return ['ok' => false, 'message' => 'The main Civ13 bot refused the request. Try again later, or use /civ verify in Discord.'];
         }, function (\Throwable $error): array {
             $this->logger->warning('In-game verification relay unreachable', ['error' => $error->getMessage()]);
 
-            return ['ok' => false, 'message' => 'The main Civ13 bot could not be reached. Try again later, or use /approveme in Discord.'];
+            return ['ok' => false, 'message' => 'The main Civ13 bot could not be reached. Try again later, or use /civ verify in Discord.'];
         });
     }
 

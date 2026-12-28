@@ -436,7 +436,7 @@ class Verifier
             }
 
             return 'Login to your profile at '.Byond::PROFILE.' and enter this token as your description: `'.$this->generateToken($ckey, $discord_id).PHP_EOL.'`Use the command again once this process has been completed.'.PHP_EOL
-                .'Or skip the profile step: run `/approveme` without a ckey for a code, then use **Verify Discord** in the game\'s OOC tab.';
+                .'Or skip the profile step: run `/civ verify` without a ckey and click **Get in-game code**, then use **Verify Discord** in the game\'s OOC tab.';
         }
 
         return $this->new($discord_id)['error']; // ['success'] will be false if verification cannot proceed or true if succeeded but is only needed if debugging, ['error'] will contain the error/success message and will be messaged to the user
@@ -457,7 +457,7 @@ class Verifier
         $guild = $this->civ13->discord->guilds->get('id', $this->civ13->civ13_guild_id);
         $m = $guild ? $guild->members->get('id', $discord_id) : null;
         if (! $m) {
-            return ['success' => false, 'error' => 'That Discord account is not in the Civ13 Discord server. Join it, then run /approveme again for a new code.'];
+            return ['success' => false, 'error' => 'That Discord account is not in the Civ13 Discord server. Join it, then run /civ verify again for a new code.'];
         }
         if (($blocked = $this->eligibility($ckey, $discord_id, $m)) !== null) {
             return ['success' => false, 'error' => $blocked];
@@ -485,10 +485,10 @@ class Verifier
             return ['ok' => false, 'message' => 'Guest accounts cannot be verified. Sign in to BYOND first.'];
         }
         if ($this->inGame->locked($ckey)) {
-            return ['ok' => false, 'message' => 'Too many wrong codes. Wait ten minutes, then run /approveme in Discord for a new code.'];
+            return ['ok' => false, 'message' => 'Too many wrong codes. Wait ten minutes, then run /civ verify in Discord for a new code.'];
         }
         if (! $discord_id = $this->inGame->consume($ckey, is_string($code) ? $code : '')) { // malformed input counts as a wrong guess too
-            return ['ok' => false, 'message' => 'That code is wrong or has expired. Run /approveme in Discord (leave the ckey out) for a new one.'];
+            return ['ok' => false, 'message' => 'That code is wrong or has expired. Run /civ verify in Discord and click Get in-game code for a new one.'];
         }
         $result = $this->processInGame($ckey, $discord_id);
         if ($result['success']) {

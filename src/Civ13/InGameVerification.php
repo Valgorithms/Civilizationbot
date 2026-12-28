@@ -16,7 +16,7 @@ namespace Civ13;
 /**
  * Verification from inside the game.
  *
- * A player runs `/approveme` without a ckey and gets a short single-use code that
+ * A player runs `/civ verify`, clicks **Get in-game code** and gets a short single-use code that
  * only they can see. They type it into the game's "Verify Discord" verb. The game
  * already knows their BYOND key (BYOND signed them in), so the code proves the
  * Discord side and the game proves the ckey; no BYOND profile token is needed.
@@ -223,7 +223,7 @@ final class InGameVerification
         return hash_hkdf('sha256', $secret, 32, 'civ13 in-game verification relay v1');
     }
 
-    /** The player-facing reply to `/approveme` without a ckey. */
+    /** The player-facing reply to **Get in-game code** in `/civ verify`. */
     public static function codeMessage(string $code): string
     {
         $minutes = intdiv(self::CODE_LIFETIME, 60);
@@ -233,6 +233,6 @@ final class InGameVerification
             .'2. Open the **OOC** tab and click **Verify Discord**.'.PHP_EOL
             .'3. Type this code when it asks.'.PHP_EOL
             .'Never give this code to anyone else: whoever types it in links their BYOND account to your Discord.'.PHP_EOL
-            .'Prefer the BYOND profile method instead? Use `/approveme ckey:<your BYOND key>`.';
+            .'Prefer the BYOND profile method instead? Use `/civ verify ckey:<your BYOND key>`.';
     }
 }

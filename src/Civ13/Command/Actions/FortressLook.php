@@ -80,7 +80,7 @@ final class FortressLook extends BaseAction
         }
         $ckey = $this->fortress->ckeyFor($invocation->userId);
         if ($ckey === null) {
-            return resolve(Reply::error("Your Discord account isn't linked to a BYOND key yet. Join the game and click **Verify Discord**, or use `/approveme`."));
+            return resolve(Reply::error("Your Discord account isn't linked to a BYOND key yet. Join the game and click **Verify Discord**, or use `/civ verify`."));
         }
 
         $value = $invocation->arg('value');

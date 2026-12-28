@@ -145,7 +145,7 @@ namespace {
         $verifier->items = [];
         $bot->replies = [];
         run(new Commands\Civ13GameServerMedals($bot, $server), 'civ13medals', 'civ13medals', ['guild' => $guild]);
-        check(str_contains($bot->replies[0] ?? '', '/approveme'), 'Unverified member was not told how to ask');
+        check(str_contains($bot->replies[0] ?? '', '/civ verify'), 'Unverified member was not told how to ask');
         file_put_contents($root.Civ13::awards_br, implode(PHP_EOL, ['medalist;Sgt Example;2;TDM;1943-07-05;40', 'medalistother;Pvt Other;1;TDM;1943-07-06;40', 'short;row', '']));
         check(Commands\Civ13GameServerBRMedals::brmedals($root.Civ13::awards_br, 'medalist') === '**Sgt Example:** placed *2 of 40,* on 1943-07-05 (TDM)'.PHP_EOL, 'Battle royale placements were not listed');
         check(Commands\Civ13GameServerBRMedals::brmedals($root.Civ13::awards_br, 'nobody') === 'No medals found for `nobody`.', 'Battle royale edge case was wrong');
