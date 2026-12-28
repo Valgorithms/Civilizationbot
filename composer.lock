@@ -335,16 +335,16 @@
         },
         {
             "name": "discord-php/http",
-            "version": "v10.9.9",
+            "version": "v10.9.12",
             "source": {
                 "type": "git",
                 "url": "https://github.com/discord-php/DiscordPHP-Http.git",
-                "reference": "1cecaea525d0e6a8da4c5aae44838b5a6c000901"
+                "reference": "791492f4483efbaecf9c3b9ef54af7d07ffc15a0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/discord-php/DiscordPHP-Http/zipball/1cecaea525d0e6a8da4c5aae44838b5a6c000901",
-                "reference": "1cecaea525d0e6a8da4c5aae44838b5a6c000901",
+                "url": "https://api.github.com/repos/discord-php/DiscordPHP-Http/zipball/791492f4483efbaecf9c3b9ef54af7d07ffc15a0",
+                "reference": "791492f4483efbaecf9c3b9ef54af7d07ffc15a0",
                 "shasum": ""
             },
             "require": {
@@ -385,7 +385,7 @@
             "description": "Handles HTTP requests to Discord servers",
             "support": {
                 "issues": "https://github.com/discord-php/DiscordPHP-Http/issues",
-                "source": "https://github.com/discord-php/DiscordPHP-Http/tree/v10.9.9"
+                "source": "https://github.com/discord-php/DiscordPHP-Http/tree/v10.9.12"
             },
             "funding": [
                 {
@@ -401,7 +401,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-10-29T20:38:09+00:00"
+            "time": "2026-12-23T00:46:47+00:00"
         },
         {
             "name": "discord/interactions",
@@ -941,8 +941,7 @@
                     "type": "opencollective"
                 }
             ],
-            "time": "2026-12-26T11:48:04+00:00",
-            "published-time": "2026-12-26T11:58:22+00:00"
+            "time": "2026-12-26T11:48:04+00:00"
         },
         {
             "name": "phpoption/phpoption",
@@ -5694,5 +5693,5 @@
     "platform-overrides": {
         "php": "8.3.0"
     },
-    "plugin-api-version": "2.11.0"
+    "plugin-api-version": "2.9.0"
 }
