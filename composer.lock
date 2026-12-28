@@ -259,16 +259,16 @@
         },
         {
             "name": "discord-php-helpers/voice",
-            "version": "v8.3.1",
+            "version": "v8.5.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/discord-php/DiscordPHP-Voice.git",
-                "reference": "3ef097fbde31c7857cf0bc016b183c919c7f4764"
+                "reference": "16d05433402251a752642ce27e526c5ddca742d4"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/discord-php/DiscordPHP-Voice/zipball/3ef097fbde31c7857cf0bc016b183c919c7f4764",
-                "reference": "3ef097fbde31c7857cf0bc016b183c919c7f4764",
+                "url": "https://api.github.com/repos/discord-php/DiscordPHP-Voice/zipball/16d05433402251a752642ce27e526c5ddca742d4",
+                "reference": "16d05433402251a752642ce27e526c5ddca742d4",
                 "shasum": ""
             },
             "require": {
@@ -283,10 +283,16 @@
                 "team-reflex/discord-php": "^10.48.12 || dev-master"
             },
             "suggest": {
-                "ext-ffi": "Required for voice support."
+                "ext-ffi": "Required for voice support.",
+                "valgorithms/rigmesh-audio": "Optional (PHP 8.6+): in-process multi-bus software audio mixer, DSP chain, and WAV recorder via RigmeshLocalMixerAdapter.",
+                "valgorithms/rigmesh-discord": "Optional (PHP 8.6+): Rigmesh voice offload bridge (MeshVoiceOffloadBridge) and Discord control-plane integration.",
+                "valgorithms/rigmesh-protocol": "Optional (PHP 8.6+): Rigmesh RM01 protocol framing and DTOs."
             },
             "type": "library",
             "autoload": {
+                "files": [
+                    "src/Discord/Voice/aliases.php"
+                ],
                 "psr-4": {
                     "Discord\\": "src/Discord"
                 }
@@ -310,7 +316,7 @@
                 "chat": "https://discord.gg/dphp",
                 "docs": "https://discord-php.github.io/DiscordPHP/",
                 "issues": "https://github.com/discord-php/DiscordPHP-Voice/issues",
-                "source": "https://github.com/discord-php/DiscordPHP-Voice/tree/v8.3.1",
+                "source": "https://github.com/discord-php/DiscordPHP-Voice/tree/v8.5.0",
                 "wiki": "https://github.com/discord-php/DiscordPHP/wiki"
             },
             "funding": [
@@ -331,7 +337,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-10-14T12:54:51+00:00"
+            "time": "2026-12-25T03:11:14+00:00"
         },
         {
             "name": "discord-php/http",
@@ -941,8 +947,7 @@
                     "type": "opencollective"
                 }
             ],
-            "time": "2026-12-26T11:48:04+00:00",
-            "published-time": "2026-12-26T11:58:22+00:00"
+            "time": "2026-12-26T11:48:04+00:00"
         },
         {
             "name": "phpoption/phpoption",
@@ -5694,5 +5699,5 @@
     "platform-overrides": {
         "php": "8.3.0"
     },
-    "plugin-api-version": "2.11.0"
+    "plugin-api-version": "2.9.0"
 }
