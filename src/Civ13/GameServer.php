@@ -188,6 +188,8 @@ class GameServer
     public array $players = [];
     public array $seen_players = [];
     public string $current_round = '';
+    private ?string $last_round_card_hash = null;
+    private bool $logListenerRegistered = false;
     public ?string $current_round_message_id = null;
     /** @var array<array> */
     public array $rounds = [];
@@ -436,6 +438,7 @@ class GameServer
                 $this->playercountTimer(); // Update playercount channel every 10 minutes
                 $this->serverinfoTimer(); // Hard check playercount and ckeys to scrutinizeCkey() every 3 minutes
                 $this->relayTimer(); // File chat relay
+                $this->registerLogButtonListener(); // Single stateless handler for status card Log buttons
                 $this->currentRoundEmbedTimer(); // The bot has to set a round id first
             },
             __METHOD__." ({$this->key})"
@@ -1044,8 +1047,11 @@ class GameServer
     public function currentRoundEmbedTimer(): TimerInterface
     {
         if (! isset($this->timers['current_round_embed'])) {
-            $this->updateCurrentRoundEmbedMessageBuilder();
-            $this->timers['current_round_embed'] = $this->loop->addPeriodicTimer(60, async(fn () => $this->updateCurrentRoundEmbedMessageBuilder()));
+            $this->updateCurrentRoundEmbedMessageBuilder()->then(null, fn (\Throwable $e) => $this->logger->warning("Current round status update failed for {$this->key}: {$e->getMessage()}"));
+            $this->timers['current_round_embed'] = $this->loop->addPeriodicTimer(
+                60,
+                fn () => $this->updateCurrentRoundEmbedMessageBuilder()->then(null, fn (\Throwable $e) => $this->logger->warning("Current round status update failed for {$this->key}: {$e->getMessage()}"))
+            );
         }
 
         return $this->timers['current_round_embed'];
@@ -1081,24 +1087,52 @@ class GameServer
             return resolve(null);
         }
 
+        $serialized = json_encode($builder, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $hash = is_string($serialized) ? hash('sha256', $serialized) : null;
+        $round_message_id = $this->getRoundMessageId();
+        if ($round_message_id !== null && $hash !== null && $this->last_round_card_hash === $hash) {
+            return resolve(null);
+        }
+
         $resend = function (?Message $message, callable $new) {
+            $this->last_round_card_hash = null;
             if ($message) {
                 $message->delete();
             }
 
             return $new(new PartException("Failed to edit message current round message in {$this->key} ({$this->name})"));
         };
-        $send = fn (Message $message): bool => $this->civ13->VarSave($this->getRoundMessageIdFileName(), [$this->current_round_message_id = $message->id]);
-        $new = fn (\Throwable $error): PromiseInterface => $this->civ13->then($channel->sendMessage($builder), $send);
-        $edit = fn (?Message $message = null): ?PromiseInterface => $message ? $this->civ13->then($message->edit($builder), null, fn (\Throwable $error) => $resend($message, $new)) : null;
+        $send = function (Message $message) use ($hash): bool {
+            $this->last_round_card_hash = $hash;
 
-        return ($round_message_id = $this->getRoundMessageId())
+            return $this->civ13->VarSave($this->getRoundMessageIdFileName(), [$this->current_round_message_id = $message->id]);
+        };
+        $fail = function (\Throwable $error): PromiseInterface {
+            $this->last_round_card_hash = null;
+
+            return reject($error);
+        };
+        $new = fn (\Throwable $error): PromiseInterface => $this->civ13->then($channel->sendMessage($builder), $send, $fail);
+        $edit = fn (?Message $message = null): ?PromiseInterface => $message
+            ? $this->civ13->then(
+                $message->edit($builder),
+                function ($edited) use ($hash) {
+                    $this->last_round_card_hash = $hash;
+
+                    return $edited;
+                },
+                fn (\Throwable $error) => $resend($message, $new)
+            )
+            : null;
+
+        return $round_message_id
             ? $this->civ13->then($channel->messages->fetch($round_message_id), $edit, $new)
-            : $this->civ13->then($channel->sendMessage($builder), $send, null);
+            : $this->civ13->then($channel->sendMessage($builder), $send, $fail);
     }
     /** Deletes this server's stored round message, if any, and forgets its id. */
     private function removeRoundMessage(Channel $channel): PromiseInterface
     {
+        $this->last_round_card_hash = null;
         if (($round_message_id = $this->getRoundMessageId()) === null) {
             return resolve(null);
         }
@@ -1278,7 +1312,6 @@ class GameServer
                             Button::new(Button::STYLE_SECONDARY, $log)
                                 ->setLabel('Log')
                                 ->setEmoji('📝')
-                                ->setListener(fn ($interaction) => $interaction->acknowledge()->then(fn () => $this->interaction_log_handler($interaction)), $this->discord, false)
                         )
                 );
             } else {
@@ -1333,6 +1366,32 @@ class GameServer
     }
 
     /**
+     * Registers a single stateless INTERACTION_CREATE listener for this server's status-card Log button,
+     * avoiding per-edit setListener() leaks and keeping Log buttons working across bot restarts.
+     */
+    public function registerLogButtonListener(): void
+    {
+        if ($this->logListenerRegistered || $this->playercount === '') {
+            return;
+        }
+        $this->logListenerRegistered = true;
+        $prefix = "logs {$this->key};";
+        $this->discord->on(\Discord\WebSockets\Event::INTERACTION_CREATE, function (Interaction $interaction) use ($prefix): void {
+            if ((string) ($interaction->channel_id ?? '') !== $this->playercount) {
+                return;
+            }
+            $customId = $interaction->data['custom_id'] ?? null;
+            if (! is_string($customId) || ! str_starts_with($customId, $prefix)) {
+                return;
+            }
+            $interaction->acknowledge()->then(
+                fn () => $this->interaction_log_handler($interaction),
+                fn (\Throwable $e) => $this->logger->warning("Log button acknowledge failed for {$this->key}: {$e->getMessage()}")
+            );
+        });
+    }
+
+    /**
      * Handles a "Log" button click: validates the Admin role, parses the `logs {path}` custom id,
      * navigates this server's log directory and follows up with the log file or "No logs found".
      */
@@ -1362,7 +1421,10 @@ class GameServer
     {
         // Update playercount channel every 10 minutes
         if (! isset($this->timers['playercount_timer'])) {
-            $this->timers['playercount_timer'] = $this->loop->addPeriodicTimer(600, fn () => $this->playercountChannelUpdate());
+            $this->timers['playercount_timer'] = $this->loop->addPeriodicTimer(
+                600,
+                fn () => $this->playercountChannelUpdate()->then(null, fn (\Throwable $e) => $this->logger->debug("Playercount channel update skipped for {$this->key}: {$e->getMessage()}"))
+            );
         }
 
         return $this->timers['playercount_timer'];

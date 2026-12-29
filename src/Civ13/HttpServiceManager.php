@@ -1589,6 +1589,8 @@ class HttpServiceManager
         return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
     }
 
+    private ?LogWebhookBatcher $logWebhookBatcher = null;
+
     /** Authenticated bounded display logs; account sanctions never derive from log text. */
     public function handleLogWebhook(ServerRequestInterface $request, GameServer $gameserver, string $kind): HttpResponse
     {
@@ -1610,8 +1612,20 @@ class HttpServiceManager
         if ($message === '') { return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST); }
         $message = '**__['.date('H:i:s').'] '.$label.'__:** '.$message;
         if ($kind === 'attack' && ($first = Civ13::sanitizeInput($data['ckey'] ?? '')) !== '' && $first === Civ13::sanitizeInput($data['ckey2'] ?? '')) { $message .= ' (Self-Attack)'; }
-        $gameserver->gameChatWebhookRelay($message, $channel, null, true, false)
-            ->then(null, fn (\Throwable $error) => $this->logger->error('Game display-log relay failed: '.$error->getMessage()));
+        $deliver = function (string $payload) use ($gameserver, $channel): void {
+            $gameserver->gameChatWebhookRelay($payload, $channel, null, true, false)
+                ->then(null, fn (\Throwable $error) => $this->logger->error('Game display-log relay failed: '.$error->getMessage()));
+        };
+        if (isset($this->civ13->loop)) {
+            $loop = $this->civ13->loop;
+            $this->logWebhookBatcher ??= new LogWebhookBatcher(
+                static fn (float $seconds, callable $callback) => $loop->addTimer($seconds, $callback),
+                static fn ($timer) => $loop->cancelTimer($timer),
+            );
+            $this->logWebhookBatcher->enqueue((string) $channel, $message, $deliver);
+        } else {
+            $deliver($message);
+        }
         return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
     }
 

@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - 'src/Civ13/GameServer.php'
+      - 'src/Civ13/LogWebhookBatcher.php'
+      - 'src/Civ13/HttpServiceManager.php'
       - 'src/Civ13/ServerPlayLink.php'
       - 'src/Civ13/Civ13.php'
       - 'tests/local/play-link.php'
@@ -19,6 +21,8 @@ on:
       - 'tests/local/town-listing.php'
       - 'tests/local/heartbeat*.php'
       - 'tests/local/status-channels*.php'
+      - 'tests/local/log-webhook-batcher.php'
+      - 'tests/local/gameserver-status-perf.php'
       - 'src/Civ13/RegionApprovedList.php'
       - 'src/Civ13/Verifier.php'
       - 'tests/local/region-approved-list.php'
@@ -74,3 +78,6 @@ jobs:
       - run: php -l src/Civ13/StatusChannelWatcher.php
       - run: php tests/local/status-channels.php
       - run: php tests/local/status-channels-cards.php
+      - run: php -l src/Civ13/LogWebhookBatcher.php
+      - run: php tests/local/log-webhook-batcher.php
+      - run: php tests/local/gameserver-status-perf.php
