@@ -9,6 +9,14 @@ Read `src/Civ13/GameServer.php`, `Server/Ipc.php`, `Server/FileRelay.php`, `Loca
 
 Runtime SQL is `<basedir>/SQL`; server metadata is `<basedir>/serverdata.txt`. Map names must be in the game's map definitions, never arbitrary user paths or shell text. Coordinate Python/DM contract changes with the Civ13 owner before editing shared contracts. When reading or sending BYOND JSON or file payloads, follow `byond-conventions`: DM `TRUE`/`FALSE` encode as `1`/`0`, so check truthiness instead of comparing strictly to `true`/`false`.
 
+## Hosted BYOND game Discord onboarding
+
+Every BYOND game hosted through the BYOND server manager (`byond-server-manager` / `D:/Civ13Regions/*.json`) must have all three wired together:
+
+1. **Public HTTPS BYOND join page**: a script-free static redirect page in `Civ13/civ13.github.io` (`<slug>/index.html`, live at `https://civ13.github.io/<slug>/`, or an operator-verified `https://civ13.com/<slug>/` shortlink) with `<meta http-equiv="refresh" content="0; url=byond://<public_host>:<front_door_port>">` targeting the game's front-door/gateway port (never a linked region, fortress slot, or standby port), validated by `tools/test_persistence_join.py`.
+2. **Discord status channel and category**: its own player-count/status channel under `❗ Important ❗` (`#<slug>-0`, tracked in `options.status_channels` or `servers.<key>.playercount`) AND its own Discord category (`<Game Name>` containing `#<slug>`, `#ooc-<slug>`, `#lobby-<slug>`, `#asay-<slug>`, `#ic-<slug>`).
+3. **Play button on the status card**: set `"play": {"url": "https://..."}` on the game's `status_channels` / `servers` entry (see `docs/server-play-button.md`) so `StatusChannelWatcher` / `GameServer` renders the Components V2 **Play** link button (`ServerPlayLink::fromConfig()`). Non-BYOND `card_server` targets (such as MTG) omit `byond://` play links.
+
 ## PS13 Fortress Mode & AgentBridge contract
 
 - `Valgorithms/PS13-Bot` is deprecated and archived; all Pocket Stronghold 13 (PS13) Discord features belong in `Civilizationbot`.

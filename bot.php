@@ -446,6 +446,7 @@ $civ13_server_settings = [ // Server specific settings, listed in the order in w
         'moderate' => true, // Whether chat moderation is enabled
         'legacy_relay' => false, // How messages are relayed to the server
         'basedir' => '/home/civ13/civ13-rp', // Base directory of the server
+        'play' => ['url' => 'https://civ13.com/nomads/'], // Status Play button (docs/server-play-button.md)
         // Primary channels
         'discussion' => '799952084505067581', // #nomads
         'playercount' => '1048777424894185484', // nomads-#

@@ -21,11 +21,24 @@ BYOND target is
 Do not map a linked region's Play button to its internal/direct endpoint.
 The launcher gate-down fix ([Civ13 #3869](https://github.com/Civ13/Civ13/pull/3869))
 explains why a reachable region is not a substitute for an unavailable gate.
-The production `bot.php` sets TDM and Persistence. `tdmbattle` keeps the inherited
+The production `bot.php` sets TDM, Nomads, and Persistence. `tdmbattle` keeps the inherited
 TDM link, so the Battle round embed in the TDM channel also has a Play button that
 enters through the front door; the aggregate status skips shards (`shard_of`), so it
 still shows one TDM button. A portable profile adds
-`play` to its server entry the same way.
+`play` to its `servers` entries and to every BYOND `status_channels` entry the same way.
+Every BYOND game hosted through the BYOND server manager must have:
+
+1. A dedicated static HTTPS BYOND join redirect page in `Civ13/civ13.github.io`
+   (`<slug>/index.html`, published at `https://civ13.github.io/<slug>/`, or an
+   operator-verified `https://civ13.com/<slug>/` shortlink) targeting that game's
+   front-door/gateway `byond://` address (never an internal/linked region or standby port).
+2. Its own Discord status channel under `❗ Important ❗` (`#<slug>-0`, wired into
+   `options.status_channels` or `servers.<key>.playercount`) and its own Discord
+   category (`<Game Name>` with `#<slug>`, `#ooc-<slug>`, `#lobby-<slug>`,
+   `#asay-<slug>`, `#ic-<slug>`).
+3. `'play' => ['url' => 'https://...']` on its `status_channels` / `servers` entry
+   so Centurion's Components V2 status card renders a **Play** link button.
+
 If a region has no supported public entry page, omit its Play configuration.
 
 Absent config disables the button; invalid config logs a warning and disables it.
