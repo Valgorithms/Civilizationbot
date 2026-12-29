@@ -719,7 +719,7 @@ class HttpServiceManager
         return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
     }
 
-    /** Delivers a saved deathcam/gameplay clip into a private thread in #mail, pinging the member. */
+    /** Delivers a saved deathcam/gameplay clip into the player's unified #mail private thread (with DM fallback). */
     private function handleMailClipWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
     {
         if ($gameserver->legacy_relay) {
@@ -729,33 +729,23 @@ class HttpServiceManager
         if ($clip === null) {
             return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
         }
-        $channels = $this->civ13->channel_ids ?? [];
-        $mailChannel = $channels['mail'] ?? $channels['email'] ?? $channels['tickets'] ?? null;
-        if (empty($mailChannel)) {
+        $mail = \Civ13\World\NoticeThreads::forBot($this->civ13);
+        if ($mail === null) {
             return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
         }
-        $http = $this->discord->getHttpClient();
-        $threadName = mb_substr("Clip #{$clip['clip_id']} ({$clip['ckey']})", 0, 100);
-        $content = Tickets::formatMailClip($clip);
+        $serverName = is_string($gameserver->name ?? null) && trim($gameserver->name) !== ''
+            ? $gameserver->name
+            : (string) ($gameserver->key ?? '');
+        $content = Tickets::formatMailClip($clip, $serverName !== '' ? $serverName : null);
         $allowedMentions = $clip['ping_member']
             ? ['parse' => [], 'users' => [$clip['discord_id']]]
             : ['parse' => []];
 
-        $http->post(
-            \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_THREADS, (string) $mailChannel),
-            ['name' => $threadName, 'type' => 12, 'invitable' => false, 'auto_archive_duration' => 1440]
-        )->then(static function ($thread) use ($http, $clip, $content, $allowedMentions): PromiseInterface {
-            $threadId = (string) $thread->id;
+        $builder = \Discord\Builders\MessageBuilder::new()
+            ->setContent($content)
+            ->setAllowedMentions($allowedMentions);
 
-            return $http->put(
-                \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::THREAD_MEMBER, $threadId, $clip['discord_id'])
-            )->then(null, static fn () => null)->then(
-                static fn () => $http->post(
-                    \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, $threadId),
-                    ['content' => $content, 'allowed_mentions' => $allowedMentions]
-                )
-            );
-        })->then(null, static fn () => null);
+        $mail->send($clip['discord_id'], $builder)->then(null, static fn () => null);
 
         return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
     }

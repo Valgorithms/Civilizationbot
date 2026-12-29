@@ -190,7 +190,7 @@ final class Tickets
     /**
      * Validates a `mail_clip` deathcam/gameplay clip delivery payload from civ13-core.
      *
-     * @return array{discord_id:string,ckey:string,clip_id:string,kind:string,killer_ckey:?string,pov:?string,lookback_seconds:int,head_hash:?string,viewer_url:?string,ping_member:bool,attachments:list<array{name:string,kind:string,url:?string,path:?string,hash:?string,bytes:int}>}|null
+     * @return array{discord_id:string,ckey:string,clip_id:string,kind:string,server:?string,killer_ckey:?string,pov:?string,lookback_seconds:int,head_hash:?string,viewer_url:?string,ping_member:bool,attachments:list<array{name:string,kind:string,url:?string,path:?string,hash:?string,bytes:int}>}|null
      */
     public static function parseMailClip(mixed $data): ?array
     {
@@ -212,12 +212,15 @@ final class Tickets
         $headHash = is_string($data['head_hash'] ?? null) && preg_match('/^[A-Fa-f0-9]{16,128}$/', $data['head_hash']) ? strtolower($data['head_hash']) : null;
         $killer = is_string($data['killer_ckey'] ?? null) && preg_match('/^[a-z0-9]{1,64}$/', strtolower(trim($data['killer_ckey']))) ? strtolower(trim($data['killer_ckey'])) : null;
         $pov = is_string($data['pov'] ?? null) && in_array($data['pov'], ['killer', 'victim'], true) ? $data['pov'] : null;
+        $server = is_string($data['server'] ?? null) ? trim((string) preg_replace('/[\x00-\x1f\x7f]+/', ' ', $data['server'])) : '';
+        $server = $server !== '' ? mb_substr($server, 0, 64) : null;
 
         return [
             'discord_id' => $discordId,
             'ckey' => $ckey,
             'clip_id' => $clipId,
             'kind' => is_string($data['kind'] ?? null) ? (preg_replace('/[^a-z0-9_-]/', '', strtolower($data['kind'])) ?: 'deathcam') : 'deathcam',
+            'server' => $server,
             'killer_ckey' => $killer,
             'pov' => $pov,
             'lookback_seconds' => is_numeric($data['lookback_seconds'] ?? null) ? max(1, min(300, (int) $data['lookback_seconds'])) : 10,
@@ -228,13 +231,21 @@ final class Tickets
         ];
     }
 
-    /** Formats the #mail private thread message for a saved deathcam/gameplay clip. */
-    public static function formatMailClip(array $clip): string
+    /** Formats the #mail private thread (or DM fallback) message for a saved deathcam/gameplay clip. */
+    public static function formatMailClip(array $clip, ?string $serverName = null): string
     {
         $parts = [];
+        $server = trim((string) ($clip['server'] ?? $serverName ?? ''));
+        $server = $server !== '' ? mb_substr((string) preg_replace('/[\x00-\x1f\x7f`]+/', ' ', $server), 0, 64) : '';
         $ping = ($clip['ping_member'] ?? true) ? "<@{$clip['discord_id']}> " : '';
-        $parts[] = "{$ping}Your saved **{$clip['kind']}** clip `{$clip['clip_id']}` is ready.";
-        $meta = ["Player: `{$clip['ckey']}`", "Window: `{$clip['lookback_seconds']}s`"];
+        $origin = $server !== '' ? "**[{$server}]** " : '';
+        $parts[] = "{$ping}{$origin}Your saved **{$clip['kind']}** clip `{$clip['clip_id']}` is ready.";
+        $meta = [];
+        if ($server !== '') {
+            $meta[] = "Server: `{$server}`";
+        }
+        $meta[] = "Player: `{$clip['ckey']}`";
+        $meta[] = "Window: `{$clip['lookback_seconds']}s`";
         if (!empty($clip['pov'])) {
             $meta[] = "POV: `{$clip['pov']}`";
         }
