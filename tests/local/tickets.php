@@ -122,4 +122,42 @@ $row = $card['components'][0]['components'][1]['components'];
 check(array_column($row, 'custom_id') === ['ticket:claim:tdm:42-1', 'ticket:resolved:tdm:42-1', 'ticket:closed:tdm:42-1', 'ticket:rejected:tdm:42-1'], 'button ids');
 check(max(array_map('strlen', array_column($row, 'custom_id'))) <= 100, 'ids fit');
 
+// Ticket attachments: valid HTTPS URL and safe relative path preserved; unsafe URL/traversal dropped.
+$attEv = $ev([
+    'event' => 'attachment',
+    'id' => '42-1',
+    'author' => 'Mod',
+    'from_staff' => '1',
+    'message' => 'Evidence attached',
+    'attachments' => [
+        ['name' => 'clip.mp4', 'kind' => 'video', 'url' => 'https://cdn.example.com/clip.mp4', 'hash' => str_repeat('a', 64)],
+        ['name' => 'manifest.json', 'kind' => 'deathcam', 'path' => 'data/recordings/dcam_1/manifest.json'],
+        ['name' => 'bad.png', 'kind' => 'screenshot', 'url' => 'http://insecure.example.com/x.png'],
+        ['name' => 'escape.json', 'kind' => 'evidence', 'path' => '../secret.txt'],
+    ],
+]);
+check($attEv !== null && count($attEv['attachments']) === 2, 'only safe attachments accepted');
+$tickets->event('tdm', $ev(['event' => 'reopen', 'id' => '42-1', 'message' => 'reopening for evidence']));
+$tickets->event('tdm', $attEv);
+check(str_contains(end($posts)[1], 'https://cdn.example.com/clip.mp4') && str_contains(end($posts)[1], 'data/recordings/dcam_1/manifest.json'), 'attachment lines posted into thread');
+
+// Mail clip (#mail private thread) parsing and formatting.
+check(Tickets::parseMailClip(['discord_id' => 'bad', 'ckey' => 'alice', 'clip_id' => 'dcam_1']) === null, 'invalid discord snowflake rejected');
+$mailClip = Tickets::parseMailClip([
+    'discord_id' => '100000000000000001',
+    'ckey' => 'alice',
+    'clip_id' => 'dcam_w_10_1',
+    'kind' => 'deathcam',
+    'killer_ckey' => 'suspect1',
+    'pov' => 'killer',
+    'lookback_seconds' => 10,
+    'head_hash' => str_repeat('b', 64),
+    'viewer_url' => 'https://play.example.com/replay?id=dcam_w_10_1',
+    'ping_member' => true,
+    'attachments' => [['name' => 'dcam_w_10_1.mp4', 'kind' => 'video', 'url' => 'https://cdn.example.com/dcam.mp4']],
+]);
+check($mailClip !== null && $mailClip['discord_id'] === '100000000000000001', 'valid mail_clip parsed');
+$mailText = Tickets::formatMailClip($mailClip);
+check(str_contains($mailText, '<@100000000000000001>') && str_contains($mailText, 'dcam_w_10_1') && str_contains($mailText, 'https://cdn.example.com/dcam.mp4'), 'mail_clip message pings member with clip and attachment');
+
 echo "tickets: {$checks} checks passed\n";

@@ -43,7 +43,7 @@ final class Tickets
     public const MAX_TEXT = 1800;
     public const NOTICE_EVERY = 300;
     public const OUTCOMES = ['resolved', 'closed', 'rejected'];
-    private const EVENTS = ['open', 'reopen', 'message', 'resolved', 'closed', 'rejected', 'expired'];
+    private const EVENTS = ['open', 'reopen', 'message', 'attachment', 'resolved', 'closed', 'rejected', 'expired'];
 
     /** @var array<string,array{server:string,id:string,ckey:string,key:string,kind:string,state:string,thread:string|false,queue:list<string>,region:string,claimed_by:?string}> "<server>:<id>" => ticket */
     private array $tickets = [];
@@ -123,7 +123,137 @@ final class Tickets
             'from_staff' => filter_var($data['from_staff'] ?? false, FILTER_VALIDATE_BOOLEAN),
             'message' => self::plain($message),
             'region' => self::plain($region),
+            'attachments' => self::parseAttachments($data['attachments'] ?? null),
         ];
+    }
+
+    /**
+     * Validates up to 8 attachment descriptors from a ticket or mail_clip event.
+     *
+     * @return list<array{name:string,kind:string,url:?string,path:?string,hash:?string,bytes:int}>
+     */
+    public static function parseAttachments(mixed $raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+        $out = [];
+        foreach (array_slice($raw, 0, 8) as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $name = is_string($item['name'] ?? null) ? trim(self::plain($item['name'])) : '';
+            $kind = is_string($item['kind'] ?? null) ? strtolower(trim($item['kind'])) : 'evidence';
+            $kind = preg_replace('/[^a-z0-9_-]/', '', $kind) ?: 'evidence';
+            $url = is_string($item['url'] ?? null) ? trim($item['url']) : null;
+            $path = is_string($item['path'] ?? null) ? trim($item['path']) : null;
+            if ($url !== null && (!str_starts_with(strtolower($url), 'https://') || strlen($url) > 512 || preg_match('/[\s<>()\[\]\x00-\x1f]/', $url))) {
+                $url = null;
+            }
+            if ($path !== null && (str_contains($path, '..') || str_starts_with($path, '/') || strlen($path) > 256 || str_contains($path, "\0"))) {
+                $path = null;
+            }
+            if ($name === '' || ($url === null && $path === null)) {
+                continue;
+            }
+            $hash = is_string($item['hash'] ?? null) && preg_match('/^[A-Fa-f0-9]{16,128}$/', $item['hash']) ? strtolower($item['hash']) : null;
+            $bytes = is_numeric($item['bytes'] ?? null) ? max(0, (int) $item['bytes']) : 0;
+            $out[] = [
+                'name' => mb_substr($name, 0, 128),
+                'kind' => mb_substr($kind, 0, 32),
+                'url' => $url,
+                'path' => $path,
+                'hash' => $hash,
+                'bytes' => $bytes,
+            ];
+        }
+
+        return $out;
+    }
+
+    /** Formats validated attachment descriptors as Markdown lines for Discord thread posts. */
+    public static function formatAttachments(array $attachments): string
+    {
+        if ($attachments === []) {
+            return '';
+        }
+        $lines = [];
+        foreach ($attachments as $a) {
+            $loc = $a['url'] ?? ('`'.$a['path'].'`');
+            $hash = $a['hash'] !== null ? ' (`'.substr($a['hash'], 0, 12).'`)' : '';
+            $lines[] = "- **[{$a['kind']}]** `{$a['name']}`: {$loc}{$hash}";
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Validates a `mail_clip` deathcam/gameplay clip delivery payload from civ13-core.
+     *
+     * @return array{discord_id:string,ckey:string,clip_id:string,kind:string,killer_ckey:?string,pov:?string,lookback_seconds:int,head_hash:?string,viewer_url:?string,ping_member:bool,attachments:list<array{name:string,kind:string,url:?string,path:?string,hash:?string,bytes:int}>}|null
+     */
+    public static function parseMailClip(mixed $data): ?array
+    {
+        if (!is_array($data)) {
+            return null;
+        }
+        $discordId = is_string($data['discord_id'] ?? null) ? trim($data['discord_id']) : '';
+        $ckey = is_string($data['ckey'] ?? null) ? strtolower(trim($data['ckey'])) : '';
+        $clipId = is_string($data['clip_id'] ?? null) ? trim($data['clip_id']) : '';
+        if (!preg_match('/^[1-9][0-9]{16,19}$/', $discordId)
+            || !preg_match('/^[a-z0-9]{1,64}$/', $ckey)
+            || !preg_match('/^[A-Za-z0-9_-]{1,64}$/', $clipId)) {
+            return null;
+        }
+        $viewerUrl = is_string($data['viewer_url'] ?? null) ? trim($data['viewer_url']) : null;
+        if ($viewerUrl !== null && (!str_starts_with(strtolower($viewerUrl), 'https://') || strlen($viewerUrl) > 512 || preg_match('/[\s<>()\[\]\x00-\x1f]/', $viewerUrl))) {
+            $viewerUrl = null;
+        }
+        $headHash = is_string($data['head_hash'] ?? null) && preg_match('/^[A-Fa-f0-9]{16,128}$/', $data['head_hash']) ? strtolower($data['head_hash']) : null;
+        $killer = is_string($data['killer_ckey'] ?? null) && preg_match('/^[a-z0-9]{1,64}$/', strtolower(trim($data['killer_ckey']))) ? strtolower(trim($data['killer_ckey'])) : null;
+        $pov = is_string($data['pov'] ?? null) && in_array($data['pov'], ['killer', 'victim'], true) ? $data['pov'] : null;
+
+        return [
+            'discord_id' => $discordId,
+            'ckey' => $ckey,
+            'clip_id' => $clipId,
+            'kind' => is_string($data['kind'] ?? null) ? (preg_replace('/[^a-z0-9_-]/', '', strtolower($data['kind'])) ?: 'deathcam') : 'deathcam',
+            'killer_ckey' => $killer,
+            'pov' => $pov,
+            'lookback_seconds' => is_numeric($data['lookback_seconds'] ?? null) ? max(1, min(300, (int) $data['lookback_seconds'])) : 10,
+            'head_hash' => $headHash,
+            'viewer_url' => $viewerUrl,
+            'ping_member' => filter_var($data['ping_member'] ?? true, FILTER_VALIDATE_BOOLEAN),
+            'attachments' => self::parseAttachments($data['attachments'] ?? null),
+        ];
+    }
+
+    /** Formats the #mail private thread message for a saved deathcam/gameplay clip. */
+    public static function formatMailClip(array $clip): string
+    {
+        $parts = [];
+        $ping = ($clip['ping_member'] ?? true) ? "<@{$clip['discord_id']}> " : '';
+        $parts[] = "{$ping}Your saved **{$clip['kind']}** clip `{$clip['clip_id']}` is ready.";
+        $meta = ["Player: `{$clip['ckey']}`", "Window: `{$clip['lookback_seconds']}s`"];
+        if (!empty($clip['pov'])) {
+            $meta[] = "POV: `{$clip['pov']}`";
+        }
+        if (!empty($clip['killer_ckey'])) {
+            $meta[] = "Suspect/Killer: `{$clip['killer_ckey']}`";
+        }
+        if (!empty($clip['head_hash'])) {
+            $meta[] = 'Hash: `'.substr($clip['head_hash'], 0, 12).'`';
+        }
+        $parts[] = implode(' | ', $meta);
+        if (!empty($clip['viewer_url'])) {
+            $parts[] = "Replay viewer: {$clip['viewer_url']}";
+        }
+        $attText = self::formatAttachments($clip['attachments'] ?? []);
+        if ($attText !== '') {
+            $parts[] = "**Attachments:**\n{$attText}";
+        }
+
+        return mb_substr(implode("\n", $parts), 0, 2000);
     }
 
     /** Applies one parsed game event from server. */
@@ -131,7 +261,12 @@ final class Tickets
     {
         $handle = $server.':'.$e['id'];
         $ticket = $this->tickets[$handle] ?? null;
-        $line = $e['message'] !== '' ? $this->line($e['author'], $e['message'], $e['from_staff']) : null;
+        $attBlock = self::formatAttachments($e['attachments'] ?? []);
+        $body = $e['message'];
+        if ($attBlock !== '') {
+            $body = $body !== '' ? "{$body}\n{$attBlock}" : $attBlock;
+        }
+        $line = $body !== '' ? $this->line($e['author'], $body, $e['from_staff']) : null;
 
         if ($ticket === null) {
             if (in_array($e['event'], ['expired', ...self::OUTCOMES], true)) {
@@ -169,6 +304,7 @@ final class Tickets
                 }
                 break;
             case 'message':
+            case 'attachment':
                 if ($line !== null) {
                     $this->say($handle, $line);
                     if ($e['from_staff']) {
