@@ -14,8 +14,6 @@
     "port": 18130,
     "servers": {
         "nomads": {"directory": "/home/LOCALUSER/civ13-local/nomads", "host": "127.0.0.1", "port": 18131},
-        "tdm": {"directory": "/home/LOCALUSER/civ13-local/tdm", "host": "127.0.0.1", "port": 18132},
-        "extraction": {"directory": "/home/LOCALUSER/civ13-local/extraction", "host": "127.0.0.1", "port": 2061},
-        "titanfall": {"directory": "/home/LOCALUSER/civ13-local/titanfall", "host": "127.0.0.1", "port": 2081}
+        "tdm": {"directory": "/home/LOCALUSER/civ13-local/tdm", "host": "127.0.0.1", "port": 18132}
     }
 }

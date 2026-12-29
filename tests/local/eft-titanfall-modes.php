@@ -3,23 +3,33 @@
 declare(strict_types=1);
 
 // Offline contract test for Extraction Survival (EFT) and Titanfall Frontier status channels & Play links.
-require __DIR__.'/../../vendor/autoload.php';
+// No Composer, Discord, network sockets, or live bot bootstrap required.
 require_once __DIR__.'/../../src/Civ13/ServerHeartbeat.php';
 require_once __DIR__.'/../../src/Civ13/RegionRoster.php';
 require_once __DIR__.'/../../src/Civ13/GameGroupSwitch.php';
 require_once __DIR__.'/../../src/Civ13/PlayercountChannel.php';
 require_once __DIR__.'/../../src/Civ13/ServerPlayLink.php';
 require_once __DIR__.'/../../src/Civ13/StatusChannelWatcher.php';
+require_once __DIR__.'/../../src/Civ13/Local/Profile.php';
 
 use Civ13\ServerPlayLink;
 use Civ13\StatusChannelWatcher;
-use function React\Promise\resolve;
 
 function checkEft(bool $ok, string $message): void
 {
     if (! $ok) {
         fwrite(STDERR, "FAIL: {$message}\n");
         exit(1);
+    }
+}
+
+final class EftSyncPromise
+{
+    public function __construct(private mixed $value = null) {}
+    public function then(callable $onFulfilled): self
+    {
+        $onFulfilled($this->value);
+        return $this;
     }
 }
 
@@ -70,16 +80,16 @@ try {
             $renames[$ch->id] = $name;
             $ch->name = $name;
 
-            return resolve(null);
+            return new EftSyncPromise(null);
         }
     );
 
     checkEft(($renames['1586543192176852998'] ?? null) === 'extraction-offline', 'Kept-down extraction renames to extraction-offline');
     checkEft(($renames['1586543192176852999'] ?? null) === 'titanfall-offline', 'Kept-down titanfall renames to titanfall-offline');
 
+    // Verify config/local.example.json still strictly obeys Civ13\Local\Profile (nomads + tdm only).
     $example = json_decode((string) file_get_contents(__DIR__.'/../../config/local.example.json'), true);
-    checkEft(isset($example['servers']['extraction']) && $example['servers']['extraction']['port'] === 2061, 'local.example.json defines extraction on 2061');
-    checkEft(isset($example['servers']['titanfall']) && $example['servers']['titanfall']['port'] === 2081, 'local.example.json defines titanfall on 2081');
+    checkEft(array_keys($example['servers']) === ['nomads', 'tdm'], 'local.example.json preserves Local\\Profile nomads/tdm contract');
 
     echo "EFT & Titanfall Discord status/play contracts passed\n";
 } finally {
