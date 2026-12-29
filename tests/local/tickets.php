@@ -157,7 +157,7 @@ $mailClip = Tickets::parseMailClip([
     'attachments' => [['name' => 'dcam_w_10_1.mp4', 'kind' => 'video', 'url' => 'https://cdn.example.com/dcam.mp4']],
 ]);
 check($mailClip !== null && $mailClip['discord_id'] === '100000000000000001', 'valid mail_clip parsed');
-$mailText = Tickets::formatMailClip($mailClip);
-check(str_contains($mailText, '<@100000000000000001>') && str_contains($mailText, 'dcam_w_10_1') && str_contains($mailText, 'https://cdn.example.com/dcam.mp4'), 'mail_clip message pings member with clip and attachment');
+$mailText = Tickets::formatMailClip($mailClip, 'TDM');
+check(str_contains($mailText, '<@100000000000000001>') && str_contains($mailText, '**[TDM]**') && str_contains($mailText, 'Server: `TDM`') && str_contains($mailText, 'dcam_w_10_1') && str_contains($mailText, 'https://cdn.example.com/dcam.mp4'), 'mail_clip message pings member with server origin, clip, and attachment');
 
 echo "tickets: {$checks} checks passed\n";

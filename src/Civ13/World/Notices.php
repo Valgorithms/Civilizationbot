@@ -227,6 +227,7 @@ final class Notices
         }
         $land = is_string($notice['land'] ?? null) ? self::plain($notice['land'], 80) : '';
         $region = is_string($notice['region_name'] ?? null) ? self::plain($notice['region_name'], 80) : '';
+        $server = is_string($notice['server'] ?? null) ? self::plain($notice['server'], 80) : (is_string($notice['server_name'] ?? null) ? self::plain($notice['server_name'], 80) : '');
         // What a waiting request's buttons answer. The game checks who presses them.
         $request = null;
         $slot = $notice['slot'] ?? null;
@@ -235,20 +236,26 @@ final class Notices
             $request = ['slot' => $slot, 'ticket' => $ticket, 'region' => $notice['region']];
         }
 
-        return ['ckey' => $ckey, 'kind' => $kind, 'text' => mb_substr($text, 0, self::TEXT), 'land' => ($land !== '' ? $land : ($region !== '' ? $region : null)), 'character' => null, 'request' => $request];
+        $origin = $land !== '' ? $land : ($region !== '' ? $region : ($server !== '' ? $server : null));
+
+        return ['ckey' => $ckey, 'kind' => $kind, 'text' => mb_substr($text, 0, self::TEXT), 'land' => $origin, 'character' => null, 'request' => $request];
     }
 
-    /** The notice card, posted in the person's own private thread; it pings only them. */
+    /** The notice card, posted in the person's own private #mail thread (or DM fallback); it pings only them. */
     public static function message(array $notice, ?string $mention = null): MessageBuilder
     {
         $heading = self::KINDS[$notice['kind']][1];
-        $where = $notice['land'] ? " · {$notice['land']}" : '';
+        $origin = is_string($notice['land'] ?? null) && $notice['land'] !== '' ? $notice['land'] : (is_string($notice['server'] ?? null) && $notice['server'] !== '' ? $notice['server'] : null);
+        $where = $origin !== null ? " · {$origin}" : '';
+        $footer = $origin !== null
+            ? "-# From: {$origin} · You get this because you turned it on. Change it with `/civ notify settings`."
+            : '-# You get this because you turned it on. Change it with `/civ notify settings`.';
         $container = Container::new()->setAccentColor(0x6b8e23);
         if ($mention !== null && self::validId($mention)) {
             $container->addComponent(TextDisplay::new("<@$mention>"));
         }
         $container->addComponent(TextDisplay::new("### $heading$where\n".self::escape($notice['text'])))
-            ->addComponent(TextDisplay::new('-# You get this because you turned it on. Change it with `/civ notify settings`.'));
+            ->addComponent(TextDisplay::new($footer));
 
         $components = [$container];
         if ($notice['kind'] === 'plan_waiting') {
