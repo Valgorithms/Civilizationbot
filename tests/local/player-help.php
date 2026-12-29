@@ -19,7 +19,11 @@ use Civ13\Command\Reply;
 use Civ13\Command\Router;
 use Civ13\World\PlayerHelp;
 use Civ13\World\PlayerHelpError;
+use Discord\Builders\MessageBuilder;
+use Discord\Parts\Interactions\Interaction;
+use Discord\Parts\User\Member;
 use React\EventLoop\Loop;
+use React\Promise\PromiseInterface;
 
 use function React\Promise\resolve;
 
@@ -186,7 +190,102 @@ $code = new Ask($help, null, true);
 check($code->path() === ['code'] && $code->tier() === Tier::Admin && Registry::root($code) === Registry::STAFF_ROOT, '/civstaff code is for Admin and up');
 $staffCard = text(settle_($code->run(new Invocation(Invocation::SOURCE_SLASH, $me, null, ['question' => 'Where is smelting?']))));
 check(end($seen)['staff'] === true, 'staff questions ask for source search');
-check(str_contains($staffCard, 'Ask about the code') && str_contains($staffCard, 'civ:o:code:') && ! str_contains($staffCard, 'civ:p:'), 'staff cards follow up but never share');
+preg_match('/civ:o:code:(c[0-9a-f]{10})/', $staffCard, $sm);
+check(isset($sm[1]) && str_contains($staffCard, 'Ask about the code') && str_contains($staffCard, '"civ:p:code:'.$sm[1].'"') && str_contains($staffCard, 'Share in this channel'), 'staff cards offer a follow-up and a share of this conversation');
+
+// Router-level tests for /civstaff code share and follow-up modal flows.
+final class HelpFixtureInteraction extends Interaction
+{
+    public array $props = [];
+    public array $raw = [];
+    public array $calls = [];
+    public function __isset(string $name): bool { return isset($this->props[$name]); }
+    public function __get(string $name) { return $this->props[$name] ?? null; }
+    public function getRawAttributes(): array { return $this->raw; }
+    public function acknowledge(): PromiseInterface { $this->calls[] = ['ack']; return resolve(null); }
+    public function acknowledgeWithResponse(bool $ephemeral = false): PromiseInterface { $this->calls[] = ['ackResponse', $ephemeral]; return resolve(null); }
+    public function updateOriginalResponse(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['edit', json_decode(json_encode($builder), true)]; return resolve(null); }
+    public function updateMessage(MessageBuilder $builder): PromiseInterface { $this->calls[] = ['update', json_decode(json_encode($builder), true)]; return resolve(null); }
+    public function respondWithMessage(MessageBuilder|string $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['respond', json_decode(json_encode($builder), true), $ephemeral]; return resolve(null); }
+    public function sendFollowUpMessage(MessageBuilder $builder, bool $ephemeral = false): PromiseInterface { $this->calls[] = ['followup', json_decode(json_encode($builder), true), $ephemeral]; return resolve(null); }
+    public function showModal(string $title, string $custom_id, $components, ?callable $submit = null): PromiseInterface { $this->calls[] = ['modal', $title, $custom_id, json_decode(json_encode($components), true)]; return resolve(null); }
+}
+$makeMember = static function (string $id): Member {
+    $m = (new ReflectionClass(Member::class))->newInstanceWithoutConstructor();
+    (new ReflectionProperty(Member::class, 'attributes'))->setValue($m, ['id' => $id, 'roles' => []]);
+
+    return $m;
+};
+$makeInteraction = static function (int $type, string $customId, string $userId, int $flags = 64 | 32768, array $components = []) use ($makeMember): HelpFixtureInteraction {
+    $i = (new ReflectionClass(HelpFixtureInteraction::class))->newInstanceWithoutConstructor();
+    $member = $makeMember($userId);
+    $i->props = [
+        'type' => $type,
+        'member' => $member,
+        'user' => (object) ['id' => $userId],
+        'message' => (object) ['flags' => $flags],
+        'data' => (object) ['custom_id' => $customId, 'components' => $components],
+    ];
+    $i->raw = ['member' => $member];
+
+    return $i;
+};
+$adminId = $me;
+$otherAdminId = '333333333333333333';
+$playerId = $other;
+$routerService = new CommandService(fn (Member $m): bool => in_array((string) $m->id, [$adminId, $otherAdminId], true), ['help' => $help]);
+$reply = fn (array $r) => ['id' => $r['id'], 'status' => 'ok', 'answer' => 'Smelting is in `code/game/objects/items/smelting.dm`.'];
+
+// Seed a /civstaff code conversation via handleSlash so it lives inside the router's Ask instance.
+$slashCode = $makeInteraction(Interaction::TYPE_APPLICATION_COMMAND, '', $adminId);
+$slashCode->props['data'] = (object) ['options' => [(object) ['type' => 1, 'name' => 'code', 'options' => [(object) ['type' => 3, 'name' => 'question', 'value' => 'Where is smelting?']]]]];
+settle_($routerService->router->handleSlash($slashCode, $routerService->registry->get('code')));
+$initialJson = json_encode($slashCode->calls[1][1] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+preg_match('/civ:o:code:(c[0-9a-f]{10})/', $initialJson, $rsm);
+$staffConv = $rsm[1] ?? '';
+check($staffConv !== '' && str_contains($initialJson, '"civ:p:code:'.$staffConv.'"'), 'routed /civstaff code card exposes both follow-up and share ids');
+
+// Staff share flow: Admin asker posts publicly with credit, no buttons, no pings, and no worker re-query.
+$askedBeforeShare = count($seen);
+$shareOk = $makeInteraction(Interaction::TYPE_MESSAGE_COMPONENT, "civ:p:code:$staffConv", $adminId);
+settle_($routerService->router->handle($shareOk));
+$sharePayload = json_encode($shareOk->calls[1][1] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+check($shareOk->calls[0] === ['ackResponse', false] && $shareOk->calls[1][0] === 'edit', 'staff share acknowledges publicly and edits the public response');
+check(str_contains($sharePayload, 'Ask about the code') && str_contains($sharePayload, "-# Shared by <@$adminId>") && str_contains($sharePayload, '"parse":[]') && ! str_contains($sharePayload, 'civ:'), 'staff share posts the card with credit, no pings, and no buttons');
+check(count($seen) === $askedBeforeShare, 'staff share reposts the kept answer without querying the worker again');
+
+// Staff share negative controls: non-admin and another admin are refused without querying the worker.
+$shareNonAdmin = $makeInteraction(Interaction::TYPE_MESSAGE_COMPONENT, "civ:p:code:$staffConv", $playerId);
+settle_($routerService->router->handle($shareNonAdmin));
+check($shareNonAdmin->calls[0][0] === 'update' && str_contains(json_encode($shareNonAdmin->calls[0][1]), 'available to you') && count($seen) === $askedBeforeShare, 'non-admin cannot share a staff code card');
+$shareOtherAdmin = $makeInteraction(Interaction::TYPE_MESSAGE_COMPONENT, "civ:p:code:$staffConv", $otherAdminId);
+settle_($routerService->router->handle($shareOtherAdmin));
+check($shareOtherAdmin->calls[0] === ['ackResponse', false] && str_contains(json_encode($shareOtherAdmin->calls[1][1]), "isn't kept") && count($seen) === $askedBeforeShare, 'another admin cannot share someone else\'s staff code card');
+
+// Staff follow-up open flow: opens a Label-wrapped modal with custom_id civ:f:code:<id>.
+$openFollow = $makeInteraction(Interaction::TYPE_MESSAGE_COMPONENT, "civ:o:code:$staffConv", $adminId);
+settle_($routerService->router->handle($openFollow));
+check($openFollow->calls[0][0] === 'modal' && $openFollow->calls[0][1] === 'Ask about the code' && $openFollow->calls[0][2] === "civ:f:code:$staffConv", 'clicking Ask a follow-up opens the staff modal carrying the conversation id');
+check(($openFollow->calls[0][3][0]['type'] ?? null) === 18 && ($openFollow->calls[0][3][0]['component']['type'] ?? null) === 4 && ($openFollow->calls[0][3][0]['component']['custom_id'] ?? null) === 'question', 'the follow-up modal wraps a question TextInput in a Label');
+
+// Staff follow-up submit flow: acknowledges with thinking state (not DEFERRED_UPDATE_MESSAGE) and sends a new ephemeral card.
+$labelPayload = [(object) ['type' => 18, 'component' => (object) ['type' => 4, 'custom_id' => 'question', 'value' => 'And bronze?']]];
+$submitFollow = $makeInteraction(Interaction::TYPE_MODAL_SUBMIT, "civ:f:code:$staffConv", $adminId, 64 | 32768, $labelPayload);
+settle_($routerService->router->handle($submitFollow));
+$followJson = json_encode($submitFollow->calls[1][1] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+check($submitFollow->calls[0] === ['ackResponse', true] && $submitFollow->calls[1][0] === 'edit', 'follow-up modal submit uses ephemeral deferred response (thinking state) instead of silent update ack');
+check(end($seen)['staff'] === true && (end($seen)['conversation']['turns'][0]['question'] ?? null) === 'Where is smelting?', 'follow-up modal submit carries the prior turn and staff flag');
+check(str_contains($followJson, 'Follow-up 2 in this conversation.') && str_contains($followJson, "civ:o:code:$staffConv") && str_contains($followJson, '"civ:p:code:'.$staffConv.'"'), 'follow-up modal reply keeps the conversation with follow-up and share buttons');
+
+// Follow-up submit negative controls: permission denial and invalid input respond ephemerally instead of overwriting the source card.
+$deniedFollow = $makeInteraction(Interaction::TYPE_MODAL_SUBMIT, "civ:f:code:$staffConv", $playerId, 64 | 32768, $labelPayload);
+settle_($routerService->router->handle($deniedFollow));
+check($deniedFollow->calls[0][0] === 'respond' && ($deniedFollow->calls[0][2] ?? null) === true && str_contains(json_encode($deniedFollow->calls[0][1]), 'available to you'), 'permission-denied follow-up submit replies with a new ephemeral error instead of updating the source card');
+$tooLongPayload = [(object) ['type' => 18, 'component' => (object) ['type' => 4, 'custom_id' => 'question', 'value' => str_repeat('q', 501)]]];
+$invalidFollow = $makeInteraction(Interaction::TYPE_MODAL_SUBMIT, "civ:f:code:$staffConv", $adminId, 64 | 32768, $tooLongPayload);
+settle_($routerService->router->handle($invalidFollow));
+check($invalidFollow->calls[0][0] === 'respond' && ($invalidFollow->calls[0][2] ?? null) === true, 'invalid follow-up submit replies with a new ephemeral error instead of updating the source card');
+
 $reply = fn (array $r) => ['id' => $r['id'], 'status' => 'busy', 'retry_seconds' => 5];
 check(str_contains(text(settle_($ask->run(new Invocation(Invocation::SOURCE_SLASH, $other, null, ['question' => 'Busy?'])))), 'Help is busy. Try again in 5 seconds.'), 'failures become an error card');
 

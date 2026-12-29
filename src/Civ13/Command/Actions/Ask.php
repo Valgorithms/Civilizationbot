@@ -39,7 +39,7 @@ use function React\Promise\resolve;
  *
  * Built with `$staff`, it is `/civstaff code <question>` (Admin and up): the
  * same Help, which may also search master's code and the full wiki source.
- * Its cards have no Share button, since answers can name hidden systems.
+ * Its cards also have "Share in this channel" (Admin and up, asker only).
  */
 final class Ask extends BaseAction
 {
@@ -170,10 +170,11 @@ final class Ask extends BaseAction
             $messages[] = [$container];
         }
         if ($source !== Invocation::SOURCE_SHARE) {
-            $buttons = ActionRow::new()->addComponent(Button::new(Button::STYLE_PRIMARY, CustomId::open($staff ? self::STAFF_KEY : self::KEY, $conversation))->setLabel('Ask a follow-up'));
-            if ($source !== Invocation::SOURCE_PREFIX && ! $staff) {
+            $key = $staff ? self::STAFF_KEY : self::KEY;
+            $buttons = ActionRow::new()->addComponent(Button::new(Button::STYLE_PRIMARY, CustomId::open($key, $conversation))->setLabel('Ask a follow-up'));
+            if ($source !== Invocation::SOURCE_PREFIX) {
                 // A prefix reply is already in the channel. Sharing posts every part.
-                $buttons->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::share(self::KEY, $conversation))->setLabel('Share in this channel'));
+                $buttons->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::share($key, $conversation))->setLabel('Share in this channel'));
             }
             $messages[$count - 1][] = $buttons;
         }
