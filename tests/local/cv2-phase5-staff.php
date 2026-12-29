@@ -180,7 +180,15 @@ $modalSubmit->props = [
     ],
 ];
 p5Settle($pollSvc->router->handle($modalSubmit));
-p5Check($modalSubmit->calls[1][0] === 'followup' && $modalSubmit->calls[1][2] === false && isset($modalSubmit->calls[1][1]['poll']) && ! isset($modalSubmit->calls[1][1]['flags']), 'Modal submit must deliver native poll publicly without IS_COMPONENTS_V2');
+p5Check(
+    $modalSubmit->calls[0] === ['ackResponse', true]
+        && $modalSubmit->calls[1][0] === 'edit'
+        && $modalSubmit->calls[2][0] === 'followup'
+        && $modalSubmit->calls[2][2] === false
+        && isset($modalSubmit->calls[2][1]['poll'])
+        && ! isset($modalSubmit->calls[2][1]['flags']),
+    'Modal submit must acknowledge ephemerally, confirm, and deliver native poll publicly without IS_COMPONENTS_V2'
+);
 
 // =========================================================================
 // 2. StaffPlayer (tabs + accents + two-step moderation confirmations)

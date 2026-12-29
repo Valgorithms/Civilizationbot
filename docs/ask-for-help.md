@@ -53,8 +53,9 @@ it answers, so answers can take a few seconds longer.
 `/civstaff code question:` (Admin and up) asks the same Help with
 `"staff": true` in the request. The Help service then also offers
 `search_source`, which reads the deployed master checkout's `code/` and
-`wiki/src` and may explain hidden systems. Staff cards have "Ask a follow-up"
-but no Share button. The flag only works on the bot's Discord spool; the game
+`wiki/src` and may explain hidden systems. Staff cards have both "Ask a follow-up" and "Share in this channel" (which
+posts the answer publicly with "Shared by @name" when pressed by the staff
+member who asked). The flag only works on the bot's Discord spool; the game
 never sends it.
 
 ## Long answers

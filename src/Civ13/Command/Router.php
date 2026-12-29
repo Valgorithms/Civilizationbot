@@ -314,19 +314,27 @@ final class Router
         $member = $this->member($interaction);
         $action = $this->registry->get($key);
         if (! $action || ! $this->gate->allows($action, $member)) {
-            return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
+            $error = Reply::error("That command isn't available to you.")->toMessage();
+
+            return $value !== null
+                ? $interaction->respondWithMessage($error, true)
+                : $this->show($interaction, $error, $action);
         }
         try {
             $args = $this->coerce($action, self::formValues($interaction->data->components ?? []));
         } catch (\InvalidArgumentException $e) {
-            return $this->show($interaction, Reply::error($e->getMessage())->toMessage(extra: $this->hub->resultNavigation($action)), $action);
+            $error = Reply::error($e->getMessage())->toMessage(extra: $this->hub->resultNavigation($action));
+
+            return $value !== null
+                ? $interaction->respondWithMessage($error, true)
+                : $this->show($interaction, $error, $action);
         }
 
         if ($value !== null) {
             $args['value'] = $value;
         }
 
-        return $this->deliver($interaction, $action, $this->invocation(Invocation::SOURCE_HUB, $interaction, $args));
+        return $this->deliver($interaction, $action, $this->invocation(Invocation::SOURCE_HUB, $interaction, $args), $value !== null);
     }
 
     /**
@@ -358,9 +366,9 @@ final class Router
     }
 
     /** Runs a command from the hub and puts the result where the click came from. */
-    private function deliver(Interaction $interaction, Action $action, Invocation $invocation): PromiseInterface
+    private function deliver(Interaction $interaction, Action $action, Invocation $invocation, bool $newMessage = false): PromiseInterface
     {
-        $inPlace = $this->fromPrivateMessage($interaction);
+        $inPlace = ! $newMessage && $this->fromPrivateMessage($interaction);
         $ack = $inPlace ? $interaction->acknowledge() : $interaction->acknowledgeWithResponse(true);
 
         return $ack
