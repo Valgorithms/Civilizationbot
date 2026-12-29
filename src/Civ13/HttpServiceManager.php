@@ -719,6 +719,47 @@ class HttpServiceManager
         return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
     }
 
+    /** Delivers a saved deathcam/gameplay clip into a private thread in #mail, pinging the member. */
+    private function handleMailClipWebhook(ServerRequestInterface $request, GameServer $gameserver): HttpResponse
+    {
+        if ($gameserver->legacy_relay) {
+            return new HttpResponse(HttpResponse::STATUS_FORBIDDEN);
+        }
+        $clip = Tickets::parseMailClip(self::decodeParamData($request));
+        if ($clip === null) {
+            return new HttpResponse(HttpResponse::STATUS_BAD_REQUEST);
+        }
+        $channels = $this->civ13->channel_ids ?? [];
+        $mailChannel = $channels['mail'] ?? $channels['email'] ?? $channels['tickets'] ?? null;
+        if (empty($mailChannel)) {
+            return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+        }
+        $http = $this->discord->getHttpClient();
+        $threadName = mb_substr("Clip #{$clip['clip_id']} ({$clip['ckey']})", 0, 100);
+        $content = Tickets::formatMailClip($clip);
+        $allowedMentions = $clip['ping_member']
+            ? ['parse' => [], 'users' => [$clip['discord_id']]]
+            : ['parse' => []];
+
+        $http->post(
+            \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_THREADS, (string) $mailChannel),
+            ['name' => $threadName, 'type' => 12, 'invitable' => false, 'auto_archive_duration' => 1440]
+        )->then(static function ($thread) use ($http, $clip, $content, $allowedMentions): PromiseInterface {
+            $threadId = (string) $thread->id;
+
+            return $http->put(
+                \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::THREAD_MEMBER, $threadId, $clip['discord_id'])
+            )->then(null, static fn () => null)->then(
+                static fn () => $http->post(
+                    \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, $threadId),
+                    ['content' => $content, 'allowed_mentions' => $allowedMentions]
+                )
+            );
+        })->then(null, static fn () => null);
+
+        return new HttpResponse(HttpResponse::STATUS_ACCEPTED);
+    }
+
     /** The ticket service, or null while no `tickets` channel is configured. */
     private function tickets(): ?Tickets
     {
@@ -2765,6 +2806,11 @@ class HttpServiceManager
                 ->offsetSet(
                     $server_endpoint.'/ticket',
                     fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleTicketWebhook($request, $gameserver),
+                    true
+                )
+                ->offsetSet(
+                    $server_endpoint.'/mail_clip',
+                    fn (ServerRequestInterface $request, string $endpoint, bool $whitelisted): HttpResponse => $this->handleMailClipWebhook($request, $gameserver),
                     true
                 )
                 ->offsetSet(
