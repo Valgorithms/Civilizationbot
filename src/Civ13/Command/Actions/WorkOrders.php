@@ -86,21 +86,22 @@ final class WorkOrders extends BaseAction
             return resolve($refusal);
         }
 
+        $prefix = CustomId::activePrefix();
         $value = $invocation->arg('value');
         if (is_string($value) && str_starts_with($value, 'w-')) {
-            return $this->wake($invocation->userId, substr($value, 2));
+            return $this->wake($invocation->userId, substr($value, 2), $prefix);
         }
 
-        return $this->boards->load($invocation->userId)->then(fn (array $found) => self::card($found));
+        return $this->boards->load($invocation->userId)->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found)));
     }
 
     /** The Wake button: wakes a suspended land where the caller has a character, then shows the boards. */
-    private function wake(string $userId, string $regionId): PromiseInterface
+    private function wake(string $userId, string $regionId, string $prefix): PromiseInterface
     {
         return $this->boards->wake($userId, $regionId)->then(
-            fn (array $woke) => $this->boards->load($userId, $woke['region'])->then(fn (array $found) => self::card($found, $woke['awake']
+            fn (array $woke) => $this->boards->load($userId, $woke['region'])->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found, $woke['awake']
                 ? self::escape($woke['land']).' is awake.'
-                : self::escape($woke['land'])." is still waking. Press Refresh in a minute.")),
+                : self::escape($woke['land'])." is still waking. Press Refresh in a minute."))),
             fn (\Throwable $e) => $e instanceof \InvalidArgumentException || ($e instanceof AgentBridgeError && $e->code_name === 'refused')
                 ? Reply::error($e->getMessage())
                 : Reply::error("The host didn't answer, so the land may still be asleep. Try again in a moment.")

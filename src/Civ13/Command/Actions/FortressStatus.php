@@ -82,8 +82,10 @@ final class FortressStatus extends BaseAction
         $raw = is_string($value) && $value !== '' && $value !== 'active' ? $value : $invocation->arg('fortress');
         $wanted = is_string($raw) ? trim($raw) : null;
 
+        $prefix = CustomId::activePrefix();
+
         return $this->fortress->summary($wanted !== '' ? $wanted : null)->then(
-            fn (array $data) => self::card($data, $invocation->source !== Invocation::SOURCE_SHARE),
+            fn (array $data) => CustomId::withPrefix($prefix, static fn () => self::card($data, $invocation->source !== Invocation::SOURCE_SHARE)),
             fn (\Throwable $e) => self::failure($e)
         );
     }

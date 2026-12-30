@@ -247,6 +247,10 @@ class Civ13
     public array $server_funcs_uncalled = []; // List of callable functions that are available for use by other functions, but otherwise not called via a message command
     
     public string $command_symbol = '@Civilizationbot'; // The symbol that the bot will use to identify commands if it is not mentioned
+    public string $command_root = \Civ13\Command\Registry::ROOT; // Root slash/prefix command namespace (`civ` -> `/civ` & `/civstaff`; `cloud` -> `/cloud` & `/cloud_staff`)
+    public bool $legacy_slash_enabled = true; // Whether legacy top-level slash/context-menu commands in Slash.php & Panels.php are registered/listened
+    public bool $passive_guild_events = true; // Whether passive guild member/thread/ticker/channel listeners and duplicate broadcasts are active
+    public bool $allow_mention_prefix = true; // Whether `<@bot_id>` mention triggers message commands (automatically false when `command_root !== 'civ'` unless set true)
     public string $owner_id = '196253985072611328'; // Taislin's Discord ID
     public string $technician_id = '116927250145869826'; // Valithor Obsidion's Discord ID
     public string $embed_footer = ''; // Footer for embeds, this is set in the ready event
@@ -340,6 +344,10 @@ class Civ13
         if (isset($options['command_symbol']) && $options['command_symbol']) {
             $this->command_symbol = $options['command_symbol'];
         }
+        $this->command_root = $options['command_root'];
+        $this->legacy_slash_enabled = $options['legacy_slash_enabled'];
+        $this->passive_guild_events = $options['passive_guild_events'];
+        $this->allow_mention_prefix = $options['allow_mention_prefix'] ?? ($this->command_root === \Civ13\Command\Registry::ROOT);
         if (isset($options['owner_id'])) {
             $this->owner_id = $options['owner_id'];
         }
@@ -489,12 +497,16 @@ class Civ13
             $this->__UpdateDiscordVariables();
             $this->loop->addTimer(5, function () {
                 $this->slash = new Slash($this);
-                $this->panels = new Panels($this);
+                if ($this->legacy_slash_enabled) {
+                    $this->panels = new Panels($this);
+                }
             });
             $this->declareListeners();
-            $this->bancheckTimer(); // Start the unban timer and remove the role from anyone who has been unbanned
-            foreach ($this->functions['init'] as $func) {
-                $func($this);
+            if ($this->passive_guild_events) {
+                $this->bancheckTimer(); // Start the unban timer and remove the role from anyone who has been unbanned
+                foreach ($this->functions['init'] as $func) {
+                    $func($this);
+                }
             }
         });
     }
@@ -540,6 +552,10 @@ class Civ13
                 'civ13_guild_id',
                 'civ_token',
                 'command_symbol',
+                'command_root',
+                'legacy_slash_enabled',
+                'passive_guild_events',
+                'allow_mention_prefix',
                 'discord',
                 'discord_formatted',
                 'discord_invite',
@@ -593,6 +609,10 @@ class Civ13
                 'civ13_guild_id' => '',
                 'civ_token' => '',
                 'command_symbol' => '@Civilizationbot',
+                'command_root' => \Civ13\Command\Registry::ROOT,
+                'legacy_slash_enabled' => true,
+                'passive_guild_events' => true,
+                'allow_mention_prefix' => null,
                 'discord' => null,
                 'discord_formatted' => 'civ13.com slash discord',
                 'discord_invite' => 'https://civ13.com/discord',
@@ -650,6 +670,11 @@ class Civ13
             ->setAllowedTypes('civ13_guild_id', 'string')
             ->setAllowedTypes('civ_token', 'string')
             ->setAllowedTypes('command_symbol', 'string')
+            ->setAllowedTypes('command_root', 'string')
+            ->setAllowedValues('command_root', static fn (string $value): bool => preg_match('/^[a-z0-9_-]{1,16}$/D', $value) === 1)
+            ->setAllowedTypes('legacy_slash_enabled', 'bool')
+            ->setAllowedTypes('passive_guild_events', 'bool')
+            ->setAllowedTypes('allow_mention_prefix', ['null', 'bool'])
             ->setAllowedTypes('discord', ['null', Discord::class])
             ->setAllowedTypes('discord_formatted', 'string')
             ->setAllowedTypes('discord_invite', 'string')
@@ -893,15 +918,21 @@ class Civ13
         return new Logger(self::class, [new StreamHandler('php://stdout', Level::Info)]);
     }
 
-    /** The command prefix `$content` starts with (bot mention or `command_symbol`), or null. */
+    /** The command prefix `$content` starts with (bot mention when enabled, or `command_symbol`), or null. */
     private function getCommandPrefix(string $content): ?string
     {
-        foreach ([
-            "<@{$this->discord->id}>",
-            "<@!{$this->discord->id}>",
-            $this->command_symbol,
-        ] as $string) {
-            if (str_starts_with($content, $string)) {
+        $prefixes = $this->allow_mention_prefix
+            ? ["<@{$this->discord->id}>", "<@!{$this->discord->id}>", $this->command_symbol]
+            : [$this->command_symbol];
+        foreach ($prefixes as $string) {
+            if ($string !== '' && str_starts_with($content, $string)) {
+                if (! $this->allow_mention_prefix && preg_match('/^[\/!]?[a-z0-9_-]+$/iD', $string) === 1) {
+                    $next = $content[strlen($string)] ?? '';
+                    if ($next !== '' && ! ctype_space($next)) {
+                        continue;
+                    }
+                }
+
                 return $string;
             }
         }
@@ -1762,6 +1793,9 @@ class Civ13
     /** Registers the guild member add/remove/update gateway listeners that fan out to the `functions[...]` hooks. */
     private function declareListeners(): void
     {
+        if (! $this->passive_guild_events) {
+            return;
+        }
         $this->discord->on('GUILD_MEMBER_ADD', function (Member $member): void {
             ! empty($this->functions['GUILD_MEMBER_ADD']) && array_walk($this->functions['GUILD_MEMBER_ADD'], fn ($func) => $func($this, $member));
         });

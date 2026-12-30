@@ -435,11 +435,15 @@ class GameServer
                 $this->__updateDiscordVariables();
                 $this->localServerPlayerCount(); // Populates $this->players
                 $this->heartbeatTimer(); // Passive file progress, independent of player activity
-                $this->playercountTimer(); // Update playercount channel every 10 minutes
+                if ($this->playercount !== '') {
+                    $this->playercountTimer(); // Update playercount channel every 10 minutes
+                }
                 $this->serverinfoTimer(); // Hard check playercount and ckeys to scrutinizeCkey() every 3 minutes
                 $this->relayTimer(); // File chat relay
-                $this->registerLogButtonListener(); // Single stateless handler for status card Log buttons
-                $this->currentRoundEmbedTimer(); // The bot has to set a round id first
+                if ($this->playercount !== '') {
+                    $this->registerLogButtonListener(); // Single stateless handler for status card Log buttons
+                    $this->currentRoundEmbedTimer(); // The bot has to set a round id first
+                }
             },
             __METHOD__." ({$this->key})"
         );

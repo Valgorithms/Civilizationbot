@@ -52,7 +52,8 @@ final class Router
         if (! in_array($interaction->type, [Interaction::TYPE_MESSAGE_COMPONENT, Interaction::TYPE_MODAL_SUBMIT], true)) {
             return null;
         }
-        if (! $decoded = CustomId::decode((string) ($interaction->data->custom_id ?? ''))) {
+        $prefix = $this->registry->customIdPrefix;
+        if (! $decoded = CustomId::decode((string) ($interaction->data->custom_id ?? ''), $prefix)) {
             return null;
         }
         $member = $this->member($interaction);
@@ -152,7 +153,7 @@ final class Router
             return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
         }
         if ($action->params()) {
-            return $interaction->showModal($action->label(), CustomId::form($key), $this->hub->form($action));
+            return $interaction->showModal($action->label(), CustomId::form($key, null, $this->registry->customIdPrefix), $this->hub->form($action));
         }
 
         return $this->deliver($interaction, $action, $this->invocation(Invocation::SOURCE_HUB, $interaction, []));
@@ -166,7 +167,7 @@ final class Router
             return $this->show($interaction, Reply::error("That command isn't available to you.")->toMessage(), $action);
         }
 
-        return $interaction->showModal($action->label(), CustomId::form($key, $value), $this->hub->form($action));
+        return $interaction->showModal($action->label(), CustomId::form($key, $value, $this->registry->customIdPrefix), $this->hub->form($action));
     }
 
     /**
@@ -414,8 +415,9 @@ final class Router
     /** Runs an action, turning failures into an error reply. */
     private function execute(Action $action, Invocation $invocation): PromiseInterface
     {
+        $prefix = $this->registry->customIdPrefix;
         try {
-            $promise = $action->run($invocation);
+            $promise = CustomId::withPrefix($prefix, static fn () => $action->run($invocation));
         } catch (\Throwable $e) {
             $promise = \React\Promise\reject($e);
         }

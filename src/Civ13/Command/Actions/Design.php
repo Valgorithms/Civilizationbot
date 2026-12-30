@@ -138,13 +138,15 @@ final class Design extends BaseAction
      */
     private function plan(Invocation $invocation, string $words, ?string $designer, int $seed, bool $under, ?array $picked = null): PromiseInterface
     {
+        $prefix = CustomId::activePrefix();
+
         return $this->help->design($invocation->userId, $words, $seed, $designer, $picked)->then(
-            function (array $made) use ($invocation, $words, $designer, $seed, $under): Reply {
+            function (array $made) use ($invocation, $words, $designer, $seed, $under, $prefix): Reply {
                 $id = 'd'.bin2hex(random_bytes(5));
                 $this->designs[$id] = ['owner' => $invocation->userId, 'words' => $words, 'designer' => $designer, 'seed' => $seed, 'next' => $seed + 1, 'made' => $made, 'at' => ($this->clock)()];
                 $this->forget();
 
-                $card = self::card($words, $made, $id, $seed, $invocation->source);
+                $card = CustomId::withPrefix($prefix, static fn () => self::card($words, $made, $id, $seed, $invocation->source));
 
                 return $under ? $card->under() : $card;
             },

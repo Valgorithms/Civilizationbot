@@ -76,7 +76,9 @@ final class WorldRegion extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
-        return CharacterView::promise($this->load)->then(function (?array $world) use ($invocation) {
+        $prefix = CustomId::activePrefix();
+
+        return CharacterView::promise($this->load)->then(function (?array $world) use ($invocation, $prefix) {
             if (! $world || ! $world['regions']) {
                 return Reply::text("The world's status isn't available right now. Try again in a few minutes.", 'Region info');
             }
@@ -92,7 +94,7 @@ final class WorldRegion extends BaseAction
             $private = in_array($invocation->source, [Invocation::SOURCE_SLASH, Invocation::SOURCE_HUB], true);
             $mine = $private ? $this->charactersIn($invocation->userId, $world['regions'][$id]['name']) : resolve([]);
 
-            return $mine->then(fn (array $names) => self::card($world, $id, $names, $invocation->source !== Invocation::SOURCE_SHARE));
+            return $mine->then(fn (array $names) => CustomId::withPrefix($prefix, static fn () => self::card($world, $id, $names, $invocation->source !== Invocation::SOURCE_SHARE)));
         });
     }
 

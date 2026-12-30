@@ -504,10 +504,11 @@ final class StaffPlayer extends BaseAction
         }
 
         $staffName = (string) ($invocation->member?->user?->username ?? $invocation->userId);
+        $prefix = CustomId::activePrefix();
 
         return resolve(null)->then(fn () => ($this->unban)($ckey, $staffName))->then(
-            fn () => $this->renderQuery($ckey, 'o', "✅ Unban queued for `{$ckey}` across enabled servers."),
-            fn (\Throwable $e) => $this->renderQuery($ckey, 'o', '⚠️ Unban failed: '.Reply::clip($e->getMessage(), 250))
+            fn () => CustomId::withPrefix($prefix, fn () => $this->renderQuery($ckey, 'o', "✅ Unban queued for `{$ckey}` across enabled servers.")),
+            fn (\Throwable $e) => CustomId::withPrefix($prefix, fn () => $this->renderQuery($ckey, 'o', '⚠️ Unban failed: '.Reply::clip($e->getMessage(), 250)))
         );
     }
 }

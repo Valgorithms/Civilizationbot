@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Civ13\Command\Actions;
 
 use Civ13\Command\BaseAction;
+use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
 use Civ13\Command\Param;
 use Civ13\Command\Reply;
@@ -85,8 +86,9 @@ final class WorkOrderPost extends BaseAction
             return resolve(Reply::error('Choose a good, a quantity from 1 to 100, pay from 1 to 50 and a payment.'));
         }
         $urgent = $invocation->arg('priority') === 'urgent';
+        $prefix = CustomId::activePrefix();
 
-        return $this->boards->load($invocation->userId)->then(function (array $found) use ($invocation, $good, $quantity, $pay, $payment, $urgent) {
+        return $this->boards->load($invocation->userId)->then(function (array $found) use ($invocation, $good, $quantity, $pay, $payment, $urgent, $prefix) {
             if ($incomplete = WorkOrders::incomplete($found)) {
                 return $incomplete;
             }
@@ -104,7 +106,7 @@ final class WorkOrderPost extends BaseAction
                 'discord' => $invocation->userId, 'slot' => $board['slot'], 'commodity' => $good,
                 'quantity' => $quantity, 'denomination' => $payment, 'pay' => $pay, 'urgent' => $urgent,
             ])->then(
-                fn ($result) => $this->boards->load($invocation->userId)->then(fn (array $fresh) => WorkOrders::card($fresh, '✅ Posted'.(is_int($result['id'] ?? null) ? " order #{$result['id']}" : ' the order').": $quantity × ".WorkOrders::goods($good)." at $pay $payment each on the ".WorkOrders::escape($board['faction']).' board.')),
+                fn ($result) => $this->boards->load($invocation->userId)->then(fn (array $fresh) => CustomId::withPrefix($prefix, static fn () => WorkOrders::card($fresh, '✅ Posted'.(is_int($result['id'] ?? null) ? " order #{$result['id']}" : ' the order').": $quantity × ".WorkOrders::goods($good)." at $pay $payment each on the ".WorkOrders::escape($board['faction']).' board.'))),
                 fn (\Throwable $e) => WorkOrders::failure($e, 'order')
             );
         });

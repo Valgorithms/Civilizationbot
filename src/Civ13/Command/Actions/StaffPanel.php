@@ -320,9 +320,10 @@ final class StaffPanel extends BaseAction
             'restart' => 'Restart',
             'kill' => 'Kill',
         };
+        $prefix = CustomId::activePrefix();
 
         return resolve(null)->then(fn () => ($this->lifecycle)($srv['key'], $method))->then(
-            function ($result) use ($srv, $method, $idx, $member): Reply {
+            function ($result) use ($srv, $method, $idx, $member, $prefix): Reply {
                 if (is_array($result) && ($result['outcome'] ?? null) === 'accepted') {
                     $status = "Started — working in the background. Use `{$srv['key']}hoststatus` to check progress.";
                 } elseif (is_array($result) && ($result['accepted'] ?? false) === true) {
@@ -333,16 +334,16 @@ final class StaffPanel extends BaseAction
                     $status = 'Request sent. Check server status in a moment to confirm.';
                 }
 
-                return $this->dashboard(($this->servers)(), $idx, $member, "✅ `{$method}` for **{$srv['name']}**: {$status}", self::ACCENT_OK);
+                return CustomId::withPrefix($prefix, fn () => $this->dashboard(($this->servers)(), $idx, $member, "✅ `{$method}` for **{$srv['name']}**: {$status}", self::ACCENT_OK));
             },
-            function (\Throwable $error) use ($srv, $method, $idx, $member): Reply {
+            function (\Throwable $error) use ($srv, $method, $idx, $member, $prefix): Reply {
                 if ($srv['gaia'] && str_starts_with($error->getMessage(), 'Refused: ')) {
                     $msg = "⚠️ `{$method}` not started: ".mb_substr($error->getMessage(), 0, 300);
                 } else {
                     $msg = "⚠️ `{$method}` failed or timed out — outcome is unknown. Check server status and reconcile any pending supervisor operation before retrying.";
                 }
 
-                return $this->dashboard(($this->servers)(), $idx, $member, $msg, self::ACCENT_DANGER);
+                return CustomId::withPrefix($prefix, fn () => $this->dashboard(($this->servers)(), $idx, $member, $msg, self::ACCENT_DANGER));
             }
         );
     }
@@ -420,10 +421,11 @@ final class StaffPanel extends BaseAction
         }
 
         $actor = (string) ($invocation->member?->user?->username ?? $invocation->userId);
+        $prefix = CustomId::activePrefix();
 
         return resolve(null)->then(fn () => ($this->mapSwap)($srv['key'], $mapName, $actor))->then(
-            fn () => $this->dashboard(($this->servers)(), $idx, $invocation->member, "✅ Map swap to **`{$mapName}`** scheduled for **{$srv['name']}**.", self::ACCENT_OK),
-            fn (\Throwable $e) => $this->dashboard(($this->servers)(), $idx, $invocation->member, "⚠️ Map swap failed: ".mb_substr($e->getMessage(), 0, 250), self::ACCENT_DANGER)
+            fn () => CustomId::withPrefix($prefix, fn () => $this->dashboard(($this->servers)(), $idx, $invocation->member, "✅ Map swap to **`{$mapName}`** scheduled for **{$srv['name']}**.", self::ACCENT_OK)),
+            fn (\Throwable $e) => CustomId::withPrefix($prefix, fn () => $this->dashboard(($this->servers)(), $idx, $invocation->member, "⚠️ Map swap failed: ".mb_substr($e->getMessage(), 0, 250), self::ACCENT_DANGER))
         );
     }
 
@@ -435,10 +437,11 @@ final class StaffPanel extends BaseAction
             'bans' => [$this->syncBans, 'Ban sync triggered across enabled servers.', 'Ban sync failed.'],
             'roles' => [$this->fixRoles, 'Role resync queued.', 'Role resync failed.'],
         };
+        $prefix = CustomId::activePrefix();
 
         return resolve(null)->then(fn () => ($work[0])())->then(
-            fn () => $this->dashboard(($this->servers)(), $idx, $member, '✅ '.$work[1], self::ACCENT_OK),
-            fn (\Throwable $e) => $this->dashboard(($this->servers)(), $idx, $member, '⚠️ '.$work[2], self::ACCENT_DANGER)
+            fn () => CustomId::withPrefix($prefix, fn () => $this->dashboard(($this->servers)(), $idx, $member, '✅ '.$work[1], self::ACCENT_OK)),
+            fn (\Throwable $e) => CustomId::withPrefix($prefix, fn () => $this->dashboard(($this->servers)(), $idx, $member, '⚠️ '.$work[2], self::ACCENT_DANGER))
         );
     }
 }

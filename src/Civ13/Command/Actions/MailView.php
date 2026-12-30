@@ -75,7 +75,9 @@ final class MailView extends BaseAction
             return resolve($refusal);
         }
 
-        return $this->mail->load($invocation->userId)->then(fn (array $found) => self::card($found));
+        $prefix = CustomId::activePrefix();
+
+        return $this->mail->load($invocation->userId)->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found)));
     }
 
     public static function privateOnly(Invocation $invocation): ?Reply

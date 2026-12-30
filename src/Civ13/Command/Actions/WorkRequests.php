@@ -76,44 +76,45 @@ final class WorkRequests extends BaseAction
         if (! in_array($invocation->source, [Invocation::SOURCE_SLASH, Invocation::SOURCE_HUB], true)) {
             return resolve(Reply::error('Requests are private to your faction. Use `/civ orders requests` to see them.'));
         }
+        $prefix = CustomId::activePrefix();
         $value = $invocation->arg('value');
         if (is_string($value) && str_starts_with($value, 'w-')) {
-            return $this->wake($invocation->userId, substr($value, 2));
+            return $this->wake($invocation->userId, substr($value, 2), $prefix);
         }
         if (is_string($value) && $value !== '') {
             $picked = WorkBoards::parseAnswerValue($value);
 
-            return $picked === null ? resolve(Reply::error("That button isn't valid any more. Use `/civ orders requests`.")) : $this->answer($invocation->userId, $picked);
+            return $picked === null ? resolve(Reply::error("That button isn't valid any more. Use `/civ orders requests`.")) : $this->answer($invocation->userId, $picked, $prefix);
         }
 
-        return $this->boards->requests($invocation->userId)->then(fn (array $found) => self::card($found));
+        return $this->boards->requests($invocation->userId)->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found)));
     }
 
     /** @param array{answer: string, slot: int, ticket: string, region: string} $picked */
-    private function answer(string $userId, array $picked): PromiseInterface
+    private function answer(string $userId, array $picked, string $prefix): PromiseInterface
     {
-        return $this->boards->bridge()->regions()->then(function (array $regions) use ($userId, $picked) {
+        return $this->boards->bridge()->regions()->then(function (array $regions) use ($userId, $picked, $prefix) {
             $region = $regions[$picked['region']] ?? null;
             if ($region === null) {
                 // Asleep or down: the card offers to wake it.
-                return $this->boards->requests($userId)->then(fn (array $found) => self::card($found, "That land isn't awake, so nothing was changed."));
+                return $this->boards->requests($userId)->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found, "That land isn't awake, so nothing was changed.")));
             }
 
             return $this->boards->bridge()->call($region['port'], 'plans_answer', [
                 'discord' => $userId, 'slot' => $picked['slot'], 'plan' => $picked['ticket'], 'answer' => $picked['answer'],
-            ])->then(function ($result) use ($userId, $picked) {
+            ])->then(function ($result) use ($userId, $picked, $prefix) {
                 $name = is_array($result) && is_string($result['name'] ?? null) ? WorkOrders::escape(mb_substr($result['name'], 0, 80)) : 'the request';
                 $done = $picked['answer'] === 'approve' ? "✅ Approved: $name." : "Declined: $name. It is off the board.";
 
-                return $this->boards->requests($userId)->then(fn (array $found) => self::card($found, $done));
+                return $this->boards->requests($userId)->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found, $done)));
             }, fn (\Throwable $e) => self::failure($e));
         });
     }
 
-    private function wake(string $userId, string $regionId): PromiseInterface
+    private function wake(string $userId, string $regionId, string $prefix): PromiseInterface
     {
         return $this->boards->wake($userId, $regionId)->then(
-            fn (array $woke) => $this->boards->requests($userId, $woke['region'])->then(fn (array $found) => self::card($found, WorkOrders::escape($woke['land']).($woke['awake'] ? ' is awake.' : ' is still waking. Press Refresh in a minute.'))),
+            fn (array $woke) => $this->boards->requests($userId, $woke['region'])->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found, WorkOrders::escape($woke['land']).($woke['awake'] ? ' is awake.' : ' is still waking. Press Refresh in a minute.')))),
             fn (\Throwable $e) => $e instanceof \InvalidArgumentException || ($e instanceof AgentBridgeError && $e->code_name === 'refused')
                 ? Reply::error($e->getMessage())
                 : Reply::error("The host didn't answer, so the land may still be asleep. Try again in a moment.")

@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Civ13\Command\Actions;
 
 use Civ13\Command\BaseAction;
+use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
 use Civ13\Command\Param;
 use Civ13\Command\Reply;
@@ -77,7 +78,9 @@ final class WorkOrderCancel extends BaseAction
             return resolve(Reply::error('Give the order number shown on the board.'));
         }
 
-        return $this->boards->load($invocation->userId)->then(function (array $found) use ($invocation, $picked, $order) {
+        $prefix = CustomId::activePrefix();
+
+        return $this->boards->load($invocation->userId)->then(function (array $found) use ($invocation, $picked, $order, $prefix) {
             if ($picked === null && ($incomplete = WorkOrders::incomplete($found))) {
                 return $incomplete;
             }
@@ -99,7 +102,7 @@ final class WorkOrderCancel extends BaseAction
             $board = $matches[0];
 
             return $this->boards->bridge()->call($board['port'], 'orders_cancel', ['discord' => $invocation->userId, 'slot' => $board['slot'], 'order' => $order])->then(
-                fn () => $this->boards->load($invocation->userId)->then(fn (array $fresh) => WorkOrders::card($fresh, "✅ Cancelled order #$order. Its unused coins went back to the strongbox.")),
+                fn () => $this->boards->load($invocation->userId)->then(fn (array $fresh) => CustomId::withPrefix($prefix, static fn () => WorkOrders::card($fresh, "✅ Cancelled order #$order. Its unused coins went back to the strongbox."))),
                 fn (\Throwable $e) => WorkOrders::failure($e, 'cancellation')
             );
         });

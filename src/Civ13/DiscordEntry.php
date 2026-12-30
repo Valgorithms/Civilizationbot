@@ -77,6 +77,7 @@ final class DiscordEntry
         private \Closure $linked,
         private \Closure $review,
         private ?\Closure $now = null,
+        private string $customIdPrefix = CustomId::PREFIX,
     ) {
         $this->enabled = ($saved['enabled'] ?? null) === true;
         foreach (is_array($saved['accounts'] ?? null) ? $saved['accounts'] : [] as $id => $row) {
@@ -134,7 +135,9 @@ final class DiscordEntry
                 return $http()->post(Endpoint::bind(Endpoint::CHANNEL_THREADS, (string) $civ13->channel_ids['tickets']), [
                     'name' => 'Discord player '.substr($id, -4), 'type' => 12, 'invitable' => false, 'auto_archive_duration' => 10080,
                 ])->then(fn ($thread): PromiseInterface => $post((string) $thread->id, $card));
-            }
+            },
+            null,
+            CustomId::prefixForRoot($civ13->command_root ?? \Civ13\Command\Registry::ROOT),
         );
     }
 
@@ -302,11 +305,11 @@ final class DiscordEntry
     }
 
     /** The buttons staff decide with. They run `/civstaff discord-play`, so its rank check applies. */
-    public static function buttons(string $id): ActionRow
+    public static function buttons(string $id, string $prefix = CustomId::PREFIX): ActionRow
     {
         return ActionRow::new()
-            ->addComponent(Button::new(Button::STYLE_SUCCESS, CustomId::act(self::KEY, "a-$id"))->setLabel('Let them in'))
-            ->addComponent(Button::new(Button::STYLE_DANGER, CustomId::act(self::KEY, "r-$id"))->setLabel('Refuse'));
+            ->addComponent(Button::new(Button::STYLE_SUCCESS, CustomId::act(self::KEY, "a-$id", $prefix))->setLabel('Let them in'))
+            ->addComponent(Button::new(Button::STYLE_DANGER, CustomId::act(self::KEY, "r-$id", $prefix))->setLabel('Refuse'));
     }
 
     private function card(string $id, int $joined, array $sameDevice): MessageBuilder
@@ -324,7 +327,7 @@ final class DiscordEntry
 
         return MessageBuilder::new()
             ->setAllowedMentions(['parse' => []])
-            ->addComponent(Container::new()->addComponent(TextDisplay::new($text))->addComponent(self::buttons($id)));
+            ->addComponent(Container::new()->addComponent(TextDisplay::new($text))->addComponent(self::buttons($id, $this->customIdPrefix)));
     }
 
     /** Whole days since the Discord account was made; its ID holds the time. */

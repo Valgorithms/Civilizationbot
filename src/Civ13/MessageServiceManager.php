@@ -353,6 +353,9 @@ class MessageServiceManager
                 return;
             } // Ignore bots and webhooks (including slash commands) to prevent infinite loops and other issues
             if (! $this->handle($message)) { // This section will be deprecated in the future
+                if (! $this->civ13->passive_guild_events) {
+                    return;
+                }
                 $this->relayOocMessage($message);
                 $message_filtered = $this->civ13->filterMessage($message);
                 if (! empty($this->civ13->functions['message'])) {
