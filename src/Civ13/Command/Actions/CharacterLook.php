@@ -97,8 +97,10 @@ final class CharacterLook extends BaseAction implements Completes
             return resolve(Reply::error('Choose a character slot from 1 to 4, or leave it out for the character you play now.'));
         }
 
+        $prefix = CustomId::activePrefix();
+
         return $this->pictures->view($invocation->userId, $slot)->then(
-            fn (array $seen) => self::card($seen, CustomId::act(self::KEY, $slot === null ? 'now' : (string) $slot), 'Only you see this.'),
+            fn (array $seen) => self::card($seen, CustomId::act(self::KEY, $slot === null ? 'now' : (string) $slot, $prefix), 'Only you see this.'),
             fn (\Throwable $e) => self::failure($e)
         );
     }

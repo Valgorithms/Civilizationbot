@@ -15,6 +15,7 @@ namespace Civ13\Command\Actions;
 
 use Civ13\Command\BaseAction;
 use Civ13\Command\Completes;
+use Civ13\Command\CustomId;
 use Civ13\Command\Invocation;
 use Civ13\Command\Param;
 use Civ13\Command\Reply;
@@ -112,8 +113,9 @@ final class MailSend extends BaseAction implements Completes
             return resolve(Reply::error('Name a member of your faction and write up to '.Mail::TEXT.' characters.'));
         }
         $to = trim($to);
+        $prefix = CustomId::activePrefix();
 
-        return $this->mail->load($invocation->userId)->then(function (array $found) use ($invocation, $to, $text, $slot) {
+        return $this->mail->load($invocation->userId)->then(function (array $found) use ($invocation, $to, $text, $slot, $prefix) {
             if (! $found['writers']) {
                 return Reply::error("None of your characters in a land that's awake belongs to a faction with a work board.");
             }
@@ -127,8 +129,8 @@ final class MailSend extends BaseAction implements Completes
             }
 
             return $this->mail->bridge()->call($writer['port'], 'mail_send', ['discord' => $invocation->userId, 'slot' => $writer['slot'], 'to' => $to, 'text' => $text])->then(
-                fn ($result) => $this->mail->load($invocation->userId)->then(fn (array $fresh) => MailView::card($fresh, '✉️ '.WorkOrders::escape($writer['name']).' sent a letter to '.WorkOrders::escape(is_string($result['to'] ?? null) ? $result['to'] : $to)
-                    .(is_int($result['minutes'] ?? null) ? '. It arrives in about '.max(1, $result['minutes']).' minute'.(max(1, $result['minutes']) === 1 ? '' : 's').'.' : '.'))),
+                fn ($result) => $this->mail->load($invocation->userId)->then(fn (array $fresh) => CustomId::withPrefix($prefix, static fn () => MailView::card($fresh, '✉️ '.WorkOrders::escape($writer['name']).' sent a letter to '.WorkOrders::escape(is_string($result['to'] ?? null) ? $result['to'] : $to)
+                    .(is_int($result['minutes'] ?? null) ? '. It arrives in about '.max(1, $result['minutes']).' minute'.(max(1, $result['minutes']) === 1 ? '' : 's').'.' : '.')))),
                 fn (\Throwable $e) => match (true) {
                     $e instanceof AgentBridgeError && in_array($e->code_name, WorkOrders::REFUSALS, true) => Reply::error('The board refused: '.$e->getMessage()),
                     $e instanceof AgentBridgeError && in_array($e->code_name, Mail::UNSUPPORTED, true) => Reply::error("That land can't take letters from Discord yet. Nothing was sent."),

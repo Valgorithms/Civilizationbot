@@ -31,6 +31,40 @@ final class Registry
 
     /** @var array<string, Action> */
     private array $actions = [];
+    public readonly string $playerRoot;
+    public readonly string $staffRoot;
+    public readonly string $customIdPrefix;
+
+    public function __construct(string $commandRoot = self::ROOT, ?string $staffRoot = null)
+    {
+        if (! preg_match('/^[a-z0-9_-]{1,16}$/D', $commandRoot)) {
+            throw new \InvalidArgumentException("`$commandRoot` is not a valid command root.");
+        }
+        $resolvedStaff = $staffRoot ?? self::defaultStaffRoot($commandRoot);
+        if ($resolvedStaff === $commandRoot || ! preg_match('/^[a-z0-9_-]{1,32}$/D', $resolvedStaff)) {
+            throw new \InvalidArgumentException("`$resolvedStaff` is not a valid distinct staff command root.");
+        }
+        $this->playerRoot = $commandRoot;
+        $this->staffRoot = $resolvedStaff;
+        $this->customIdPrefix = CustomId::prefixForRoot($commandRoot);
+    }
+
+    /** Default staff command root for `$commandRoot` (`civ` -> `civstaff`; custom `<root>` -> `<root>_staff`). */
+    public static function defaultStaffRoot(string $commandRoot = self::ROOT): string
+    {
+        return $commandRoot === self::ROOT ? self::STAFF_ROOT : $commandRoot.'_staff';
+    }
+
+    /** @return array{0: string, 1: string} */
+    public function roots(): array
+    {
+        return [$this->playerRoot, $this->staffRoot];
+    }
+
+    public function rootFor(Action $action): string
+    {
+        return in_array($action->tier(), [Tier::Everyone, Tier::Verified], true) ? $this->playerRoot : $this->staffRoot;
+    }
 
     public function add(Action ...$actions): self
     {
@@ -99,9 +133,12 @@ final class Registry
      */
     public function schema(string $root): array
     {
+        if (! in_array($root, [$this->playerRoot, $this->staffRoot], true)) {
+            throw new \InvalidArgumentException("Unknown command root `$root`.");
+        }
         $options = [];
         foreach ($this->actions as $action) {
-            if ($action instanceof HubOnly || self::root($action) !== $root) {
+            if ($action instanceof HubOnly || $this->rootFor($action) !== $root) {
                 continue;
             }
             $path = $action->path();
@@ -130,11 +167,11 @@ final class Registry
         $schema = [
             'type' => 1,
             'name' => $root,
-            'description' => $root === self::ROOT ? 'Civ13 commands' : 'Civ13 staff commands',
+            'description' => $root === $this->playerRoot ? 'Civ13 commands' : 'Civ13 staff commands',
             'contexts' => [0],
             'options' => array_values($options),
         ];
-        if ($root === self::STAFF_ROOT) {
+        if ($root === $this->staffRoot) {
             $schema['default_member_permissions'] = (string) (1 << 40); // MODERATE_MEMBERS
         }
         if (($size = self::schemaSize($schema)) > self::SCHEMA_BUDGET) {
@@ -201,7 +238,7 @@ final class Registry
             }
             $optionalSeen = $optionalSeen || ! $param->required;
         }
-        CustomId::run($key);
-        CustomId::form($key);
+        CustomId::run($key, $this->customIdPrefix);
+        CustomId::form($key, null, $this->customIdPrefix);
     }
 }

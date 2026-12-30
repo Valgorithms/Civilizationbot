@@ -75,8 +75,10 @@ final class FortressListAction extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
+        $prefix = CustomId::activePrefix();
+
         return $this->fortress->listing()->then(
-            fn (array $data) => self::card($data['directory'], $data['awake'], $invocation->source !== Invocation::SOURCE_SHARE)
+            fn (array $data) => CustomId::withPrefix($prefix, static fn () => self::card($data['directory'], $data['awake'], $invocation->source !== Invocation::SOURCE_SHARE))
         );
     }
 

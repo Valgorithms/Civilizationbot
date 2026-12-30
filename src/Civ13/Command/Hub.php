@@ -71,82 +71,88 @@ final class Hub
 
     public function home(?Member $member): Reply
     {
-        $categories = $this->visibleCategories($member);
-        $lines = [];
-        foreach ($categories as $slug => $name) {
-            $count = count($this->visible($slug, $member));
-            $lines[] = "**$name** · $count command".($count === 1 ? '' : 's');
-        }
-        $container = Container::new()->setAccentColor(self::ACCENT)
-            ->addComponent(TextDisplay::new("## Civ13 commands\nUse a shortcut below or pick a category. Everything here also works as `/civ` (or `/civstaff` for staff) and with `!`."))
-            ->addComponent(Separator::new())
-            ->addComponent(TextDisplay::new($lines ? implode(PHP_EOL, $lines) : 'No commands are available to you here.'));
+        return CustomId::withPrefix($this->registry->customIdPrefix, function () use ($member): Reply {
+            $categories = $this->visibleCategories($member);
+            $lines = [];
+            foreach ($categories as $slug => $name) {
+                $count = count($this->visible($slug, $member));
+                $lines[] = "**$name** · $count command".($count === 1 ? '' : 's');
+            }
+            $playerRoot = $this->registry->playerRoot;
+            $staffRoot = $this->registry->staffRoot;
+            $container = Container::new()->setAccentColor(self::ACCENT)
+                ->addComponent(TextDisplay::new("## Civ13 commands\nUse a shortcut below or pick a category. Everything here also works as `/{$playerRoot}` (or `/{$staffRoot}` for staff) and with `!`."))
+                ->addComponent(Separator::new())
+                ->addComponent(TextDisplay::new($lines ? implode(PHP_EOL, $lines) : 'No commands are available to you here.'));
 
-        $shortcuts = [];
-        foreach (self::QUICK_LAUNCH as $key => $label) {
-            $action = $this->registry->get($key);
-            if ($action !== null && $this->gate->allows($action, $member)) {
-                $shortcuts[] = Button::new($key === 'panel' ? Button::STYLE_PRIMARY : Button::STYLE_SECONDARY, CustomId::run($key))
-                    ->setLabel($label);
-                if (count($shortcuts) >= 5) {
-                    break;
+            $shortcuts = [];
+            foreach (self::QUICK_LAUNCH as $key => $label) {
+                $action = $this->registry->get($key);
+                if ($action !== null && $this->gate->allows($action, $member)) {
+                    $shortcuts[] = Button::new($key === 'panel' ? Button::STYLE_PRIMARY : Button::STYLE_SECONDARY, CustomId::run($key))
+                        ->setLabel($label);
+                    if (count($shortcuts) >= 5) {
+                        break;
+                    }
                 }
             }
-        }
-        if ($shortcuts !== []) {
-            $row = ActionRow::new();
-            foreach ($shortcuts as $button) {
-                $row->addComponent($button);
+            if ($shortcuts !== []) {
+                $row = ActionRow::new();
+                foreach ($shortcuts as $button) {
+                    $row->addComponent($button);
+                }
+                $container->addComponent($row);
             }
-            $container->addComponent($row);
-        }
 
-        if ($categories) {
-            $container->addComponent(ActionRow::new()->addComponent($this->categorySelect($categories, null)));
-        }
+            if ($categories) {
+                $container->addComponent(ActionRow::new()->addComponent($this->categorySelect($categories, null)));
+            }
 
-        return Reply::v2([$container]);
+            return Reply::v2([$container]);
+        });
     }
 
     public function category(string $slug, int $page, ?Member $member): Reply
     {
-        $categories = $this->visibleCategories($member);
-        if (! isset($categories[$slug])) {
-            return $this->home($member);
-        }
-        $actions = $this->visible($slug, $member);
-        $pages = max(1, (int) ceil(count($actions) / self::PER_PAGE));
-        $page = min(max(0, $page), $pages - 1);
-        $container = Container::new()->setAccentColor(self::ACCENT)
-            ->addComponent(TextDisplay::new("## {$categories[$slug]}".($pages > 1 ? ' · page '.($page + 1)." of $pages" : '')))
-            ->addComponent(ActionRow::new()->addComponent($this->categorySelect($categories, $slug)))
-            ->addComponent(Separator::new());
-        foreach (array_slice($actions, $page * self::PER_PAGE, self::PER_PAGE) as $action) {
-            $usage = $action instanceof HubOnly ? $action->usage() : '/'.Registry::root($action).' '.implode(' ', $action->path());
-            $container->addComponent(
-                Section::new()
-                    ->addComponent(TextDisplay::new("**{$action->label()}**\n{$action->description()}\n-# `$usage`"))
-                    ->setAccessory(
-                        Button::new($action->params() ? Button::STYLE_SECONDARY : Button::STYLE_PRIMARY, CustomId::run(Registry::key($action)))
-                            ->setLabel($action->params() ? 'Fill in' : 'Run')
-                    )
-            );
-        }
-        $nav = ActionRow::new()->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::home())->setLabel('Menu'));
-        if ($pages > 1) {
-            $nav->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::category($slug, $page - 1))->setLabel('Previous')->setDisabled($page === 0));
-            $nav->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::category($slug, $page + 1))->setLabel('Next')->setDisabled($page >= $pages - 1));
-        }
+        return CustomId::withPrefix($this->registry->customIdPrefix, function () use ($slug, $page, $member): Reply {
+            $categories = $this->visibleCategories($member);
+            if (! isset($categories[$slug])) {
+                return $this->home($member);
+            }
+            $actions = $this->visible($slug, $member);
+            $pages = max(1, (int) ceil(count($actions) / self::PER_PAGE));
+            $page = min(max(0, $page), $pages - 1);
+            $container = Container::new()->setAccentColor(self::ACCENT)
+                ->addComponent(TextDisplay::new("## {$categories[$slug]}".($pages > 1 ? ' · page '.($page + 1)." of $pages" : '')))
+                ->addComponent(ActionRow::new()->addComponent($this->categorySelect($categories, $slug)))
+                ->addComponent(Separator::new());
+            foreach (array_slice($actions, $page * self::PER_PAGE, self::PER_PAGE) as $action) {
+                $usage = $action instanceof HubOnly ? $action->usage() : '/'.$this->registry->rootFor($action).' '.implode(' ', $action->path());
+                $container->addComponent(
+                    Section::new()
+                        ->addComponent(TextDisplay::new("**{$action->label()}**\n{$action->description()}\n-# `$usage`"))
+                        ->setAccessory(
+                            Button::new($action->params() ? Button::STYLE_SECONDARY : Button::STYLE_PRIMARY, CustomId::run(Registry::key($action)))
+                                ->setLabel($action->params() ? 'Fill in' : 'Run')
+                        )
+                );
+            }
+            $nav = ActionRow::new()->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::home())->setLabel('Menu'));
+            if ($pages > 1) {
+                $nav->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::category($slug, $page - 1))->setLabel('Previous')->setDisabled($page === 0));
+                $nav->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::category($slug, $page + 1))->setLabel('Next')->setDisabled($page >= $pages - 1));
+            }
 
-        return Reply::v2([$container, $nav]);
+            return Reply::v2([$container, $nav]);
+        });
     }
 
     /** Navigation shown under a command's result. @return list<object> */
     public function resultNavigation(Action $action): array
     {
-        return [ActionRow::new()
+        return CustomId::withPrefix($this->registry->customIdPrefix, static fn (): array => [ActionRow::new()
             ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::category(Registry::slug($action->category())))->setLabel('Back to '.Reply::clip($action->category(), 60)))
-            ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::home())->setLabel('Menu'))];
+            ->addComponent(Button::new(Button::STYLE_SECONDARY, CustomId::home())->setLabel('Menu'))]);
     }
 
     /** The form fields for a command's parameters. @return list<Label> */

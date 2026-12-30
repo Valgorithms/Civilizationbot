@@ -68,14 +68,16 @@ final class WorldOverview extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
-        return CharacterView::promise($this->load)->then(function (?array $world) use ($invocation) {
+        $prefix = CustomId::activePrefix();
+
+        return CharacterView::promise($this->load)->then(function (?array $world) use ($invocation, $prefix) {
             if (! $world || ! $world['regions']) {
                 return Reply::text("The world's status isn't available right now. Try again in a few minutes.", 'World overview');
             }
 
             $page = $invocation->arg('value');
 
-            return self::card($world, $invocation->source !== Invocation::SOURCE_SHARE, is_string($page) && ctype_digit($page) ? (int) $page : 0);
+            return CustomId::withPrefix($prefix, static fn () => self::card($world, $invocation->source !== Invocation::SOURCE_SHARE, is_string($page) && ctype_digit($page) ? (int) $page : 0));
         });
     }
 

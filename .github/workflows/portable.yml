@@ -51,6 +51,7 @@ jobs:
       - run: php tests/windows/ready.php
       - run: php tests/windows/ready.php vendor/autoload.php --hosted
       - run: php tests/windows/ready.php vendor/autoload.php --unconfigured
+      - run: php tests/local/cloud-command-root.php vendor/autoload.php
       - name: Windows file IPC and role-list contracts
         if: runner.os == 'Windows'
         timeout-minutes: 2

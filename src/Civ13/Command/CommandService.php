@@ -35,13 +35,35 @@ final class CommandService
     /** @var array<string, string> Game server key => name, for naming per-server older commands. */
     private readonly array $servers;
     private readonly \Closure $messages;
-    /** Message-handler names the hub adds itself; never offered as older commands. */
-    private const OWN_ROUTES = [Registry::ROOT, 'menu', Registry::ROOT.' ', Registry::STAFF_ROOT.' '];
+    /** @return list<string> Message-handler names the hub adds itself; never offered as older commands. */
+    private function ownRoutes(): array
+    {
+        $routes = [$this->registry->playerRoot, $this->registry->playerRoot.' ', $this->registry->staffRoot.' '];
+        if ($this->registry->playerRoot === Registry::ROOT) {
+            $routes[] = 'menu';
+        }
+        $normalizedSymbol = ltrim(strtolower(trim($this->prefix)), '/!');
+        if ($normalizedSymbol !== '' && $normalizedSymbol === $this->registry->playerRoot) {
+            $routes[] = 'menu';
+            foreach ($this->registry->all() as $action) {
+                if ($action instanceof HubOnly) {
+                    continue;
+                }
+                if ($this->registry->rootFor($action) === $this->registry->playerRoot) {
+                    $head = $action->path()[0];
+                    $routes[] = $head;
+                    $routes[] = "$head ";
+                }
+            }
+        }
+
+        return array_values(array_unique($routes));
+    }
 
     /**
      * @param callable(\Discord\Parts\User\Member, list<string>): bool $hasRank
      * @param list<Action>                                              $actions Extra actions beyond the built-in ones.
-     * @param array{status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail, help?: \Civ13\World\PlayerHelp, entry?: \Civ13\DiscordEntry, fortress?: \Civ13\World\FortressPlay} $services
+     * @param array{command_root?: string, staff_command_root?: string, status?: callable, lookup?: callable, prefix?: string, servers?: array<string, string>, messages?: callable, characters?: callable, web?: \Civ13\Character\WebProfiles, world?: callable, boards?: \Civ13\World\WorkBoards, ai?: \Civ13\World\AiJobs, pictures?: \Civ13\World\ViewPictures, notices?: \Civ13\World\Notices, mail?: \Civ13\World\Mail, help?: \Civ13\World\PlayerHelp, entry?: \Civ13\DiscordEntry, fortress?: \Civ13\World\FortressPlay} $services
      */
     public function __construct(callable $hasRank, array $services = [], array $actions = [], ?LoggerInterface $logger = null)
     {
@@ -49,7 +71,13 @@ final class CommandService
         $this->prefix = (string) ($services['prefix'] ?? '!');
         $this->servers = array_map('strval', (array) ($services['servers'] ?? []));
         $this->messages = \Closure::fromCallable($services['messages'] ?? [self::class, 'hubMessage']);
-        $this->registry = new Registry();
+        $commandRoot = is_string($services['command_root'] ?? null) && $services['command_root'] !== ''
+            ? $services['command_root']
+            : Registry::ROOT;
+        $staffRoot = is_string($services['staff_command_root'] ?? null) && $services['staff_command_root'] !== ''
+            ? $services['staff_command_root']
+            : null;
+        $this->registry = new Registry($commandRoot, $staffRoot);
         $this->gate = new Gate($hasRank);
         $this->hub = new Hub($this->registry, $this->gate);
         $this->router = new Router($this->registry, $this->hub, $this->gate, $logger);
@@ -142,9 +170,9 @@ final class CommandService
         $this->registry->add(...$actions);
         if (isset($services['help'])) {
             // Help may suggest the public commands, never staff ones.
-            $public = array_filter($this->registry->all(), fn (Action $action) => Registry::root($action) === Registry::ROOT && ! $action instanceof Actions\Menu);
+            $public = array_filter($this->registry->all(), fn (Action $action) => $this->registry->rootFor($action) === $this->registry->playerRoot && ! $action instanceof Actions\Menu);
             $services['help']->useCommands(array_values(array_map(fn (Action $action) => [
-                'command' => '/'.Registry::ROOT.' '.implode(' ', $action->path()),
+                'command' => '/'.$this->registry->playerRoot.' '.implode(' ', $action->path()),
                 'description' => $action->description(),
             ], $public)));
         }
@@ -405,6 +433,7 @@ final class CommandService
         return new self(
             fn ($member, array $ranks): bool => self::memberHasRank($civ13->role_ids, $member, $ranks),
             [
+                'command_root' => $civ13->command_root ?? Registry::ROOT,
                 'status' => fn () => $civ13->createServerstatusCard(),
                 'lookup' => function (string $id) use ($civ13): ?array {
                     try {
@@ -460,7 +489,7 @@ final class CommandService
     {
         foreach ($this->registry->all() as $action) {
             $discord->listenCommand(
-                [Registry::root($action), ...$action->path()],
+                [$this->registry->rootFor($action), ...$action->path()],
                 fn (Interaction $interaction) => $this->router->handleSlash($interaction, $action)->then(null, fn (\Throwable $e) => $this->logDelivery($interaction, $e)),
                 $action instanceof Completes ? function (Interaction $interaction, $option = null) use ($action) {
                     $this->suggest($interaction, $action, $option);
@@ -528,10 +557,31 @@ final class CommandService
      */
     public function attachPrefix(object $handler): void
     {
-        $handler->offsetSet(Registry::ROOT, fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, Registry::ROOT, ''), [], 'exact', 'Open the command menu');
-        $handler->offsetSet('menu', fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, Registry::ROOT, ''), [], 'exact', 'Open the command menu');
-        foreach ([Registry::ROOT, Registry::STAFF_ROOT] as $root) {
+        $playerRoot = $this->registry->playerRoot;
+        $staffRoot = $this->registry->staffRoot;
+        $handler->offsetSet($playerRoot, fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, $playerRoot, ''), [], 'exact', 'Open the command menu');
+        if ($playerRoot === Registry::ROOT) {
+            $handler->offsetSet('menu', fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, $playerRoot, ''), [], 'exact', 'Open the command menu');
+        }
+        foreach ([$playerRoot, $staffRoot] as $root) {
             $handler->offsetSet("$root ", fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, $root, substr((string) $message_filtered['message_content'], strlen($root) + 1)), [], 'str_starts_with', "/$root commands; try `$root help`");
+        }
+        // When `command_symbol` already names the root itself (for example `/cloud` or `/cloud_staff`),
+        // `filterMessage()` strips that symbol, so `/cloud server status` arrives as `server status`.
+        $normalizedSymbol = ltrim(strtolower(trim($this->prefix)), '/!');
+        if ($normalizedSymbol !== '' && $normalizedSymbol === $playerRoot) {
+            $handler->offsetSet('menu', fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, $playerRoot, ''), [], 'exact', 'Open the command menu');
+            foreach ($this->registry->all() as $action) {
+                if ($action instanceof HubOnly) {
+                    continue;
+                }
+                $actionRoot = $this->registry->rootFor($action);
+                $head = $action->path()[0];
+                if ($actionRoot === $playerRoot && $head !== 'menu') {
+                    $handler->offsetSet($head, fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, $playerRoot, (string) $message_filtered['message_content']), [], 'exact', $action->description());
+                    $handler->offsetSet("$head ", fn (Message $message, string $command, array $message_filtered): PromiseInterface => $this->prefix($message, $playerRoot, (string) $message_filtered['message_content']), [], 'str_starts_with', $action->description());
+                }
+            }
         }
     }
 
@@ -547,9 +597,10 @@ final class CommandService
         $table = $handler->toArray();
         $seen = [];
         $added = 0;
+        $ownRoutes = $this->ownRoutes();
         foreach ($table['handlers'] ?? [] as $endpoint => $callback) {
             $endpoint = (string) $endpoint;
-            if (in_array($endpoint, self::OWN_ROUTES, true) || in_array($endpoint, Legacy\Catalog::HIDDEN, true) || ! is_callable($callback) || isset($seen[$id = spl_object_id((object) $callback)])) {
+            if (in_array($endpoint, $ownRoutes, true) || in_array($endpoint, Legacy\Catalog::HIDDEN, true) || ! is_callable($callback) || isset($seen[$id = spl_object_id((object) $callback)])) {
                 continue;
             }
             $seen[$id] = true;
@@ -592,18 +643,20 @@ final class CommandService
     /** Runs a prefix command and replies to its message. */
     public function prefix(Message $message, string $root, string $text): PromiseInterface
     {
+        $playerRoot = $this->registry->playerRoot;
+        $staffRoot = $this->registry->staffRoot;
         $base = new Invocation(Invocation::SOURCE_PREFIX, (string) ($message->author->id ?? ''), $message->member ?? null, [], $message->guild_id ?? null, $message->channel_id ?? null);
         if (trim($text) === '') {
             return $message->reply($this->hub->home($base->member)->toMessage());
         }
         if (! $parsed = $this->parser->parse($root, $text)) {
-            return $message->reply(Reply::error("There's no `$root ".strtok(trim($text), ' ')."` command. Try `".Registry::ROOT." help` or `menu`.")->toMessage());
+            return $message->reply(Reply::error("There's no `$root ".strtok(trim($text), ' ')."` command. Try `{$playerRoot} help` or `menu`.")->toMessage());
         }
 
         $action = $parsed['action'];
-        if ($action->ephemeral() && Registry::root($action) === Registry::STAFF_ROOT) {
+        if ($action->ephemeral() && $this->registry->rootFor($action) === $staffRoot) {
             // Staff results are private; a channel reply would show them to everyone.
-            return $message->reply(Reply::text("Staff results are private. Use `/".Registry::STAFF_ROOT.' '.implode(' ', $action->path())."` or the menu (`/".Registry::ROOT." menu`).")->toMessage());
+            return $message->reply(Reply::text("Staff results are private. Use `/{$staffRoot} ".implode(' ', $action->path())."` or the menu (`/{$playerRoot} menu`).")->toMessage());
         }
 
         return $this->router->runPrefix($action, $base, $parsed['raw'])
@@ -628,7 +681,7 @@ final class CommandService
     public function reconcile(object $commands, callable $save, ?callable $unchanged = null): PromiseInterface
     {
         $saves = [];
-        foreach ([Registry::ROOT, Registry::STAFF_ROOT] as $root) {
+        foreach ($this->registry->roots() as $root) {
             $schema = $this->registry->schema($root);
             if (! $schema['options']) {
                 continue;

@@ -201,8 +201,10 @@ final class Verify extends BaseAction
                 return resolve($this->card($status, 'Complete all three SS14 verification steps first, then click **Check status**.', self::ACCENT_PENDING));
             }
 
+            $prefix = CustomId::activePrefix();
+
             return resolve(null)->then(fn () => ($this->processSs14)($invocation->member))->then(
-                function (mixed $result) use ($invocation): Reply {
+                function (mixed $result) use ($invocation, $prefix): Reply {
                     $message = is_string($result) && trim($result) !== ''
                         ? trim($result)
                         : 'SS14 verification completed.';
@@ -211,13 +213,13 @@ final class Verify extends BaseAction
                         ? self::ACCENT_ERROR
                         : (($fresh['ss14_linked'] || ($fresh['civ13_ckey'] !== null && $fresh['civ13_role'])) ? self::ACCENT_OK : self::ACCENT_PENDING);
 
-                    return $this->card($fresh, $message, $accent);
+                    return CustomId::withPrefix($prefix, fn () => $this->card($fresh, $message, $accent));
                 },
-                fn (\Throwable $e): Reply => $this->card(
+                fn (\Throwable $e): Reply => CustomId::withPrefix($prefix, fn () => $this->card(
                     $status,
                     '⚠️ SS14 verification failed: '.Reply::clip($e->getMessage(), 300),
                     self::ACCENT_ERROR
-                )
+                ))
             );
         }
 
@@ -226,22 +228,24 @@ final class Verify extends BaseAction
 
     private function doRestore(Invocation $invocation, string $ckey): PromiseInterface
     {
+        $prefix = CustomId::activePrefix();
+
         return resolve(null)->then(fn () => ($this->restoreCiv13Role)($invocation->member, $ckey))->then(
-            function () use ($invocation, $ckey): Reply {
+            function () use ($invocation, $ckey, $prefix): Reply {
                 $fresh = $this->readStatus($invocation->userId, $invocation->member);
                 $fresh['civ13_role'] = true;
 
-                return $this->card(
+                return CustomId::withPrefix($prefix, fn () => $this->card(
                     $fresh,
                     '✅ Restored the **Verified** role for `'.self::safeCode($ckey).'`.',
                     self::ACCENT_OK
-                );
+                ));
             },
-            fn (\Throwable $e): Reply => $this->card(
+            fn (\Throwable $e): Reply => CustomId::withPrefix($prefix, fn () => $this->card(
                 $this->readStatus($invocation->userId, $invocation->member),
                 '⚠️ Could not restore your **Verified** role right now. Please try again or contact staff.',
                 self::ACCENT_ERROR
-            )
+            ))
         );
     }
 

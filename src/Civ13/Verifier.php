@@ -113,10 +113,16 @@ class Verifier
             // No role sync, provision replay, registration or member/thread mutation listeners.
             $initialize = function (): void {
                 $this->refreshHosted();
-                $this->verifierStatusTimer();
+                if ($this->civ13->passive_guild_events) {
+                    $this->verifierStatusTimer();
+                }
                 $this->setup();
             };
             $this->civ13->ready ? $initialize() : $this->discord->once('init', $initialize);
+            return;
+        }
+        if (! $this->civ13->passive_guild_events) {
+            $this->civ13->ready ? $this->setup() : $this->discord->once('init', fn () => $this->setup());
             return;
         }
         $this->civ13->discord->on('GUILD_MEMBER_ADD', function (Member $member): void {

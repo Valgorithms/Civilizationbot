@@ -18,9 +18,24 @@ final class PortableProfile
             if (!is_string($profile[$field] ?? null) || !self::absolute($profile[$field]) || str_contains($profile[$field], "\0")) { throw new \InvalidArgumentException('Absolute configured path required: '.$field); }
         }
         if (!is_dir($profile['root']) || !is_dir($profile['state_dir']) || !is_dir($profile['gitdir'])) { throw new \InvalidArgumentException('Configured directories must exist'); }
-        if (!is_array($profile['servers'] ?? null) || count($profile['servers']) !== 1) { throw new \InvalidArgumentException('Portable profile requires exactly one explicitly configured test server'); }
+        if (!is_array($profile['servers'] ?? null) || $profile['servers'] === [] || count($profile['servers']) > 8) { throw new \InvalidArgumentException('Portable profile requires 1 to 8 explicitly configured servers'); }
+        $customRoot = is_array($profile['options'] ?? null)
+            && is_string($profile['options']['command_root'] ?? null)
+            && $profile['options']['command_root'] !== ''
+            && $profile['options']['command_root'] !== 'civ';
+        $primarySeen = false;
         foreach ($profile['servers'] as $key => &$server) {
-            if (!is_string($key) || !preg_match('/^[a-z0-9_]{1,32}$/D', $key) || !is_array($server) || !is_string($server['basedir'] ?? null) || !self::absolute($server['basedir']) || !is_dir($server['basedir']) || ($server['ip'] ?? null) !== '127.0.0.1' || ($server['port'] ?? null) !== 1714) { throw new \InvalidArgumentException('Expected explicit loopback TEST1714 server'); }
+            $isShard = is_array($server) && is_string($server['shard_of'] ?? null) && $server['shard_of'] !== '';
+            $validPort = is_array($server) && is_int($server['port'] ?? null) && (
+                (!$isShard && !$primarySeen && $server['port'] === 1714)
+                || ($customRoot && $server['port'] >= 1024 && $server['port'] <= 65535)
+                || (($isShard || $primarySeen) && $server['port'] >= 1024 && $server['port'] <= 65535)
+            );
+            if (!is_string($key) || !preg_match('/^[a-z0-9_]{1,32}$/D', $key) || !is_array($server) || !is_string($server['basedir'] ?? null) || !self::absolute($server['basedir']) || !is_dir($server['basedir']) || ($server['ip'] ?? null) !== '127.0.0.1' || !$validPort) { throw new \InvalidArgumentException('Expected explicit loopback TEST1714 server'); }
+            if (!$isShard) { $primarySeen = true; }
+            if ($isShard && (!isset($profile['servers'][$server['shard_of']]) || $server['shard_of'] === $key)) {
+                throw new \InvalidArgumentException('shard_of must reference another configured server key');
+            }
             foreach (['name', 'host'] as $field) {
                 if (!is_string($server[$field] ?? null) || $server[$field] === '') { throw new \InvalidArgumentException('Explicit server identity required'); }
             }
@@ -44,6 +59,60 @@ final class PortableProfile
                     foreach (['python', 'script', 'config'] as $field) {
                         if (!is_string($gaia[$field] ?? null) || !self::absolute($gaia[$field]) || !is_file($gaia[$field])) { throw new \InvalidArgumentException('gaia_host needs an existing absolute '.$field.' path'); }
                     }
+                }
+            }
+            if (isset($server['shard_group'])) {
+                $shard = $server['shard_group'];
+                if (!is_array($shard) || !is_bool($shard['enabled'] ?? null) || ($shard['enabled'] && !$server['enabled'])) {
+                    throw new \InvalidArgumentException('Explicit shard_group and server activation flags required');
+                }
+                if ($shard['enabled']) {
+                    if (($server['native_lifecycle']['enabled'] ?? false) === true || ($server['gaia_host']['enabled'] ?? false) === true) {
+                        throw new \InvalidArgumentException('Enable only one of shard_group, gaia_host or native_lifecycle');
+                    }
+                    foreach (['python', 'script', 'config'] as $field) {
+                        if (!is_string($shard[$field] ?? null) || !self::absoluteAdminFile($shard[$field]) || !is_file($shard[$field])) {
+                            throw new \InvalidArgumentException('shard_group needs an existing absolute '.$field.' path');
+                        }
+                    }
+                    if (!is_string($shard['region'] ?? null) || preg_match('/^[a-z0-9_-]{1,32}$/D', $shard['region']) !== 1) {
+                        throw new \InvalidArgumentException('shard_group region must be a plain region id');
+                    }
+                    if (array_key_exists('kill', $shard) && !in_array($shard['kill'], ['stop', 'kill'], true)) {
+                        throw new \InvalidArgumentException('shard_group kill must be stop or kill');
+                    }
+                    if (array_key_exists('systemd_scope', $shard) && !in_array($shard['systemd_scope'], ['', 'auto', 'system', 'user'], true)) {
+                        throw new \InvalidArgumentException('shard_group systemd_scope must be auto, system or user');
+                    }
+                }
+            }
+            if (isset($server['deploy'])) {
+                $deploy = $server['deploy'];
+                if (!is_array($deploy) || !is_bool($deploy['enabled'] ?? null) || ($deploy['enabled'] && !$server['enabled'])) {
+                    throw new \InvalidArgumentException('Explicit deploy and server activation flags required');
+                }
+                if ($deploy['enabled']) {
+                    foreach (['python', 'script', 'config'] as $field) {
+                        if (!is_string($deploy[$field] ?? null) || !self::absoluteAdminFile($deploy[$field]) || !is_file($deploy[$field])) {
+                            throw new \InvalidArgumentException('deploy needs an existing absolute '.$field.' path');
+                        }
+                    }
+                    if (array_key_exists('host_unit', $deploy) && $deploy['host_unit'] !== null
+                        && (!is_string($deploy['host_unit']) || preg_match('/^[A-Za-z0-9][A-Za-z0-9_.@-]{0,80}\.service$/D', $deploy['host_unit']) !== 1)) {
+                        throw new \InvalidArgumentException('deploy host_unit must be a plain *.service name');
+                    }
+                    if (array_key_exists('systemd_scope', $deploy) && !in_array($deploy['systemd_scope'], ['', 'auto', 'system', 'user'], true)) {
+                        throw new \InvalidArgumentException('deploy systemd_scope must be auto, system or user');
+                    }
+                }
+            }
+            if (array_key_exists('alternate_group', $server)) {
+                $alt = $server['alternate_group'];
+                if (!is_array($alt) || !is_string($alt['config'] ?? null) || !self::absoluteAdminFile($alt['config'])) {
+                    throw new \InvalidArgumentException('alternate_group config must be an explicit absolute path');
+                }
+                if (array_key_exists('name', $alt) && (!is_string($alt['name']) || trim($alt['name']) === '' || strlen($alt['name']) > 80)) {
+                    throw new \InvalidArgumentException('alternate_group name must be a non-empty string');
                 }
             }
             if (array_key_exists('shards', $server)) {
@@ -70,7 +139,8 @@ final class PortableProfile
             $server['key'] = $key;
         }
         unset($server);
-        if (!is_int($profile['http_port'] ?? null) || $profile['http_port'] < 1024 || $profile['http_port'] > 65535 || $profile['http_port'] === 1714) { throw new \InvalidArgumentException('Distinct explicit local HTTP port required'); }
+        $serverPorts = array_map(static fn (array $s): int => (int) $s['port'], $profile['servers']);
+        if (!is_int($profile['http_port'] ?? null) || $profile['http_port'] < 1024 || $profile['http_port'] > 65535 || $profile['http_port'] === 1714 || in_array($profile['http_port'], $serverPorts, true)) { throw new \InvalidArgumentException('Distinct explicit local HTTP port required'); }
         if (!is_array($profile['options'] ?? null)) { throw new \InvalidArgumentException('Explicit portable options required'); }
         foreach (['channel_ids', 'role_ids'] as $field) {
             if (!is_array($profile['options'][$field] ?? null)) { throw new \InvalidArgumentException('Explicit destination map required: '.$field); }
@@ -114,6 +184,9 @@ final class PortableProfile
             $server['admin_file'] = $server['basedir'].'/SQL/admins.txt';
         }
         if ($gaia) { $server['gaia_host']['config'] = $server['basedir'].'/data/shard-host/host.json'; }
+        if (($server['shard_group']['enabled'] ?? false) === true) {
+            $server['shard_group']['region'] = $front;
+        }
         return $server;
     }
 
@@ -127,6 +200,21 @@ final class PortableProfile
                 throw new \InvalidArgumentException('Expected explicit Discord identity: '.$field);
             }
             $options[$field] = $value;
+        }
+        if (array_key_exists('command_root', $options)) {
+            if (!is_string($options['command_root']) || preg_match('/^[a-z0-9_-]{1,16}$/D', $options['command_root']) !== 1) {
+                throw new \InvalidArgumentException('command_root must match ^[a-z0-9_-]{1,16}$');
+            }
+        }
+        if (array_key_exists('command_symbol', $options)) {
+            if (!is_string($options['command_symbol']) || trim($options['command_symbol']) === '' || strlen($options['command_symbol']) > 32 || preg_match('/[\x00-\x1F\x7F]/', $options['command_symbol']) === 1) {
+                throw new \InvalidArgumentException('command_symbol must be a non-empty single-line string');
+            }
+        }
+        foreach (['legacy_slash_enabled', 'passive_guild_events', 'allow_mention_prefix'] as $boolOption) {
+            if (array_key_exists($boolOption, $options) && !is_bool($options[$boolOption])) {
+                throw new \InvalidArgumentException($boolOption.' must be a boolean');
+            }
         }
         $options['gitdir'] = $profile['gitdir'];
         $options['filecache_path'] = $profile['state_dir'].'/json/';

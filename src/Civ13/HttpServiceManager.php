@@ -773,9 +773,9 @@ class HttpServiceManager
                 \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, $thread),
                 ['content' => mb_substr($text, 0, 2000), 'allowed_mentions' => $none]
             ),
-            postCard: static fn (string $thread, string $handle, string $kind, ?string $ckey = null): PromiseInterface => $http->post(
+            postCard: fn (string $thread, string $handle, string $kind, ?string $ckey = null): PromiseInterface => $http->post(
                 \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGES, $thread),
-                self::ticketCard($handle, $kind, $ckey)
+                self::ticketCard($handle, $kind, $ckey, null, 'open', $this->civ13->command_root ?? \Civ13\Command\Registry::ROOT)
             ),
             addMember: static fn (string $thread, string $user): PromiseInterface => $http->put(
                 \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::THREAD_MEMBER, $thread, $user)
@@ -816,10 +816,13 @@ class HttpServiceManager
         ?string $ckey = null,
         ?string $statusLine = null,
         string $state = 'open',
+        string $commandRoot = \Civ13\Command\Registry::ROOT,
     ): array {
+        $ticketPrefix = $commandRoot === \Civ13\Command\Registry::ROOT ? 'ticket:' : "{$commandRoot}_ticket:";
+        $customIdPrefix = \Civ13\Command\CustomId::prefixForRoot($commandRoot);
         $closed = $state !== 'open';
-        $button = static function (string $action, string $label, int $style) use ($handle, $closed): array {
-            $b = ['type' => 2, 'style' => $style, 'label' => $label, 'custom_id' => "ticket:{$action}:{$handle}"];
+        $button = static function (string $action, string $label, int $style) use ($handle, $closed, $ticketPrefix): array {
+            $b = ['type' => 2, 'style' => $style, 'label' => $label, 'custom_id' => "{$ticketPrefix}{$action}:{$handle}"];
             if ($closed) {
                 $b['disabled'] = true;
             }
@@ -854,7 +857,7 @@ class HttpServiceManager
                     'type' => 2,
                     'style' => 2,
                     'label' => 'Player Dossier',
-                    'custom_id' => \Civ13\Command\CustomId::act(\Civ13\Command\Actions\StaffPlayer::KEY, 'o_'.$lowerCkey),
+                    'custom_id' => \Civ13\Command\CustomId::act(\Civ13\Command\Actions\StaffPlayer::KEY, 'o_'.$lowerCkey, $customIdPrefix),
                 ];
             }
         }
@@ -891,14 +894,16 @@ class HttpServiceManager
     private function listenForTickets(): void
     {
         $this->discord->on('message', function (Message $message): void {
-            if ($this->tickets === null || $message->author?->bot || $message->webhook_id) {
+            if (! $this->civ13->passive_guild_events || $this->tickets === null || $message->author?->bot || $message->webhook_id) {
                 return;
             }
             $this->tickets->fromDiscord((string) $message->channel_id, (string) $message->author->id, (string) ($message->member->nick ?? $message->author->global_name ?? $message->author->username), $this->ticketStaff($message->member), (string) $message->content);
         });
         $this->discord->on(\Discord\WebSockets\Event::INTERACTION_CREATE, function (\Discord\Parts\Interactions\Interaction $interaction): void {
             $id = $interaction->data->custom_id ?? null;
-            if ($this->tickets === null || !is_string($id) || !str_starts_with($id, 'ticket:')) {
+            $commandRoot = $this->civ13->command_root ?? \Civ13\Command\Registry::ROOT;
+            $ticketPrefix = $commandRoot === \Civ13\Command\Registry::ROOT ? 'ticket:' : "{$commandRoot}_ticket:";
+            if ($this->tickets === null || !is_string($id) || !str_starts_with($id, $ticketPrefix)) {
                 return;
             }
             [, $action, $handle] = array_pad(explode(':', $id, 3), 3, '');
@@ -917,7 +922,7 @@ class HttpServiceManager
                     : ucfirst($ticket['state'])." by **{$name}**";
                 $this->discord->getHttpClient()->patch(
                     \Discord\Http\Endpoint::bind(\Discord\Http\Endpoint::CHANNEL_MESSAGE, (string) $interaction->channel_id, (string) $interaction->message->id),
-                    self::ticketCard($handle, $ticket['kind'], $ticket['ckey'], $statusLine, $ticket['state'])
+                    self::ticketCard($handle, $ticket['kind'], $ticket['ckey'], $statusLine, $ticket['state'], $commandRoot)
                 )->then(null, fn (\Throwable $e) => $this->logger->debug('Ticket card update skipped: '.$e->getMessage()));
             }
         });

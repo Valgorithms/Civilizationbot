@@ -93,8 +93,10 @@ final class FortressLook extends BaseAction
         $wantedRaw = $invocation->arg('fortress');
         $wanted = is_string($wantedRaw) && trim($wantedRaw) !== '' ? trim($wantedRaw) : null;
 
+        $prefix = CustomId::activePrefix();
+
         return $this->fortress->look($ckey, $center, FortressPlay::DEFAULT_RADIUS, $wanted)->then(
-            fn (array $seen) => CharacterLook::card($seen, CustomId::act(self::KEY, $center), 'Only you see this.'),
+            fn (array $seen) => CharacterLook::card($seen, CustomId::act(self::KEY, $center, $prefix), 'Only you see this.'),
             fn (\Throwable $e) => CharacterLook::failure($e)
         );
     }

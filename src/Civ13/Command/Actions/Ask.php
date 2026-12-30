@@ -120,9 +120,10 @@ final class Ask extends BaseAction
             $talk = ['owner' => $invocation->userId, 'turns' => [], 'at' => ($this->clock)()];
         }
         $question = trim($question);
+        $prefix = CustomId::activePrefix();
 
         return $this->help->ask($invocation->userId, $question, $talk['turns'], $this->staff)->then(
-            function (string $answer) use ($id, $talk, $question, $invocation): Reply {
+            function (string $answer) use ($id, $talk, $question, $invocation, $prefix): Reply {
                 $talk['turns'][] = ['question' => $question, 'answer' => $answer];
                 $talk['turns'] = array_slice($talk['turns'], -PlayerHelp::HISTORY_PAIRS);
                 $talk['at'] = ($this->clock)();
@@ -130,7 +131,7 @@ final class Ask extends BaseAction
                 $this->conversations[$id] = $talk;
                 $this->forget();
 
-                return self::card($question, $answer, $id, count($talk['turns']), $invocation->source, $this->staff);
+                return CustomId::withPrefix($prefix, fn () => self::card($question, $answer, $id, count($talk['turns']), $invocation->source, $this->staff));
             },
             fn (\Throwable $e): Reply => Reply::error($e instanceof PlayerHelpError ? $e->getMessage() : "Help couldn't answer that right now. Try again later.")
         );

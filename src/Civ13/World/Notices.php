@@ -72,7 +72,7 @@ final class Notices
      * @param callable(string): list<string>      $accounts The Discord IDs verified to a game account (ckey or `d:<id>`).
      * @param callable(string, MessageBuilder): mixed $send Delivers to one person (their private notice thread); may return a promise.
      */
-    public function __construct(?array $prefs, callable $save, callable $accounts, callable $send, ?callable $clock = null, private ?LoggerInterface $logger = null)
+    public function __construct(?array $prefs, callable $save, callable $accounts, callable $send, ?callable $clock = null, private ?LoggerInterface $logger = null, private string $customIdPrefix = \Civ13\Command\CustomId::PREFIX)
     {
         $this->prefs = self::cleanPrefs($prefs ?? []);
         $this->save = \Closure::fromCallable($save);
@@ -97,6 +97,8 @@ final class Notices
 
         $threads = NoticeThreads::forBot($civ13);
 
+        $customIdPrefix = \Civ13\Command\CustomId::prefixForRoot($civ13->command_root ?? \Civ13\Command\Registry::ROOT);
+
         return self::$bots[$civ13] = new self(
             $saved,
             fn (array $prefs) => $civ13->VarSave(self::FILE, $prefs),
@@ -117,7 +119,8 @@ final class Notices
                 return $threads ? $threads->send($id, $message) : reject(new \RuntimeException('No notice channel (channel_ids.'.NoticeThreads::CHANNEL_KEY.') is configured.'));
             },
             null,
-            $civ13->logger
+            $civ13->logger,
+            $customIdPrefix,
         );
     }
 
@@ -179,7 +182,9 @@ final class Notices
                 continue;
             }
             try {
-                $sends[] = resolve(($this->send)($id, self::message($notice, $id)))->then(fn () => 1, function (\Throwable $e) use ($notice) {
+                $prefix = $this->customIdPrefix;
+                $built = \Civ13\Command\CustomId::withPrefix($prefix, static fn () => self::message($notice, $id));
+                $sends[] = resolve(($this->send)($id, $built))->then(fn () => 1, function (\Throwable $e) use ($notice) {
                     $this->logger?->info("Notice `{$notice['kind']}` not delivered: {$e->getMessage()}");
 
                     return 0;

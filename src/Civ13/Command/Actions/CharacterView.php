@@ -87,7 +87,9 @@ final class CharacterView extends BaseAction
 
     public function run(Invocation $invocation): PromiseInterface
     {
-        return self::promise($this->load, $invocation->userId)->then(function (array $found) use ($invocation) {
+        $prefix = CustomId::activePrefix();
+
+        return self::promise($this->load, $invocation->userId)->then(function (array $found) use ($invocation, $prefix) {
             $slots = $found['slots'];
             if (! $slots) {
                 return Reply::text("No character sheet yet. Your sheet is saved each time your character sleeps in their own bed.", 'My character');
@@ -115,7 +117,7 @@ final class CharacterView extends BaseAction
 
             $shown = $this->web?->shown($found['ckey']);
 
-            return self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE, $item, $shown, $notice, $this->hasLook, $this->hasWorld);
+            return CustomId::withPrefix($prefix, fn () => self::card($slot, $slots, $invocation->source !== Invocation::SOURCE_SHARE, $item, $shown, $notice, $this->hasLook, $this->hasWorld));
         });
     }
 
@@ -168,8 +170,10 @@ final class CharacterView extends BaseAction
             });
         }
 
-        return $chain->then(function () use ($slot, $slots, $controls, $item, $shown, $notice, $hasLook, $hasWorld, &$images) {
-            return self::build($slot, $slots, $controls, $images, $item, $shown, $notice, $hasLook, $hasWorld);
+        $prefix = CustomId::activePrefix();
+
+        return $chain->then(function () use ($slot, $slots, $controls, $item, $shown, $notice, $hasLook, $hasWorld, &$images, $prefix) {
+            return CustomId::withPrefix($prefix, static fn () => self::build($slot, $slots, $controls, $images, $item, $shown, $notice, $hasLook, $hasWorld));
         });
     }
 

@@ -76,7 +76,9 @@ final class AiView extends BaseAction
             return resolve($refusal);
         }
 
-        return $this->jobs->slots($invocation->userId)->then(fn (array $found) => self::card($found), fn (\Throwable $e) => self::failure($e));
+        $prefix = CustomId::activePrefix();
+
+        return $this->jobs->slots($invocation->userId)->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found)), fn (\Throwable $e) => self::failure($e));
     }
 
     public static function privateOnly(Invocation $invocation): ?Reply
@@ -173,7 +175,8 @@ final class AiView extends BaseAction
     {
         $icon = in_array($outcome['state'], ['ASSIGNED', 'RECLAIMED', 'WORKING', 'WORKSHOP', 'PLANKS_QUEUED', 'ORDER_QUEUED', 'WAITING_WORKER'], true) ? '✅' : 'ℹ️';
         $notice = "$icon ".self::escape($outcome['message']);
+        $prefix = CustomId::activePrefix();
 
-        return $jobs->slots($userId)->then(fn (array $found) => self::card($found, $notice), fn () => Reply::text($notice, 'AI jobs'));
+        return $jobs->slots($userId)->then(fn (array $found) => CustomId::withPrefix($prefix, static fn () => self::card($found, $notice)), fn () => Reply::text($notice, 'AI jobs'));
     }
 }

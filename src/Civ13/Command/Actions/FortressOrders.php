@@ -106,19 +106,20 @@ final class FortressOrders extends BaseAction
 
         $value = $invocation->arg('value');
         $action = is_string($value) && in_array($value, ['list'], true) ? $value : strtolower((string) ($invocation->arg('action') ?? 'list'));
+        $prefix = CustomId::activePrefix();
 
         return match ($action) {
             'list' => $this->fortress->ordersList($ckey)->then(
-                fn (array $data) => self::card($data),
+                fn (array $data) => CustomId::withPrefix($prefix, static fn () => self::card($data)),
                 fn (\Throwable $e) => self::failure($e, 'order list')
             ),
-            'post' => $this->post($ckey, $invocation),
-            'cancel' => $this->cancel($ckey, $invocation),
+            'post' => $this->post($ckey, $invocation, $prefix),
+            'cancel' => $this->cancel($ckey, $invocation, $prefix),
             default => resolve(Reply::error('Choose `list`, `post`, or `cancel`.')),
         };
     }
 
-    private function post(string $ckey, Invocation $invocation): PromiseInterface
+    private function post(string $ckey, Invocation $invocation, string $prefix): PromiseInterface
     {
         $title = trim((string) ($invocation->arg('title') ?? ''));
         if ($title === '') {
@@ -128,20 +129,20 @@ final class FortressOrders extends BaseAction
         [$repeat, $condition] = self::parseCondition((string) ($invocation->arg('condition') ?? ''));
 
         return $this->fortress->ordersPost($ckey, $title, $kind, $repeat, $condition)->then(
-            function (array $posted) use ($ckey, $title) {
+            function (array $posted) use ($ckey, $title, $prefix) {
                 $idText = $posted['id'] !== null ? " #{$posted['id']}" : '';
                 $notice = "✅ Posted order$idText: ".WorkOrders::escape($title).'.';
 
                 return $this->fortress->ordersList($ckey)->then(
-                    fn (array $fresh) => self::card($fresh, $notice),
-                    fn () => self::noticeCard($notice, $posted['target']['name'])
+                    fn (array $fresh) => CustomId::withPrefix($prefix, static fn () => self::card($fresh, $notice)),
+                    fn () => CustomId::withPrefix($prefix, static fn () => self::noticeCard($notice, $posted['target']['name']))
                 );
             },
             fn (\Throwable $e) => self::failure($e, 'order')
         );
     }
 
-    private function cancel(string $ckey, Invocation $invocation): PromiseInterface
+    private function cancel(string $ckey, Invocation $invocation, string $prefix): PromiseInterface
     {
         $orderId = trim((string) ($invocation->arg('order_id') ?? ''));
         if ($orderId === '') {
@@ -149,15 +150,15 @@ final class FortressOrders extends BaseAction
         }
 
         return $this->fortress->ordersCancel($ckey, $orderId)->then(
-            function (array $result) use ($ckey) {
+            function (array $result) use ($ckey, $prefix) {
                 if (! $result['cancelled']) {
                     return Reply::error("Order #{$result['id']} was not cancelled.");
                 }
                 $notice = "✅ Cancelled order #{$result['id']}.";
 
                 return $this->fortress->ordersList($ckey)->then(
-                    fn (array $fresh) => self::card($fresh, $notice),
-                    fn () => self::noticeCard($notice, $result['target']['name'])
+                    fn (array $fresh) => CustomId::withPrefix($prefix, static fn () => self::card($fresh, $notice)),
+                    fn () => CustomId::withPrefix($prefix, static fn () => self::noticeCard($notice, $result['target']['name']))
                 );
             },
             fn (\Throwable $e) => self::failure($e, 'cancellation')

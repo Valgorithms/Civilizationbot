@@ -66,7 +66,9 @@ class Slash
             $this->discord->listenCommand('safehouse', fn (Interaction $interaction): PromiseInterface => $this->safehouseRoute->handle($interaction));
         }
         $this->attachCommandHub();
-        $this->__declareListeners();
+        if ($this->civ13->legacy_slash_enabled) {
+            $this->__declareListeners();
+        }
         $fn = function () {
             $this->logger->info('Setting up Interaction commands...');
             $this->setup();
@@ -104,7 +106,9 @@ class Slash
             return reject(new \LogicException('Slash commands already setup'));
         }
         $this->__updateCommands();
-        $this->__updateGuildCommands();
+        if ($this->civ13->legacy_slash_enabled) {
+            $this->__updateGuildCommands();
+        }
         $this->setup = true;
 
         return resolve(null);
@@ -186,6 +190,10 @@ class Slash
             }
             if ($names = array_map(fn (Command $command) => $command->name, iterator_to_array($commands))) {
                 $this->logger->debug(sprintf('[GLOBAL APPLICATION COMMAND LIST] `%s`', implode('`, `', $names)));
+            }
+
+            if (! $this->civ13->legacy_slash_enabled) {
+                return;
             }
 
             // Deprecated legacy global commands replaced by `/civ ping`, `/civ help`, `/civ server status`, and `/civstaff player`.

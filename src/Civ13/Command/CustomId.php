@@ -34,49 +34,82 @@ final class CustomId
     public const PREFIX = 'civ:';
     public const MAX = 100;
 
-    public static function home(): string
+    private static string $activePrefix = self::PREFIX;
+
+    /** Normalize a command root name (e.g. `civ`, `cloud`) into its `custom_id` prefix (`civ:`, `cloud:`). */
+    public static function prefixForRoot(string $root = Registry::ROOT): string
     {
-        return 'civ:h';
+        if (! preg_match('/^[a-z0-9_-]{1,16}$/D', $root)) {
+            throw new \InvalidArgumentException("`$root` is not a valid CustomId command root.");
+        }
+
+        return $root.':';
     }
 
-    public static function select(): string
+    /** Runs `$callback` with `CustomId` static builders scoped to `$prefix` (e.g. `cloud:`), restoring afterwards. */
+    public static function withPrefix(string $prefix, callable $callback): mixed
     {
-        return 'civ:s';
+        if (! preg_match('/^[a-z0-9_-]{1,16}:$/D', $prefix)) {
+            throw new \InvalidArgumentException("`$prefix` is not a valid CustomId prefix.");
+        }
+        $previous = self::$activePrefix;
+        self::$activePrefix = $prefix;
+        try {
+            return $callback();
+        } finally {
+            self::$activePrefix = $previous;
+        }
     }
 
-    public static function category(string $slug, int $page = 0): string
+    /** Currently active prefix during generation (`civ:` unless scoped via {@see withPrefix()}). */
+    public static function activePrefix(): string
     {
-        return self::check("civ:c:$slug:".max(0, $page));
+        return self::$activePrefix;
     }
 
-    public static function run(string $key): string
+    public static function home(?string $prefix = null): string
     {
-        return self::check("civ:r:$key");
+        return self::check(($prefix ?? self::$activePrefix).'h');
     }
 
-    public static function form(string $key, ?string $value = null): string
+    public static function select(?string $prefix = null): string
     {
-        return self::check("civ:f:$key".($value === null ? '' : ':'.self::value($value)));
+        return self::check(($prefix ?? self::$activePrefix).'s');
+    }
+
+    public static function category(string $slug, int $page = 0, ?string $prefix = null): string
+    {
+        return self::check(($prefix ?? self::$activePrefix)."c:$slug:".max(0, $page));
+    }
+
+    public static function run(string $key, ?string $prefix = null): string
+    {
+        return self::check(($prefix ?? self::$activePrefix)."r:$key");
+    }
+
+    public static function form(string $key, ?string $value = null, ?string $prefix = null): string
+    {
+        return self::check(($prefix ?? self::$activePrefix)."f:$key".($value === null ? '' : ':'.self::value($value)));
     }
 
     /** A button that opens `$key`'s form; the submit runs the command with value `$value`. */
-    public static function open(string $key, string $value): string
+    public static function open(string $key, string $value, ?string $prefix = null): string
     {
-        return self::check("civ:o:$key:".self::value($value));
+        return self::check(($prefix ?? self::$activePrefix)."o:$key:".self::value($value));
     }
 
     /**
      * A button that posts the private card it sits on in the channel, without
      * running `$key` again. Buttons and `-# ` notes are left out of the copy.
      */
-    public static function repost(string $key): string
+    public static function repost(string $key, ?string $prefix = null): string
     {
-        return self::check("civ:x:$key");
+        return self::check(($prefix ?? self::$activePrefix)."x:$key");
     }
 
-    public static function act(string $key, string $value): string
+    public static function act(string $key, string $value, ?string $prefix = null): string
     {
-        return self::check("civ:a:$key:".self::value($value));
+        return self::check(($prefix ?? self::$activePrefix)."a:$key:".self::value($value));
     }
 
     /**
@@ -84,14 +117,14 @@ final class CustomId
      * apart, since ids must differ within one message; the command reads only
      * the picked value.
      */
-    public static function pick(string $key, ?string $tag = null): string
+    public static function pick(string $key, ?string $tag = null, ?string $prefix = null): string
     {
-        return self::check("civ:v:$key".($tag === null ? '' : ':'.self::value($tag)));
+        return self::check(($prefix ?? self::$activePrefix)."v:$key".($tag === null ? '' : ':'.self::value($tag)));
     }
 
-    public static function share(string $key, string $value): string
+    public static function share(string $key, string $value, ?string $prefix = null): string
     {
-        return self::check("civ:p:$key:".self::value($value));
+        return self::check(($prefix ?? self::$activePrefix)."p:$key:".self::value($value));
     }
 
     /** Values in ids are short words: a slot number, a facing, a page. */
@@ -118,9 +151,9 @@ final class CustomId
     /**
      * @return array{kind: string, key?: string, category?: string, page?: int, value?: string}|null
      */
-    public static function decode(string $custom_id): ?array
+    public static function decode(string $custom_id, string $prefix = self::PREFIX): ?array
     {
-        if (! str_starts_with($custom_id, self::PREFIX) || strlen($custom_id) > self::MAX) {
+        if (! preg_match('/^[a-z0-9_-]{1,16}:$/D', $prefix) || ! str_starts_with($custom_id, $prefix) || strlen($custom_id) > self::MAX) {
             return null;
         }
         $parts = explode(':', $custom_id);
