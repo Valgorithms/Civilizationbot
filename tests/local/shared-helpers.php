@@ -93,7 +93,7 @@ try {
     foreach (Civ13::STATE_FILES as $property => $filename) {
         check(property_exists(Civ13::class, $property) && is_array($bot->{$property}) && file_exists($cache.$filename), "State `$property` was not initialised");
     }
-    check(file_get_contents($cache.'tests.json') === '[]' && count(Civ13::STATE_FILES) === 9, 'Missing state file was not created empty');
+    check(file_get_contents($cache.'tests.json') === '[]' && count(Civ13::STATE_FILES) === 10, 'Missing state file was not created empty');
 
     // Log navigation answers the logs command and the round log button from one place.
     $server = static function (string $key, string $basedir): GameServer { $s = inert(GameServer::class); foreach (['key' => $key, 'basedir' => $basedir] as $p => $v) { (new ReflectionProperty(GameServer::class, $p))->setValue($s, $v); } return $s; };
