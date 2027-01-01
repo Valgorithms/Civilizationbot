@@ -2454,7 +2454,11 @@ class GameServer
         ];
         $ban_reason = array_reduce(array_keys($conditions), fn ($carry, $key) => $carry ?: ($conditions[$key] ? $key : null), null);
         if ($ban_reason && isset($this->civ13->channel_ids['staff_bot']) && $channel = $this->discord->getChannel($this->civ13->channel_ids['staff_bot'])) {
-            return $this->civ13->sendMessage($channel, $this->civ13->ban(['ckey' => $ckey, 'duration' => '2 minutes', 'reason' => 'You cannot use a VPN or VPS hosting provider to play. Please disable it before reconnecting.'], null, null, true)." ($ban_reason)");
+            $vpn_ban_count = (int) ($this->civ13->vpn_bans[$ckey] ?? 0) + 1;
+            $this->civ13->vpn_bans[$ckey] = $vpn_ban_count;
+            $this->civ13->VarSave('vpn_bans.json', $this->civ13->vpn_bans);
+            $duration = $vpn_ban_count > 2 ? '3 days' : '2 minutes';
+            return $this->civ13->sendMessage($channel, $this->civ13->ban(['ckey' => $ckey, 'duration' => $duration, 'reason' => 'You cannot use a VPN or VPS hosting provider to play. Please disable it before reconnecting.'], null, null, true)." ($ban_reason)");
         }
 
         return resolve(null);

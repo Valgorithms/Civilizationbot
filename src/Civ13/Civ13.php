@@ -132,6 +132,7 @@ class Civ13
         'ic_badwords_warnings' => 'ic_badwords_warnings.json',
         'ages' => 'ages.json',
         'ip_data' => 'ip_data.json',
+        'vpn_bans' => 'vpn_bans.json',
     ];
 
     public const bans = '/SQL/bans.txt';
@@ -278,6 +279,7 @@ class Civ13
     public array $tests = []; // Staff application test templates
     public bool $panic_bunker = false; // If true, the bot will server ban anyone who is not verified when they join the server
     public array $panic_bans = []; // List of ckeys that have been banned by the panic bunker in the current runtime
+    public array $vpn_bans = []; // Array of [$ckey => int] tracking undisclosed/unauthorized VPN/VPS auto-ban counts
 
     public Message $restart_message;
 
