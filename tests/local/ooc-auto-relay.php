@@ -88,7 +88,17 @@ final class RelayCiv extends \Civ13\Civ13 {
     public function bancheck(string $ckey, bool $bypass = false, bool $use_cache = false): bool { return in_array($ckey, $this->bans, true); }
 }
 final class RelayVerifier extends \Civ13\Verifier {
-    public function getVerifiedItem(\Discord\Parts\User\Member|\Discord\Parts\User\User|array|string $input): ?array { return ['10' => ['ss13' => 'valckey'], '11' => ['ss13' => 'bannedckey'], '12' => ['ss13' => 'banishedckey']][$input->id] ?? null; }
+    public bool $unavailable = false;
+    public bool $cached = false;
+    public function getVerifiedItem(\Discord\Parts\User\Member|\Discord\Parts\User\User|array|string $input): ?array {
+        if ($this->unavailable) { throw new \Civ13\Exceptions\VerifierException('Hosted verification unavailable'); }
+        return ['10' => ['ss13' => 'valckey'], '11' => ['ss13' => 'bannedckey'], '12' => ['ss13' => 'banishedckey']][$input->id] ?? null;
+    }
+    public function hasDisplayCache(): bool { return $this->cached; }
+    public function cachedDisplayItem(string $discrim, $key): ?array {
+        if (!$this->cached || $discrim !== 'discord') { return null; }
+        return ['10' => ['ss13' => 'valckey'], '11' => ['ss13' => 'bannedckey']][(string) $key] ?? null;
+    }
 }
 final class RelayServer extends \Civ13\GameServer {
     public array $sent = []; public bool $fail = false;
@@ -147,6 +157,18 @@ $nomads->fail = true; $failed = $message(); $manager->relayOocMessage($failed);
 check($failed->reactions === ['🔥'], 'Failed IPC write not reported');
 $failedLobby = $message(['channel_id' => 'lobby-nomads']); $manager->relayOocMessage($failedLobby);
 check($failedLobby->reactions === ['🔥'] && $nomads->lobbySent === [], 'Failed lobby IPC write not reported');
+
+// Hosted verification outage must not throw; use display cache when available and still enforce bans.
+$nomads->fail = false; $nomads->sent = [];
+$civ->verifier->unavailable = true; $civ->verifier->cached = false;
+check($manager->relayOocMessage($message(['content' => 'outage no cache'])) === null && $nomads->sent === [], 'Outage without cache should drop cleanly without throwing');
+$civ->verifier->cached = true;
+$manager->relayOocMessage($message(['content' => 'outage with cache']));
+check($nomads->sent === [['valckey', 'outage with cache']], 'Outage with display cache should still relay verified OOC');
+$nomads->sent = [];
+$manager->relayOocMessage($message(['author' => RelayUser::with('11', false), 'content' => 'banned during outage']));
+check($nomads->sent === [], 'Banned user bypassed ban check during outage cache fallback');
+$civ->verifier->unavailable = false; $civ->verifier->cached = false;
 
 // The real writer frames lobby lines for SQL/discord2lobby.txt like OOC.
 $dir = sys_get_temp_dir().'/civilizationbot-lobby-'.bin2hex(random_bytes(6)); mkdir($dir.'/SQL', 0700, true);
