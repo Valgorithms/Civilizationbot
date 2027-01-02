@@ -63,7 +63,7 @@ jobs:
           "$PY" -I -B native/roundtrip/native_controller.py --execute --approved-revision "$APPROVED_REVISION" --approved-manifest-sha256 "$APPROVED_MANIFEST_SHA256" --work-root "$RUNNER_TEMP/civilizationbot-save-roundtrip-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Retain only bounded closed observations or unknown-exit metadata
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synthetic-save-roundtrip-${{ github.sha }}
           path: ${{ runner.temp }}/civilizationbot-save-roundtrip-${{ github.run_id }}-${{ github.run_attempt }}/safe-evidence.zip
