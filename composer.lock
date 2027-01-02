@@ -346,16 +346,16 @@
         },
         {
             "name": "discord-php/http",
-            "version": "v10.9.12",
+            "version": "v10.9.13",
             "source": {
                 "type": "git",
                 "url": "https://github.com/discord-php/DiscordPHP-Http.git",
-                "reference": "791492f4483efbaecf9c3b9ef54af7d07ffc15a0"
+                "reference": "3690a41540405e7d1ef662d06dc2ab3212a7e56b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/discord-php/DiscordPHP-Http/zipball/791492f4483efbaecf9c3b9ef54af7d07ffc15a0",
-                "reference": "791492f4483efbaecf9c3b9ef54af7d07ffc15a0",
+                "url": "https://api.github.com/repos/discord-php/DiscordPHP-Http/zipball/3690a41540405e7d1ef662d06dc2ab3212a7e56b",
+                "reference": "3690a41540405e7d1ef662d06dc2ab3212a7e56b",
                 "shasum": ""
             },
             "require": {
@@ -396,7 +396,7 @@
             "description": "Handles HTTP requests to Discord servers",
             "support": {
                 "issues": "https://github.com/discord-php/DiscordPHP-Http/issues",
-                "source": "https://github.com/discord-php/DiscordPHP-Http/tree/v10.9.12"
+                "source": "https://github.com/discord-php/DiscordPHP-Http/tree/v10.9.13"
             },
             "funding": [
                 {
@@ -412,8 +412,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-23T00:46:47+00:00",
-            "published-time": "2026-12-25T03:21:00+00:00"
+            "time": "2027-01-02T00:15:27+00:00",
+            "published-time": "2027-01-02T00:15:46+00:00"
         },
         {
             "name": "discord/interactions",
@@ -3304,12 +3304,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/discord-php/DiscordPHP.git",
-                "reference": "f26644b73cf3d97b654823515bf16eb7c838b2a8"
+                "reference": "40c831906498e3aa5173a081065e084b121ab3bf"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/discord-php/DiscordPHP/zipball/f26644b73cf3d97b654823515bf16eb7c838b2a8",
-                "reference": "f26644b73cf3d97b654823515bf16eb7c838b2a8",
+                "url": "https://api.github.com/repos/discord-php/DiscordPHP/zipball/40c831906498e3aa5173a081065e084b121ab3bf",
+                "reference": "40c831906498e3aa5173a081065e084b121ab3bf",
                 "shasum": ""
             },
             "require": {
@@ -3404,8 +3404,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2027-01-01T23:40:25+00:00",
-            "published-time": "2027-01-01T23:40:31+00:00"
+            "time": "2027-01-02T00:39:08+00:00",
+            "published-time": "2027-01-02T00:39:14+00:00"
         },
         {
             "name": "trafficcophp/bytebuffer",
