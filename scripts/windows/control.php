@@ -15,23 +15,40 @@ try {
     if ($argv[1]==='status') { echo json_encode(['ok'=>true]+PortableProcess::status($profile['state_dir']),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n"; exit(0); }
     if ($argv[1]==='check-update') {
         $running=PortableProcess::status($profile['state_dir'])['running'];
-        echo json_encode(['ok'=>true]+\Civ13\DefaultBranchGuard::check($profile['root'])+['running'=>$running],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+        $gitCheck=\Civ13\DefaultBranchGuard::check($profile['root']);
+        $deps=['count'=>0,'packages'=>[]];
+        if (($gitCheck['fresh'] ?? false) && (($gitCheck['can_update'] ?? false) || ($gitCheck['behind'] ?? 0) === 0)) {
+            $deps=\Civ13\DefaultBranchGuard::checkDependencies($profile['root']);
+            if (($gitCheck['behind'] ?? 0) === 0 && ($gitCheck['reason'] ?? '') === 'already up to date' && $deps['count'] > 0 && \Civ13\DefaultBranchGuard::canUpdateDependencies($profile['root'])) {
+                $gitCheck['can_update']=true;
+                $gitCheck['reason']=$deps['count'].' dependency update'.($deps['count']===1?'':'s').' available';
+            }
+        }
+        echo json_encode(['ok'=>true]+$gitCheck+['dependency_updates'=>$deps['count'],'dependencies'=>$deps['packages'],'running'=>$running],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
         exit(0);
     }
     $errors=PortableProfile::preflight($profile,extension_loaded(...));
     if ($errors!==[]) { throw new RuntimeException(implode('; ',$errors)); }
     if ($argv[1]==='check') { echo "Preflight passed; not started\n"; exit(0); }
     // repair: whatever the source check refused for, set local work aside (stash / backup branch) and
-    // fast-forward a clean main to origin/main. The launcher's "Repair and update" button.
+    // fast-forward a clean main to origin/main, then refresh Composer dependencies when possible.
     if ($argv[1]==='repair') {
         $lock=PortableProcess::lock($profile['state_dir']);
-        try { echo json_encode(\Civ13\DefaultBranchGuard::repair($profile['root']),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n"; }
+        try {
+            $repaired=\Civ13\DefaultBranchGuard::repair($profile['root']);
+            $deps=($repaired['restored_composer_lock'] ?? false) ? ['ok'=>true,'updated'=>false,'count'=>0,'packages'=>[]] : \Civ13\DefaultBranchGuard::updateDependencies($profile['root']);
+            echo json_encode($repaired+['dependencies_updated'=>$deps['updated'],'dependency_updates'=>$deps['count'],'dependencies'=>$deps['packages']],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+        }
         finally { fclose($lock); }
         exit(0);
     }
     if ($argv[1]==='update') {
         $lock=PortableProcess::lock($profile['state_dir']);
-        try { echo json_encode(\Civ13\DefaultBranchGuard::verify($profile['root'],true),JSON_THROW_ON_ERROR)."\n"; }
+        try {
+            $verified=\Civ13\DefaultBranchGuard::verify($profile['root'],true);
+            $deps=\Civ13\DefaultBranchGuard::updateDependencies($profile['root']);
+            echo json_encode($verified+['dependencies_updated'=>$deps['updated'],'dependency_updates'=>$deps['count'],'dependencies'=>$deps['packages']],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)."\n";
+        }
         finally { fclose($lock); }
         exit(0);
     }

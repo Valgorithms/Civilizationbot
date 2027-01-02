@@ -251,4 +251,193 @@ final class DefaultBranchGuard
         if ($failed || !in_array($code,$allowed,true)) { throw new \RuntimeException('Default branch guard refused: Git '.$arguments[0].' failed; source retained'); }
         return trim($output);
     }
+
+    /** True when the checkout has no non-lock local edits that would conflict with updating composer.lock. */
+    public static function canUpdateDependencies(string $repository, string $git = 'git'): bool
+    {
+        $root = realpath($repository);
+        if ($root === false || !is_file($root.'/composer.json')) { return false; }
+        try {
+            if (self::command($git, $root, ['symbolic-ref', '--quiet', '--short', 'HEAD']) !== self::BRANCH) { return false; }
+            $dirty = self::command($git, $root, ['status', '--porcelain=v1', '--untracked-files=all']);
+            return $dirty === '' || self::lockOnlyStatus($dirty);
+        } catch (\RuntimeException) {
+            return false;
+        }
+    }
+
+    /** Resolve a PHP-runnable Composer phar/script without invoking cmd.exe or /bin/sh. */
+    public static function findComposer(string $repository, ?string $pathEnv = null, ?bool $isWindows = null): ?string
+    {
+        $root = realpath($repository) ?: $repository;
+        $local = $root.DIRECTORY_SEPARATOR.'composer.phar';
+        if (is_file($local)) { return realpath($local) ?: $local; }
+
+        $windows = $isWindows ?? (PHP_OS_FAMILY === 'Windows');
+        $dirs = [];
+        $rawPath = $pathEnv ?? (getenv('PATH') ?: '');
+        foreach (explode(PATH_SEPARATOR, $rawPath) as $entry) {
+            $trimmed = trim($entry, " \t\n\r\0\x0B\"");
+            if ($trimmed !== '' && is_dir($trimmed)) { $dirs[] = $trimmed; }
+        }
+        if ($pathEnv === null) {
+            if ($windows) {
+                $programData = getenv('ProgramData') ?: 'C:\\ProgramData';
+                if (is_dir($programData.'\\ComposerSetup\\bin')) { $dirs[] = $programData.'\\ComposerSetup\\bin'; }
+            } else {
+                foreach (['/usr/local/bin', '/usr/bin'] as $unixBin) {
+                    if (is_dir($unixBin)) { $dirs[] = $unixBin; }
+                }
+            }
+        }
+        foreach ($dirs as $dir) {
+            $phar = rtrim($dir, '/\\').DIRECTORY_SEPARATOR.'composer.phar';
+            if (is_file($phar)) { return realpath($phar) ?: $phar; }
+            $script = rtrim($dir, '/\\').DIRECTORY_SEPARATOR.'composer';
+            if (is_file($script) && self::isPhpScript($script)) { return realpath($script) ?: $script; }
+        }
+        return null;
+    }
+
+    public static function isPhpScript(string $path): bool
+    {
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) { return false; }
+        $header = (string) fread($handle, 64);
+        fclose($handle);
+        return str_starts_with($header, '<?php')
+            || str_starts_with($header, '#!/usr/bin/env php')
+            || str_starts_with($header, '#!/usr/bin/php');
+    }
+
+    /**
+     * Deduplicate Composer package operations across "Lock file operations" and "Package operations".
+     *
+     * @return list<string>
+     */
+    public static function parseComposerOperations(string $output): array
+    {
+        if ($output === '') { return []; }
+        $seen = [];
+        $packages = [];
+        if (preg_match_all('/^\s*-\s*(?:Upgrading|Installing)\s+([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\s+\(([^)\r\n]+)\)/m', $output, $matches, PREG_SET_ORDER) > 0) {
+            foreach ($matches as $match) {
+                $key = strtolower($match[1]);
+                if (!isset($seen[$key])) {
+                    $seen[$key] = true;
+                    $packages[] = $match[1].' ('.trim($match[2]).')';
+                }
+            }
+        }
+        return $packages;
+    }
+
+    /**
+     * Dry-run Composer dependency check using the current PHP interpreter.
+     *
+     * @param  list<string>|null $composerCommand
+     * @return array{checked:bool,count:int,packages:list<string>,error?:string}
+     */
+    public static function checkDependencies(string $repository, ?array $composerCommand = null): array
+    {
+        $root = realpath($repository);
+        if ($root === false || !is_file($root.'/composer.json')) {
+            return ['checked' => false, 'count' => 0, 'packages' => []];
+        }
+        if (!is_file($root.'/vendor/autoload.php')) {
+            return ['checked' => true, 'count' => 1, 'packages' => ['vendor/autoload.php (install required)']];
+        }
+        $cmd = $composerCommand ?? (($phar = self::findComposer($root)) !== null ? [PHP_BINARY, $phar] : null);
+        if ($cmd === null) {
+            return ['checked' => false, 'count' => 0, 'packages' => [], 'error' => 'Composer unavailable'];
+        }
+        [$code, $combined] = self::runComposer($cmd, $root, [
+            'update', '--no-dev', '--with-all-dependencies', '--dry-run',
+            '--no-interaction', '--no-ansi', '--no-progress', '--working-dir='.$root,
+        ], 90);
+        if ($code !== 0) {
+            return ['checked' => false, 'count' => 0, 'packages' => [], 'error' => 'Composer dry-run failed'];
+        }
+        $packages = self::parseComposerOperations($combined);
+        return ['checked' => true, 'count' => count($packages), 'packages' => $packages];
+    }
+
+    /**
+     * Update production Composer dependencies using the current PHP interpreter.
+     *
+     * @param  list<string>|null $composerCommand
+     * @return array{ok:bool,updated:bool,count:int,packages:list<string>,error?:string}
+     */
+    public static function updateDependencies(string $repository, ?array $composerCommand = null): array
+    {
+        $root = realpath($repository);
+        if ($root === false || !is_file($root.'/composer.json')) {
+            return ['ok' => true, 'updated' => false, 'count' => 0, 'packages' => []];
+        }
+        $cmd = $composerCommand ?? (($phar = self::findComposer($root)) !== null ? [PHP_BINARY, $phar] : null);
+        if ($cmd === null) {
+            return ['ok' => false, 'updated' => false, 'count' => 0, 'packages' => [], 'error' => 'Composer unavailable'];
+        }
+        [$code, $combined] = self::runComposer($cmd, $root, [
+            'update', '--no-dev', '--with-all-dependencies', '--optimize-autoloader',
+            '--no-interaction', '--no-ansi', '--no-progress', '--working-dir='.$root,
+        ], 180);
+        if ($code !== 0) {
+            if (is_file($root.'/composer.lock')) {
+                self::runComposer($cmd, $root, [
+                    'install', '--no-dev', '--optimize-autoloader',
+                    '--no-interaction', '--no-ansi', '--no-progress', '--working-dir='.$root,
+                ], 180);
+            }
+            $lines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $combined) ?: [])));
+            $last = $lines !== [] ? $lines[count($lines) - 1] : "exit $code";
+            return ['ok' => false, 'updated' => false, 'count' => 0, 'packages' => [], 'error' => $last];
+        }
+        $packages = self::parseComposerOperations($combined);
+        return ['ok' => true, 'updated' => $packages !== [], 'count' => count($packages), 'packages' => $packages];
+    }
+
+    /**
+     * @param  list<string> $composerCommand
+     * @param  list<string> $arguments
+     * @return array{0:int,1:string}
+     */
+    private static function runComposer(array $composerCommand, string $root, array $arguments, int $timeoutSeconds): array
+    {
+        $environment = getenv();
+        $environment['COMPOSER_NO_INTERACTION'] = '1';
+        $environment['COMPOSER_NO_AUDIT'] = '1';
+        $environment['COMPOSER_DISABLE_XDEBUG_WARN'] = '1';
+        $pipes = [];
+        $process = @proc_open([...$composerCommand, ...$arguments], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, $environment, ['bypass_shell' => true]);
+        if (!is_resource($process)) { return [1, 'Composer process could not start']; }
+        fclose($pipes[0]);
+        stream_set_blocking($pipes[1], false);
+        stream_set_blocking($pipes[2], false);
+        $started = hrtime(true);
+        $stdout = '';
+        $stderr = '';
+        $timedOut = false;
+        try {
+            do {
+                $stdout .= (string) stream_get_contents($pipes[1]);
+                $stderr .= (string) stream_get_contents($pipes[2]);
+                $status = proc_get_status($process);
+                if (strlen($stdout) + strlen($stderr) > 2097152 || (hrtime(true) - $started) / 1e9 > $timeoutSeconds) {
+                    $timedOut = true;
+                    proc_terminate($process);
+                    break;
+                }
+                if ($status['running']) { usleep(10000); }
+            } while ($status['running']);
+            $stdout .= (string) stream_get_contents($pipes[1]);
+            $stderr .= (string) stream_get_contents($pipes[2]);
+            $code = $timedOut ? 124 : $status['exitcode'];
+        } finally {
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($process);
+        }
+        return [$code, trim($stdout."\n".$stderr)];
+    }
 }
