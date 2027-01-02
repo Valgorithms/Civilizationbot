@@ -355,8 +355,20 @@ try {
 
     // Verify discord_verify / discord_entry / discord_link route auth checks exist for /webhook/fortress.
     $httpSrc = (string) file_get_contents(__DIR__.'/../../src/Civ13/HttpServiceManager.php');
+    $httpControllerDir = __DIR__.'/../../src/Civ13/Http';
+    if (is_dir($httpControllerDir)) {
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($httpControllerDir, FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $file) {
+            if ($file->isFile() && $file->getExtension() === 'php') {
+                $httpSrc .= "\n".(string) file_get_contents($file->getPathname());
+            }
+        }
+    }
     foreach (['/player_notice', '/discord_verify', '/discord_entry', '/discord_link', '/ticket', '/voice_roster', '/respawn_notice', '/fortress_event'] as $route) {
-        check(str_contains($httpSrc, "\$server_endpoint.'$route'"), "Route $route registered for every server including /webhook/fortress");
+        check(
+            str_contains($httpSrc, "\$serverEndpoint.'$route'") || str_contains($httpSrc, "\$server_endpoint.'$route'"),
+            "Route $route registered for every server including /webhook/fortress"
+        );
     }
 
     // Verify discord_verify rejects wrong key and bad payload cleanly without live verifier.

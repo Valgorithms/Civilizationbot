@@ -99,12 +99,12 @@ try {
  (new ReflectionProperty($deniedBan,'discord2unban'))->setValue($deniedBan,$root.'/missing/unban');$server->civ13->enabled_gameservers=['good'=>$server,'denied'=>$deniedBan];$failed=false;$succeeded=false;
  $server->civ13->unban('player','synthetic-admin')->then(function()use(&$succeeded){$succeeded=true;},function()use(&$failed){$failed=true;});check($failed&&!$succeeded,'partial unban hidden');
  $server->panic_bunker=true;$deniedBan->panic_bunker=true;$server->civ13->panic_bans=['player'=>true];$diagnosed=false;
- $server->civ13->onRejectedDefault=function()use(&$diagnosed){$diagnosed=true;};$server->civ13->__panicUnban('player');
+ $server->civ13->onRejectedDefault=function()use(&$diagnosed){$diagnosed=true;};(new ReflectionProperty(\Civ13\Civ13::class,'banCoordinator'))->setValue($server->civ13,null);$server->civ13->__panicUnban('player');
  check($diagnosed&&isset($server->civ13->panic_bans['player']),'failed panic unban cleared state');
  $server->civ13->enabled_gameservers=['fixture'=>$server];$server->civ13->__panicUnban('player');
  check(!isset($server->civ13->panic_bans['player'])&&$server->civ13->VarLoad('panic_bans.json')===[],'successful panic unban not persisted');
- $server->civ13->panic_bans=['player'=>true];$server->civ13->denySaves=true;$diagnosed=false;$server->civ13->__panicUnban('player');
- check($diagnosed&&isset($server->civ13->panic_bans['player']),'failed panic persistence cleared memory');$server->civ13->denySaves=false;
+ $server->civ13->panic_bans=['player'=>true];$server->civ13->denySaves=true;$server->civ13->stateStore()->setFilecachePath($root.'/missing-dir/');$diagnosed=false;$server->civ13->__panicUnban('player');
+ check($diagnosed&&isset($server->civ13->panic_bans['player']),'failed panic persistence cleared memory');$server->civ13->denySaves=false;$server->civ13->stateStore()->setFilecachePath($root.'/');
  $failed=false;$server->unban('player',"bad\nadmin")->then(null,function()use(&$failed){$failed=true;});check($failed,'unban frame injection accepted');
  $engineOptions=['basedir'=>$root.'/','key'=>'engine','name'=>'Engine','ip'=>'127.0.0.1','port'=>'18452','host'=>'Local','engine'=>'other'];$rejected='';
  try{@new \Civ13\GameServer($server->civ13,$engineOptions);}catch(InvalidArgumentException $error){$rejected=$error->getMessage();}

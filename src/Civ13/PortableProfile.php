@@ -8,7 +8,7 @@ final class PortableProfile
     public static function load(string $file): array
     {
         if (!self::absolute($file)) { throw new \InvalidArgumentException('Absolute profile path required'); }
-        $stream = fopen($file, 'rb');
+        $stream = @fopen($file, 'rb');
         if ($stream === false) { throw new \RuntimeException('Profile unavailable'); }
         try { $bytes = stream_get_contents($stream, 65537); } finally { fclose($stream); }
         if ($bytes === false || strlen($bytes) > 65536) { throw new \RuntimeException('Profile unavailable or oversized'); }

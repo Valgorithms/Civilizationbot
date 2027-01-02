@@ -245,10 +245,14 @@ namespace {
             $i = new ReadyInteraction($discord, ['guild_id' => $bot->civ13_guild_id, 'member' => $member]); $i->revokeOnAck = true;
             $callback($i); check(count($i->responses) === 1 && $GLOBALS['readyHostedCalls'] === $calls, 'Revoked staff refresh attempted transport');
             $member->allowed = true;
-            (new ReflectionProperty(Civ13\Verifier::class, 'hosted'))->setValue($bot->verifier, new Civ13\HostedVerificationSnapshot());
+            $freshHosted = new Civ13\HostedVerificationSnapshot();
+            (new ReflectionProperty(Civ13\Verifier::class, 'hosted'))->setValue($bot->verifier, $freshHosted);
+            (new ReflectionProperty(Civ13\Verifier::class, 'hostedHelper'))->setValue($bot->verifier, new Civ13\Player\HostedVerifierHelper($freshHosted, $bot->verifier->verify_url, $logger));
             $i = new ReadyInteraction($discord, ['guild_id' => $bot->civ13_guild_id, 'member' => $member]);
             $callback($i); check(count($i->responses) === 1 && str_contains($i->responses[0][0], 'Last successful refresh:') && $GLOBALS['readyHostedCalls'] === $calls + 1, 'Authorized refresh did not report result');
-            (new ReflectionProperty(Civ13\Verifier::class, 'hosted'))->setValue($bot->verifier, new Civ13\HostedVerificationSnapshot());
+            $freshHosted2 = new Civ13\HostedVerificationSnapshot();
+            (new ReflectionProperty(Civ13\Verifier::class, 'hosted'))->setValue($bot->verifier, $freshHosted2);
+            (new ReflectionProperty(Civ13\Verifier::class, 'hostedHelper'))->setValue($bot->verifier, new Civ13\Player\HostedVerifierHelper($freshHosted2, $bot->verifier->verify_url, $logger));
             $read = $bot->httpServiceManager->httpHandler->offsetGet('/verified', 'handlers');
             $response = $read(new React\Http\Message\ServerRequest('GET', 'http://127.0.0.1/verified'), '/verified', false);
             check($response->getStatusCode() === 503 && str_contains((string)$response->getBody(), 'last_success_utc'), 'Unavailable source returned successful empty list');

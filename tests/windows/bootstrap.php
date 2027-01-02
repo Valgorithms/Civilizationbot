@@ -31,11 +31,12 @@ namespace {
     };
     spl_autoload_register($rejectAdminSync);
     $root=sys_get_temp_dir().'/portable-bootstrap-'.bin2hex(random_bytes(8));
-    mkdir($root);mkdir($root.'/vendor');mkdir($root.'/src');mkdir($root.'/src/Civ13');
+    mkdir($root);mkdir($root.'/vendor');mkdir($root.'/src');mkdir($root.'/src/Civ13');mkdir($root.'/src/Civ13/Config');
     $previous=getcwd();$previousProfile=getenv('CIVILIZATIONBOT_PROFILE');
     try {
         file_put_contents($root.'/vendor/autoload.php','<?php return 1;');
         foreach(['PortableProfile','PortableProcess','LogLevelSetting'] as $class) { copy(__DIR__.'/../../src/Civ13/'.$class.'.php',$root.'/src/Civ13/'.$class.'.php'); }
+        foreach(['BadwordsConfig','BotConfigBuilder'] as $class) { copy(__DIR__.'/../../src/Civ13/Config/'.$class.'.php',$root.'/src/Civ13/Config/'.$class.'.php'); }
         // Git/network admission is covered by default-branch.php; this fixture
         // isolates subsequent bootstrap option assembly with synthetic inputs.
         file_put_contents($root.'/src/Civ13/DefaultBranchGuard.php', '<?php namespace Civ13; final class DefaultBranchGuard { public static function verify(string $root): array { $GLOBALS["bootstrap_guard_seen"] = true; return []; } }');

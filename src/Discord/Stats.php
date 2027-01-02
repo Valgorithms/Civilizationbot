@@ -24,18 +24,10 @@ class Stats
 {
     public const ACCENT = 0x5865f2;
 
-    /**
-     * Start time of bot.
-     *
-     * @var Carbon
-     */
+    /** @var Carbon */
     protected $startTime;
 
-    /**
-     * Last reconnect time of bot.
-     *
-     * @var Carbon
-     */
+    /** @var Carbon */
     protected $lastReconnect;
 
     /**
@@ -61,16 +53,11 @@ class Stats
         $this->botVersion = $this->resolveBotVersion();
 
         $this->discord = &$discord;
-        $this->discord->on('reconnect', function () {
+        $this->discord->on('reconnect', function (): void {
             $this->lastReconnect = Carbon::now();
         });
     }
 
-    /**
-     * Returns the number of channels visible to the bot.
-     *
-     * @return int
-     */
     protected function getChannelCount(): int
     {
         $channelCount = $this->discord->private_channels->count();
@@ -83,11 +70,6 @@ class Stats
         return $channelCount;
     }
 
-    /**
-     * The number of cached messages across every private channel and guild channel.
-     *
-     * @return int
-     */
     protected function getMessageCount(): int
     {
         $messageCount = 0;
@@ -108,56 +90,75 @@ class Stats
     }
 
     /**
-     * Resolves the current git branch and commit of Civilizationbot once.
+     * Resolves the current git branch and commit directly from `.git/` without spawning a shell.
      */
     protected function resolveBotVersion(): string
     {
-        if (! function_exists('shell_exec')) {
-            return 'Unavailable';
+        $root = dirname(__DIR__, 2);
+        $gitDir = $root . '/.git';
+        if (! is_dir($gitDir)) {
+            $cwdGit = (getcwd() ?: '') . '/.git';
+            if (! is_dir($cwdGit)) {
+                return 'Unavailable';
+            }
+            $gitDir = $cwdGit;
         }
-        $nullDev = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-        try {
-            $branch = trim((string) @shell_exec("git rev-parse --abbrev-ref HEAD 2>{$nullDev}"));
-            $commit = trim((string) @shell_exec("git log --oneline -1 2>{$nullDev}"));
-        } catch (\Throwable) {
-            return 'Unavailable';
-        }
-        $combined = trim(preg_replace('/\s+/', ' ', trim($branch.' '.$commit)) ?? '');
 
-        return $combined !== '' ? $combined : 'Unavailable';
+        $head = @file_get_contents($gitDir . '/HEAD');
+        if (! is_string($head) || trim($head) === '') {
+            return 'Unavailable';
+        }
+        $head = trim($head);
+
+        if (str_starts_with($head, 'ref: ')) {
+            $ref = trim(substr($head, 5));
+            $branch = str_starts_with($ref, 'refs/heads/') ? substr($ref, 11) : $ref;
+            $sha = $this->readGitRef($gitDir, $ref);
+
+            return $sha !== '' ? $branch . ' ' . substr($sha, 0, 8) : $branch;
+        }
+
+        return 'HEAD ' . substr($head, 0, 8);
     }
 
-    /**
-     * Returns the cached commit of Civilizationbot (resolved once during {@see init()}).
-     *
-     * @return string
-     */
+    private function readGitRef(string $gitDir, string $ref): string
+    {
+        $refFile = $gitDir . '/' . $ref;
+        if (is_file($refFile) && is_string($sha = @file_get_contents($refFile))) {
+            return trim($sha);
+        }
+        $packed = $gitDir . '/packed-refs';
+        if (is_file($packed) && is_string($contents = @file_get_contents($packed))) {
+            foreach (explode("\n", $contents) as $line) {
+                if ($line === '' || $line[0] === '#' || $line[0] === '^') {
+                    continue;
+                }
+                $parts = explode(' ', trim($line), 2);
+                if (count($parts) === 2 && $parts[1] === $ref) {
+                    return $parts[0];
+                }
+            }
+        }
+
+        return '';
+    }
+
     protected function getBotVersion(): string
     {
         return $this->botVersion ??= $this->resolveBotVersion();
     }
 
-    /**
-     * Returns the current commit of DiscordPHP.
-     *
-     * @return string
-     */
     protected function getDiscordPHPVersion(): string
     {
         return $this->discord::VERSION;
     }
 
-    /**
-     * Returns the memory usage of the PHP process in a user-friendly format.
-     *
-     * @return string
-     */
     protected function getMemoryUsageFriendly(): string
     {
         $size = memory_get_usage(true);
         static $unit = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 
-        return (string) @round($size / pow(1024, ($i = floor(log($size, 1024)))), 2).' '.$unit[(string) $i];
+        return (string) @round($size / pow(1024, ($i = floor(log($size, 1024)))), 2) . ' ' . $unit[(string) $i];
     }
 
     /** Builds the legacy stats embed: PHP/DiscordPHP/bot versions, uptime, guild/channel/message/user counts and memory usage. */
@@ -197,15 +198,15 @@ class Stats
             ->addComponent(Separator::new())
             ->addComponent(TextDisplay::new(
                 "**Runtime**\n"
-                ."PHP: `{$phpVersion}` · DiscordPHP: `{$discordPhpVersion}`\n"
-                ."Bot Version: `{$botVersion}`\n"
-                ."Memory Usage: **{$memory}**"
+                . "PHP: `{$phpVersion}` · DiscordPHP: `{$discordPhpVersion}`\n"
+                . "Bot Version: `{$botVersion}`\n"
+                . "Memory Usage: **{$memory}**"
             ))
             ->addComponent(Separator::new())
             ->addComponent(TextDisplay::new(
                 "**Uptime & Cache**\n"
-                ."Started: {$started} · Last Reconnected: {$reconnected}\n"
-                ."Guilds: **{$guilds}** · Channels: **{$channels}** · Users: **{$users}** · Messages: **{$messages}**"
+                . "Started: {$started} · Last Reconnected: {$reconnected}\n"
+                . "Guilds: **{$guilds}** · Channels: **{$channels}** · Users: **{$users}** · Messages: **{$messages}**"
             ));
 
         return MessageBuilder::new()
@@ -214,7 +215,6 @@ class Stats
             ->addComponent($container);
     }
 
-    /** The one-line help description for the stats command. */
     public function getHelp(): string
     {
         return 'Provides statistics relating to the bots health.';

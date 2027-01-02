@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Civ13\MessageCommand\Commands;
 
+use Civ13\Civ13;
 use Civ13\MessageCommand\Civ13MessageCommand;
 use Discord\Parts\Channel\Message;
 use React\Promise\PromiseInterface;
@@ -27,11 +28,28 @@ class IPData extends Civ13MessageCommand
      */
     public function __invoke(Message $message, string $command, array $message_filtered): PromiseInterface
     {
-        return $this->civ13->reply(
+        $input = trim(substr($message_filtered['message_content'], strlen($command)));
+        if ($input === '') {
+            return $this->civ13->reply($message, 'Invalid format or no data found. Please use the format: ip_data `ip address`');
+        }
+
+        $formatReply = fn (array $data): PromiseInterface => $this->civ13->reply(
             $message,
-            ($input = trim(substr($message_filtered['message_content'], strlen($command)))) && ($data = $this->civ13->getIpData($input))
-            ? json_encode($data, JSON_PRETTY_PRINT)
-            : 'Invalid format or no data found. Please use the format: ip_data `ip address`'
+            $data !== []
+                ? json_encode($data, JSON_PRETTY_PRINT)
+                : 'Invalid format or no data found. Please use the format: ip_data `ip address`'
         );
+
+        if (
+            isset($this->civ13->browser)
+            || (new \ReflectionMethod($this->civ13, 'getIpDataAsync'))->getDeclaringClass()->getName() !== Civ13::class
+        ) {
+            return $this->civ13->getIpDataAsync($input)->then(
+                static fn (mixed $data): PromiseInterface => $formatReply(is_array($data) ? $data : []),
+                static fn (): PromiseInterface => $formatReply([])
+            );
+        }
+
+        return $formatReply($this->civ13->getIpData($input));
     }
 }

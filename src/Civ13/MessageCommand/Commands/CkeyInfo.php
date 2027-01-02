@@ -15,8 +15,12 @@ namespace Civ13\MessageCommand\Commands;
 
 use Civ13\Civ13;
 use Civ13\MessageCommand\Civ13MessageCommand;
+use Discord\Builders\MessageBuilder;
 use Discord\Parts\Channel\Message;
+use Discord\Parts\Embed\Embed;
 use React\Promise\PromiseInterface;
+
+use function React\Promise\all;
 
 /**
  * Handles the "ckeyinfo" command.
@@ -137,7 +141,62 @@ class CkeyInfo extends Civ13MessageCommand
         } else {
             $builder->setContent('IPs and CIDs have been hidden for privacy reasons.');
         }
-        if ($ips && $regions_string = implode(', ', array_unique(array_map(fn ($ip) => $this->civ13->getIpData($ip)['countryCode'] ?? 'unknown', $ips)))) {
+        if (! $ips) {
+            return $this->finalizeReply($builder, $embed, '', $dates, $dates_string, $ckey, $ckeys, $found_ckeys, $message);
+        }
+
+        if ($this->useAsyncIpLookup()) {
+            $lookups = array_map(
+                fn (string $ip): PromiseInterface => $this->civ13->getIpDataAsync($ip)->then(
+                    static fn (mixed $data): string => is_array($data) ? ($data['countryCode'] ?? 'unknown') : 'unknown',
+                    static fn (): string => 'unknown'
+                ),
+                array_values($ips)
+            );
+
+            return all($lookups)->then(
+                fn (array $countries): PromiseInterface => $this->finalizeReply(
+                    $builder,
+                    $embed,
+                    implode(', ', array_unique($countries)),
+                    $dates,
+                    $dates_string,
+                    $ckey,
+                    $ckeys,
+                    $found_ckeys,
+                    $message
+                )
+            );
+        }
+
+        $regions_string = implode(', ', array_unique(array_map(fn ($ip) => $this->civ13->getIpData($ip)['countryCode'] ?? 'unknown', $ips)));
+
+        return $this->finalizeReply($builder, $embed, $regions_string, $dates, $dates_string, $ckey, $ckeys, $found_ckeys, $message);
+    }
+
+    private function useAsyncIpLookup(): bool
+    {
+        return isset($this->civ13->browser)
+            || (new \ReflectionMethod($this->civ13, 'getIpDataAsync'))->getDeclaringClass()->getName() !== Civ13::class;
+    }
+
+    /**
+     * @param string[] $dates
+     * @param string[] $ckeys
+     * @param string[] $found_ckeys
+     */
+    private function finalizeReply(
+        MessageBuilder $builder,
+        Embed $embed,
+        string $regions_string,
+        array $dates,
+        string $dates_string,
+        string $ckey,
+        array $ckeys,
+        array $found_ckeys,
+        Message $message,
+    ): PromiseInterface {
+        if ($regions_string !== '') {
             if (strlen($regions_string) > 1 && strlen($regions_string) <= 1024) {
                 $embed->addFieldValues('Regions', $regions_string, true);
             } elseif (strlen($regions_string) > 1024) {

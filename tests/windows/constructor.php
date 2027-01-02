@@ -25,7 +25,9 @@ set_error_handler(static function(int $severity, string $message, string $file, 
 $negative=($argv[2] ?? null)==='--negative-control';
 if ($negative || $cacheNegative) {
     $source=file_get_contents(__DIR__.'/../../src/Civ13/Civ13.php');
-    $source=$cacheNegative ? str_replace('mkdir($this->filecache_path, 0755, true);','mkdir($this->filecache_path, 0664, true);',$source,$mutations) : str_replace('if ($this->verifier_server !== null) { new SS14Verifier($this); }','new SS14Verifier($this);',$source,$mutations);
+    $source=$cacheNegative
+        ? str_replace('mkdir($this->filecache_path, 0755, true);','mkdir($this->filecache_path, 0664, true);',$source,$mutations)
+        : (string) preg_replace('/if\s*\(\s*\$this->verifier_server\s*!==\s*null\s*\)\s*\{\s*new\s+SS14Verifier\(\$this\);\s*\}/','new SS14Verifier($this);',$source,-1,$mutations);
     if ($mutations!==1) { throw new RuntimeException('Negative control not applied'); }
     file_put_contents($dir.'/Civ13.php',$source);
     $loader->addClassMap(['Civ13\\Civ13'=>$dir.'/Civ13.php']);

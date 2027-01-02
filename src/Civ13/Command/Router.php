@@ -233,22 +233,7 @@ final class Router
     /** Characters of Text Display content in a message, which Discord caps at Reply::TEXT_LIMIT. */
     public static function textLength(MessageBuilder $message): int
     {
-        $count = static function (mixed $components) use (&$count): int {
-            $total = 0;
-            foreach (is_array($components) ? $components : [] as $component) {
-                if (is_array($component)) {
-                    if (($component['type'] ?? null) === 10 && is_string($component['content'] ?? null)) {
-                        $total += mb_strlen($component['content']);
-                    }
-                    $total += $count($component['components'] ?? []);
-                }
-            }
-
-            return $total;
-        };
-        $decoded = json_decode((string) json_encode($message), true);
-
-        return $count(is_array($decoded) ? ($decoded['components'] ?? []) : []);
+        return ComponentWalker::textLength($message);
     }
 
     /**
@@ -260,16 +245,7 @@ final class Router
      */
     public static function messageComponents(mixed $message): array
     {
-        if ($message instanceof PartInterface) {
-            $message = $message->getRawAttributes();
-        }
-        $components = is_array($message) ? ($message['components'] ?? null) : (is_object($message) ? ($message->components ?? null) : null);
-        if ($components === null) {
-            return [];
-        }
-        $decoded = json_decode((string) json_encode($components), true);
-
-        return is_array($decoded) ? array_values($decoded) : [];
+        return ComponentWalker::messageComponents($message);
     }
 
     /**
