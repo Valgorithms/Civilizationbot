@@ -196,264 +196,104 @@ class Slash
                 return;
             }
 
-            // Deprecated legacy global commands replaced by `/civ ping`, `/civ help`, `/civ server status`, and `/civstaff player`.
-            foreach (['ping', 'help', 'players', 'ban', 'bancheck_ckey', 'bansearch_centcom'] as $legacy) {
-                if ($command = $commands->get('name', $legacy)) {
-                    $commands->delete($command);
-                }
-            }
+            // Deprecated legacy global commands replaced by `/civ` and `/civstaff`.
+            $this->deleteCommands($commands, ['ping', 'help', 'players', 'ban', 'bancheck_ckey', 'bansearch_centcom', 'pull', 'update', 'stats', 'invite', 'panic_bunker']);
 
-            if ($command = $commands->get('name', 'pull')) {
-                $commands->delete($command);
-            }
-            /*if (! $commands->get('name', 'pull')) $this->save($commands, new Command($this->discord, [
-                    'name'                       => 'pull',
-                    'description'                => "Update the bot's code",
-                    'contexts'                   => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['view_audit_log' => true]),
-            ]));*/
-
-            if ($command = $commands->get('name', 'update')) {
-                $commands->delete($command);
-            }
-            /*if (! $commands->get('name', 'update')) $this->save($commands, new Command($this->discord, [
-                    'name'                       => 'update',
-                    'description'                => "Update the bot's dependencies",
-                    'contexts'                   => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['view_audit_log' => true]),
-            ]));*/
-
-            if ($command = $commands->get('name', 'stats')) {
-                $commands->delete($command);
-            }
-            /*if (! $commands->get('name', 'stats')) $this->save($commands, new Command($this->discord, [
-                'name'                       => 'stats',
-                'description'                => 'Get runtime information about the bot',
-                'contexts'                   => [Interaction::CONTEXT_TYPE_GUILD],
-                'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-            ]));*/
-
-            if ($command = $commands->get('name', 'invite')) {
-                $commands->delete($command);
-            }
-
-            // if ($command = $commands->get('name', 'ckey')) $commands->delete($command);
-            if (! $commands->get('name', 'ss14')) {
-                $this->save($commands, new Command($this->discord, [
+            foreach ([
+                'ss14' => ['moderate_members' => true],
+                'ckey' => ['moderate_members' => true],
+                'ckeyinfo' => ['view_audit_log' => true],
+                'bancheck' => ['moderate_members' => true],
+                'unverify' => ['administrator' => true],
+            ] as $name => $perms) {
+                $this->ensureCommand($commands, $name, [
                     'type' => Command::USER,
-                    'name' => 'ss14',
+                    'name' => $name,
                     'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
-            }
-            
-            // if ($command = $commands->get('name', 'ckey')) $commands->delete($command);
-            if (! $commands->get('name', 'ckey')) {
-                $this->save($commands, new Command($this->discord, [
-                    'type' => Command::USER,
-                    'name' => 'ckey',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
+                    'default_member_permissions' => (string) new RolePermission($this->discord, $perms),
+                ]);
             }
 
-            // if ($command = $commands->get('name', 'ckeyinfo')) $commands->delete($command);
-            if (! $commands->get('name', 'ckeyinfo')) {
-                $this->save($commands, new Command($this->discord, [
-                    'type' => Command::USER,
-                    'name' => 'ckeyinfo',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['view_audit_log' => true]),
-                ]));
-            }
+            $this->ensureCommand($commands, 'join_campaign', [
+                'name' => 'join_campaign',
+                'description' => 'Get a role to join the campaign',
+                'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
+            ]);
 
-            // if ($command = $commands->get('name', 'bancheck')) $commands->delete($command);
-            if (! $commands->get('name', 'bancheck')) {
-                $this->save($commands, new Command($this->discord, [
-                    'type' => Command::USER,
-                    'name' => 'bancheck',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
-            }
-
-            // Legacy `bancheck_ckey`, `bansearch_centcom`, and `ban` are deleted above (replaced by `/civstaff player` and context menus).
-
-            // if ($command = $commands->get('name', 'unverify')) $commands->delete($command);
-            if (! $commands->get('name', 'unverify')) {
-                $this->save($commands, new Command($this->discord, [
-                    'type' => Command::USER,
-                    'name' => 'unverify',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['administrator' => true]),
-                ]));
-            }
-
-            if ($command = $commands->get('name', 'panic_bunker')) {
-                $commands->delete($command);
-            }
-            /*if (! $commands->get('name', 'panic_bunker')) $this->save($commands, new Command($this->discord, [
-                'name'                       => 'panic_bunker',
-                'description'                => 'Toggles the panic bunker',
-                'contexts'                   => [Interaction::CONTEXT_TYPE_GUILD],
-                'default_member_permissions' => (string) new RolePermission($this->discord, ['manage_guild' => true]),
-            ]));*/
-
-            // if ($command = $commands->get('name', 'join_campaign')) $commands->delete($command);
-            if (! $commands->get('name', 'join_campaign')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'join_campaign',
-                    'description' => 'Get a role to join the campaign',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                ]));
-            }
-
-            // if ($command = $commands->get('name', 'assign_faction')) $commands->delete($command);
-            $choices = array_map(fn ($faction) => ['name' => $faction, 'value' => $faction], Civ13::faction_teams);
+            $choices = array_map(static fn (string $faction): array => ['name' => $faction, 'value' => $faction], Civ13::faction_teams);
             $choices[] = ['name' => 'Random', 'value' => 'random'];
             $choices[] = ['name' => 'None', 'value' => 'none'];
-            if (! $commands->get('name', 'assign_faction')) {
-                $this->save($commands, new Command($this->discord, [
-                    'name' => 'assign_faction',
-                    'description' => 'Assign someone to a faction',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'options' => [
-                        [
-                            'name' => 'ckey',
-                            'description' => 'Byond username (or Discord ID)',
-                            'type' => Option::STRING,
-                            'required' => true,
-                        ],
-                        [
-                            'name' => 'team',
-                            'description' => 'Team to assign the user to',
-                            'type' => Option::STRING,
-                            'required' => true,
-                            'choices' => $choices,
-                        ],
+            $this->ensureCommand($commands, 'assign_faction', [
+                'name' => 'assign_faction',
+                'description' => 'Assign someone to a faction',
+                'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
+                'options' => [
+                    [
+                        'name' => 'ckey',
+                        'description' => 'Byond username (or Discord ID)',
+                        'type' => Option::STRING,
+                        'required' => true,
                     ],
-                ]));
-            }
-
-            /* Deprecated, use the /rankme or chat command instead
-            if ($command = $commands->get('name', 'rank')) $commands->delete($command);
-            if (! $commands->get('name', 'rank')) $this->save($commands, new Command($this->discord, [
-                'type'     => Command::USER,
-                'name'     => 'rank',
-                'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-            ]));*/
-
-            /* Deprecated, use the chat command instead
-            if ($command = $commands->get('name', 'medals')) $commands->delete($command);
-            if (! $commands->get('name', 'medals')) $this->save($commands, new Command($this->discord, [
-                'type'     => Command::USER,
-                'name'     => 'medals',
-                'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-            ]));
-            */
-
-            /* Deprecated, use the chat command instead
-            if ($command = $commands->get('name', 'brmedals')) $commands->delete($command);
-            if (! $commands->get('name', 'brmedals')) $this->save($commands, new Command($this->discord, [
-                'type'     => Command::USER,
-                'name'     => 'brmedals',
-                'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-            ]));*/
+                    [
+                        'name' => 'team',
+                        'description' => 'Team to assign the user to',
+                        'type' => Option::STRING,
+                        'required' => true,
+                        'choices' => $choices,
+                    ],
+                ],
+            ]);
 
             if (! empty($this->civ13->functions['ready_slash'])) {
                 foreach (array_values($this->civ13->functions['ready_slash']) as $func) {
                     $func($this, $commands);
                 }
-            } // Will be deprecated in the future
-            //else $this->logger->debug('No ready slash functions found!');
+            }
         });
     }
+
     /** Freshens the Civ13 guild command list and (re)declares the guild-scoped interaction commands. */
     private function __updateGuildCommands(): void
     {
-        if (!$guild = $this->discord->guilds->get('id', $this->civ13->civ13_guild_id)) {
+        if (! $guild = $this->discord->guilds->get('id', $this->civ13->civ13_guild_id)) {
             $this->logger->warning('Configured guild unavailable; guild command registration skipped');
+
             return;
         }
         $guild->commands->freshen()->then(function (GuildCommandRepository $commands): void {
             if ($names = array_map(fn (Command $command) => $command->name, iterator_to_array($commands))) {
                 $this->logger->debug(sprintf('[GUILD APPLICATION COMMAND LIST] `%s`', implode('`, `', $names)));
             }
-            
-            // if ($command = $commands->get('name', 'unban')) $commands->delete($command);
-            if (! $commands->get('name', 'unban')) {
-                $this->save($commands, new Command($this->discord, [
+
+            $perms = (string) new RolePermission($this->discord, ['moderate_members' => true]);
+            foreach (['unban', 'parole', 'release', 'permit', 'revoke'] as $name) {
+                $this->ensureCommand($commands, $name, [
                     'type' => Command::USER,
-                    'name' => 'unban',
+                    'name' => $name,
                     'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
+                    'default_member_permissions' => $perms,
+                ]);
             }
 
-            if (! $commands->get('name', 'parole')) {
-                $this->save($commands, new Command($this->discord, [
-                    'type' => Command::USER,
-                    'name' => 'parole',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
-            }
+            $this->deleteCommands($commands, ['statistics', 'rank', 'ranking', 'restart_server', 'approveme', 'verifyme']);
+        });
+    }
 
-            if (! $commands->get('name', 'release')) {
-                $this->save($commands, new Command($this->discord, [
-                    'type' => Command::USER,
-                    'name' => 'release',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
-            }
-            
-            /* Deprecated
-            if ($command = $commands->get('name', 'permitted')) $commands->delete($command);
-            if (! $commands->get('name', 'permitted')) $this->save($commands, new Command($this->discord, [
-                'type'                       => Command::USER,
-                'name'                       => 'permitted',
-                'contexts'                   => [Interaction::CONTEXT_TYPE_GUILD],
-                'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-            ]));*/
+    private function ensureCommand(GlobalCommandRepository|GuildCommandRepository $commands, string $name, array $schema): void
+    {
+        if (! $commands->get('name', $name)) {
+            $this->save($commands, new Command($this->discord, $schema));
+        }
+    }
 
-            // if ($command = $commands->get('name', 'permit')) $commands->delete($command);
-            if (! $commands->get('name', 'permit')) {
-                $this->save($commands, new Command($this->discord, [
-                    'type' => Command::USER,
-                    'name' => 'permit',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
-            }
-
-            // if ($command = $commands->get('name', 'revoke')) $commands->delete($command);
-            if (! $commands->get('name', 'revoke')) {
-                $this->save($commands, new Command($this->discord, [
-                    'type' => Command::USER,
-                    'name' => 'revoke',
-                    'contexts' => [Interaction::CONTEXT_TYPE_GUILD],
-                    'default_member_permissions' => (string) new RolePermission($this->discord, ['moderate_members' => true]),
-                ]));
-            }
-
-            if ($command = $commands->get('name', 'statistics')) {
+    /** @param list<string> $names */
+    private function deleteCommands(GlobalCommandRepository|GuildCommandRepository $commands, array $names): void
+    {
+        foreach ($names as $name) {
+            if ($command = $commands->get('name', $name)) {
                 $commands->delete($command);
             }
-            /*if (! $commands->get('name', 'statistics')) $this->save($commands, new Command($this->discord, [
-                'type'                       => Command::USER,
-                'name'                       => 'statistics',
-                'contexts'                   => [Interaction::CONTEXT_TYPE_GUILD],
-                // 'default_member_permissions' => (string) new RolePermission($this->discord, ['view_audit_log' => true]),
-            ]));*/
-            
-            // Deprecated legacy guild commands replaced by `/civ profile`, `/civ leaderboard`, `/civstaff panel`, and `/civ verify`.
-            foreach (['rank', 'ranking', 'restart_server', 'approveme', 'verifyme'] as $legacy) {
-                if ($command = $commands->get('name', $legacy)) {
-                    $commands->delete($command);
-                }
-            }
-        });
+        }
     }
     /** Registers every `listenCommand` handler for the interaction commands (git pull, verify, etc.). */
     private function __declareListeners(): void

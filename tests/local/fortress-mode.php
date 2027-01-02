@@ -205,9 +205,11 @@ try {
 // TDM Battle reuses TDM's Discord role (role_name); Fortress Mode has its own (role_id).
 $source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Civ13/GameServer.php');
 check(str_contains($source, "\$guild->roles->get('id', \$this->roleId)") && str_contains($source, "\$guild->roles->get('name', \$this->roleName)"), 'the server role must be looked up by role_id, else role_name');
-$botConfig = (string) file_get_contents(dirname(__DIR__, 2) . '/bot.php');
-check(substr_count($botConfig, "'role_name' => 'TDM'") === 1, 'TDM Battle must reuse the TDM role');
-check(str_contains($botConfig, "'role_id' => '1583982461757554769'"), 'Fortress Mode must use the Fortress role');
+$botEntry = (string) file_get_contents(dirname(__DIR__, 2) . '/bot.php');
+$botConfig = (string) file_get_contents(dirname(__DIR__, 2) . '/src/Civ13/Config/BotConfigBuilder.php');
+check(str_contains($botEntry, 'BotConfigBuilder::productionServers('), 'bot.php must load production server settings from BotConfigBuilder');
+check(substr_count($botConfig . "\n" . $botEntry, "'role_name' => 'TDM'") === 1, 'TDM Battle must reuse the TDM role');
+check(str_contains($botConfig . "\n" . $botEntry, "'role_id' => '1583982461757554769'"), 'Fortress Mode must use the Fortress role');
 
 // Role ids the guild lacks fall back to a role named like the key, ignoring case; known ids are kept.
 $resolved = Civ13\Civ13::fallbackRoleIds(

@@ -13,6 +13,12 @@ declare(strict_types=1);
 
 namespace Civ13;
 
+use Psr\Http\Message\ResponseInterface;
+use React\Http\Browser;
+use React\Promise\PromiseInterface;
+
+use function React\Promise\resolve;
+
 class IPToCountryResolver
 {
     public bool $online = true;
@@ -26,45 +32,47 @@ class IPToCountryResolver
         $this->online = $online;
     }
 
+    public static function validateIp(string $ip): bool
+    {
+        return filter_var($ip, FILTER_VALIDATE_IP) !== false;
+    }
+
     /**
-     * This function is used to get the country code of an IP address using the ip-api API.
-     * The site will return a JSON object with the country code, region, and city of the IP address.
-     * The site will return a status of 429 if the request limit is exceeded (45 requests per minute).
-     * Returns a string in the format of 'CC->REGION->CITY'.
+     * Non-blocking ip-api lookup using React\Http\Browser.
      *
-     * {
-     *   "query": "24.48.0.1",
-     *   "status": "success",
-     *   "country": "Canada",
-     *   "countryCode": "CA",
-     *   "region": "QC",
-     *   "regionName": "Quebec",
-     *   "city": "Montreal",
-     *   "zip": "H1L",
-     *   "lat": 45.6026,
-     *   "lon": -73.5167,
-     *   "timezone": "America/Toronto",
-     *   "isp": "Le Groupe Videotron Ltee",
-     *   "org": "Videotron Ltee",
-     *   "as": "AS5769 Videotron Ltee",
-     *   "asname": "VIDEOTRON",
-     *   "reverse": "modemcable001.0-48-24.mc.videotron.ca",
-     *   "mobile": false,
-     *   "proxy": false,
-     *   "hosting": false
-     *}
+     * @return PromiseInterface<array>
+     */
+    public static function onlineAsync(string $ip, Browser $browser): PromiseInterface
+    {
+        if (! self::validateIp($ip)) {
+            return resolve([]);
+        }
+
+        return $browser
+            ->withTimeout(5.0)
+            ->withRejectErrorResponse(false)
+            ->get('http://ip-api.com/json/' . rawurlencode($ip) . '?fields=21757750')
+            ->then(
+                static fn (ResponseInterface $response): array => $response->getStatusCode() === 200
+                    ? self::parseResponse((string) $response->getBody())
+                    : [],
+                static fn (): array => []
+            );
+    }
+
+    /**
+     * Synchronous ip-api lookup for explicit non-loop callers.
      *
      * @param  string $ip The IP address to resolve.
      * @return array  An array containing the country code, region, and city of the IP address.
      */
     public static function Online(string $ip): array
     {
-        // TODO: Add error handling for 429s
-        if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        if (! self::validateIp($ip)) {
             return [];
-        } // Never place anything but an IP address in the lookup URL
+        }
         $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, 'http://ip-api.com/json/'.rawurlencode($ip).'?fields=21757750');
+        curl_setopt($ch, CURLOPT_URL, 'http://ip-api.com/json/' . rawurlencode($ip) . '?fields=21757750');
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
         curl_setopt($ch, CURLOPT_TIMEOUT, 5);
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
@@ -105,11 +113,12 @@ class IPToCountryResolver
         $ranges = [];
         if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
             return 'unknown';
-        } // The first octet names the file to include, so only a real IPv4 address may reach it
+        }
         $numbers = array_map('intval', explode('.', $ip));
-        if (! @include('ip_files/'.$numbers[0].'.php')) {
+        $file = 'ip_files/' . $numbers[0] . '.php';
+        if (stream_resolve_include_path($file) === false || ! @include($file)) {
             return 'unknown';
-        } // $ranges is defined in the included file
+        }
         $code = ($numbers[0] << 24) | ($numbers[1] << 16) | ($numbers[2] << 8) | $numbers[3];
         $country = array_reduce(array_keys($ranges), fn ($carry, $key) => ($key <= $code && $ranges[$key][0] >= $code) ? [...$carry, $ranges[$key][1]] : $carry, []);
 

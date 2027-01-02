@@ -128,7 +128,7 @@ try {
     $bot->ready = true;
     $bot->deferUntilReady(function () use (&$ran) { $ran++; });
     check($ran === 1 && ! $log->hasInfoThatContains('Deferring'), 'Ready callback was deferred or logged as deferred');
-    $initial = new ReflectionMethod(Civ13::class, 'initialLogger');
+    $initial = new ReflectionMethod(\Civ13\Core\Civ13Config::class, 'initialLogger');
     $given = new Monolog\Logger('given', [new Monolog\Handler\NullHandler()]);
     check($initial->invoke(null, ['logger' => $given]) === $given && $initial->invoke(null, []) instanceof Psr\Log\LoggerInterface && $initial->invoke(null, ['logger' => null, 'discord' => 'not a client']) instanceof Psr\Log\LoggerInterface, 'Constructor has no logger without a Discord client');
     $options = ['minimum_age' => '-7 days', 'blacklisted_regions' => ['10.']];

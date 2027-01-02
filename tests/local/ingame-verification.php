@@ -277,8 +277,9 @@ foreach (array_merge([$code, str_replace('-', '', $code), 'webhook-key', 'relay-
 }
 
 // And no log call in the verification paths names the code, the key, the body or the secret.
-$source = file_get_contents(__DIR__.'/../../src/Civ13/HttpServiceManager.php');
-check(str_contains($source, "'/verified/discord_entry'") && str_contains($source, 'handleDiscordEntryRelay($request)'), '/verified/discord_entry relay route is registered');
+$managerSource = file_get_contents(__DIR__.'/../../src/Civ13/HttpServiceManager.php');
+check(str_contains($managerSource, "'/verified/discord_entry'") && str_contains($managerSource, 'handleDiscordEntryRelay($request)'), '/verified/discord_entry relay route is registered');
+$source = file_get_contents(__DIR__.'/../../src/Civ13/Http/Webhook/VerificationWebhookController.php');
 $from = strpos($source, 'public function handleDiscordVerifyWebhook');
 $section = substr($source, $from, strpos($source, 'public static function inGameVerifyRequest') - $from);
 preg_match_all('/logger->\w+\((.*?)\);/s', $section, $calls);

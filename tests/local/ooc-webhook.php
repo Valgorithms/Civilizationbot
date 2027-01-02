@@ -349,8 +349,7 @@ if(count($manager->discord->channel->builders)!==3){throw new RuntimeException('
 $wrong=$request($valid,'127.0.0.9')->withQueryParams(['key'=>'wrong','method'=>'round_start','data'=>json_encode(['round'=>'round-x'])]);
 $statuses=[];
 for($i=0;$i<150;$i++){$statuses[]=$handler->handle($wrong)->getStatusCode();}
-$limits=(new ReflectionProperty($handler,'attributes'))->getValue($handler)['ratelimits'];
-$abuse=count(array_filter($limits['abuse']['requests'],fn($r)=>$r['ip']==='127.0.0.9'));
+$abuse=$handler->rateLimiter()->activeCount('abuse','127.0.0.9');
 if($statuses[0]!==403||end($statuses)!==429||$abuse>11||$handler->isInvalidLimited('127.0.0.9')===null||$handler->__getRateLimitExpiration('abuse','127.0.0.9')!==null){
     throw new RuntimeException('Rate-limited replies fed the abuse ban ('.$abuse.' counted)');
 }

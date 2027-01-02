@@ -37,20 +37,20 @@ check(str_replace('\\', '/', (new ReflectionClass(HttpHandler::class))->getFileN
 $handler = handler();
 $handler->setRateLimit('global10minutes', 3, 600);
 $now = time();
-$attributes = attributes($handler);
+$timestamps = [];
 for ($i = 0; $i < 500; $i++) {
-    $attributes['ratelimits']['global10minutes']['requests'][] = ['ip' => '203.0.113.9', 'time' => $now - 601 - $i, 'status' => null];
+    $timestamps[] = $now - 601 - $i;
 }
-$attributes['ratelimits']['global10minutes']['requests'][] = ['ip' => '203.0.113.9', 'time' => $now - 5, 'status' => null];
-(new ReflectionProperty(HttpHandler::class, 'attributes'))->setValue($handler, $attributes);
+$timestamps[] = $now - 5;
+$handler->rateLimiter()->seedTimestamps('global10minutes', '203.0.113.9', $timestamps);
 check($handler->__getRateLimitExpiration('global10minutes', '203.0.113.9') === null, 'Expired requests still counted against the caller');
-check(count(attributes($handler)['ratelimits']['global10minutes']['requests']) === 1, 'Expired requests were not pruned on check');
+check($handler->rateLimiter()->activeCount('global10minutes') === 1, 'Expired requests were not pruned on check');
 check($handler->isRateLimited('global10minutes', '203.0.113.9') === null, 'Second request was limited');
 check($handler->isRateLimited('global10minutes', '203.0.113.9') === null, 'Third request was limited');
 $retry = $handler->isRateLimited('global10minutes', '203.0.113.9');
 check(is_int($retry) && $retry > 0 && $retry <= 600, 'Fourth request inside the window was not limited');
 check($handler->__getRateLimitExpiration('global10minutes', '198.51.100.7') === null, 'Another address inherited the limit');
-check(count(attributes($handler)['ratelimits']['global10minutes']['requests']) === 4, 'Live requests were lost while pruning');
+check($handler->rateLimiter()->activeCount('global10minutes') === 4, 'Live requests were lost while pruning');
 check($handler->__getRateLimitExpiration('undefined', '203.0.113.9') === null, 'Undefined limit reported a block');
 
 // A prefix endpoint matches paths beneath it, and never a shorter path that merely prefixes the endpoint.

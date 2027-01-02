@@ -14,12 +14,20 @@ declare(strict_types=1);
 namespace Discord;
 
 use Civ13\Civ13;
+use Civ13\ServerDirectory\SystemDns;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\LoggerInterface;
+use React\Http\Browser;
 use React\Http\Message\Response;
+use React\Promise\PromiseInterface;
+
+use function React\Async\await;
+use function React\Promise\all;
+use function React\Promise\resolve;
 
 class DiscordWebAuth
 {
-    public Civ13 $civ13;
     protected array $sessions;
     protected array $params;
     protected string $CLIENT_ID = '';
@@ -33,95 +41,140 @@ class DiscordWebAuth
     protected string $state = '';
     public ?object $user = null;
     public ?array $connections = null;
-    
+
     protected string $external_ip = '';
     protected string $web_address = 'www.civ13.com:55555/';
     protected string $redirect_home = '';
     protected ?string $originating_url = null;
-    protected array $allowed_uri = []; //Exact URL as added in https://discord.com/developers/applications/###/oauth2
+    /** @var list<string> Exact URLs as registered in Discord OAuth2 settings. */
+    protected array $allowed_uri = [];
+
+    private Browser $browser;
+    private ?LoggerInterface $logger;
 
     /**
-     * @param Civ13                  $civ13         The bot instance (held by reference).
-     * @param array<string, mixed>   $sessions      The shared per-IP session store (held by reference).
+     * @param Civ13                  $civ13         The bot instance (used for logger/browser/loop).
+     * @param array<string, mixed>   &$sessions     The shared per-IP session store (held by reference).
      * @param string                 $client_id     Discord application client id.
      * @param string                 $client_secret Discord application client secret.
      * @param string                 $web_address   Public host for building redirect URIs.
      * @param int                    $http_port     Public HTTP port.
      * @param string                 $resolved_ip   Resolved server IP, added to the allowed redirect list.
      * @param ServerRequestInterface $request       The incoming OAuth2 callback request.
+     * @param ?Browser               $browser       Optional non-blocking HTTP client.
      */
-    public function __construct(Civ13 &$civ13, array &$sessions, string $client_id, string $client_secret, string $web_address, int $http_port, string $resolved_ip, ServerRequestInterface $request)
-    {
-        $this->civ13 = &$civ13;
+    public function __construct(
+        Civ13 $civ13,
+        array &$sessions,
+        string $client_id,
+        string $client_secret,
+        string $web_address,
+        int $http_port,
+        string $resolved_ip,
+        ServerRequestInterface $request,
+        ?Browser $browser = null,
+    ) {
         $this->sessions = &$sessions;
         $this->CLIENT_ID = $client_id;
         $this->CLIENT_SECRET = $client_secret;
         $this->params = $request->getQueryParams();
-        $this->requesting_ip = $request->getServerParams()['REMOTE_ADDR'];
+        $this->requesting_ip = (string) ($request->getServerParams()['REMOTE_ADDR'] ?? '');
+        $this->logger = $civ13->logger ?? null;
+        $this->browser = $browser ?? ($civ13->browser ?? (isset($civ13->loop) ? SystemDns::browser($civ13->loop) : new Browser()));
 
         $this->web_address = "$web_address:$http_port";
         $this->redirect_home = "http://{$this->web_address}/";
-        $this->allowed_uri [] = "{$this->redirect_home}dwa";
-        $this->allowed_uri [] = "http://{$resolved_ip}:$http_port/dwa";
+        $this->allowed_uri[] = "{$this->redirect_home}dwa";
+        if ($resolved_ip !== '') {
+            $this->allowed_uri[] = "http://{$resolved_ip}:$http_port/dwa";
+        }
 
         $this->default_redirect = $request->getUri()->getScheme().'://'.$request->getUri()->getHost().':'.$http_port.explode('?', $request->getUri()->getPath())[0];
-        $this->originating_url = $request->getHeaderLine('referer') ?? $request->getUri()->getScheme().'://'.$request->getUri()->getHost();
-        
+        $referer = $request->getHeaderLine('referer');
+        $this->originating_url = $referer !== '' ? $referer : $request->getUri()->getScheme().'://'.$request->getUri()->getHost();
+
         if (isset($this->sessions[$this->requesting_ip]['discord_state'])) {
-            $this->state = $this->sessions[$this->requesting_ip]['discord_state'];
+            $this->state = (string) $this->sessions[$this->requesting_ip]['discord_state'];
         } else {
-            // Cryptographically random, not uniqid() (which is predictable
-            // microtime) — this is the OAuth2 CSRF token.
+            // Cryptographically random OAuth2 CSRF token.
             $this->state = bin2hex(random_bytes(16));
             $this->sessions[$this->requesting_ip]['discord_state'] = $this->state;
         }
 
         if (isset($this->sessions[$this->requesting_ip]['discord_access_token'])) {
-            $this->access_token = $this->sessions[$this->requesting_ip]['discord_access_token'];
-            $this->user = $this->getUser();
-            $this->connections = $this->getConnections();
+            $this->access_token = (string) $this->sessions[$this->requesting_ip]['discord_access_token'];
         }
     }
 
-    /** Performs a cURL request to the Discord API, attaching the bearer token when present and JSON-decoding the response. */
-    private function apiRequest(string $url = '', object|array|null $post = null, ?bool $associative = null)
+    /**
+     * Populates `$this->user` and `$this->connections` asynchronously when a session token is present.
+     *
+     * @return PromiseInterface<self>
+     */
+    public function hydrateSessionAsync(): PromiseInterface
     {
-        $ch = curl_init($url);
+        if (! $this->access_token) {
+            return resolve($this);
+        }
 
-        $headers = ['Accept: application/json'];
+        return all([
+            $this->getUserAsync(),
+            $this->getConnectionsAsync(),
+        ])->then(function (array $results): self {
+            $this->user = $results[0];
+            $this->connections = $results[1];
+
+            return $this;
+        });
+    }
+
+    /**
+     * Performs a non-blocking HTTP request to the Discord API via React\Http\Browser.
+     *
+     * @return PromiseInterface<mixed>
+     */
+    public function apiRequestAsync(string $url = '', object|array|null $post = null, ?bool $associative = null): PromiseInterface
+    {
+        if ($url === '') {
+            return resolve(null);
+        }
+
+        $headers = [
+            'Accept' => 'application/json',
+            'User-Agent' => 'Civ13',
+        ];
         if ($this->access_token) {
-            $headers[] = 'Authorization: Bearer '.$this->access_token;
+            $headers['Authorization'] = 'Bearer '.$this->access_token;
         }
 
-        curl_setopt_array($ch, [
-            CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 15,
-        ]);
+        $client = $this->browser->withTimeout(15.0)->withRejectErrorResponse(false);
 
-        if ($post) {
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+        if ($post !== null) {
+            $headers['Content-Type'] = 'application/x-www-form-urlencoded';
+            $promise = $client->post($url, $headers, http_build_query((array) $post));
+        } else {
+            $promise = $client->get($url, $headers);
         }
 
-        $response = curl_exec($ch);
-        curl_close($ch);
+        return $promise->then(
+            static function (ResponseInterface $response) use ($associative): mixed {
+                $body = (string) $response->getBody();
+                if ($body === '') {
+                    return null;
+                }
 
-        return is_string($response) ? @json_decode($response, $associative) : null;
+                return json_decode($body, $associative);
+            },
+            static fn (): null => null
+        );
     }
 
     /** Redirects the browser to the Discord OAuth2 authorize page, or to the first allowed URI when the redirect target is not whitelisted. */
     public function login(?string $redirect_uri = null, ?string $scope = 'identify guilds connections'): Response
     {
-        // Always validate the effective redirect target against the allow-list —
-        // a caller-supplied $redirect_uri must not skip the check (open redirect
-        // / auth-code interception).
         $target = $redirect_uri ?: $this->default_redirect;
         if (! in_array($target, $this->allowed_uri, true)) {
-            $this->civ13->logger->info('[DWA] Redirect URI not allowed: '.$target.' => '.$this->allowed_uri[0]);
+            $this->logger?->info('[DWA] Redirect URI not allowed: '.$target.' => '.$this->allowed_uri[0]);
 
             return new Response(
                 Response::STATUS_FOUND,
@@ -154,14 +207,17 @@ class DiscordWebAuth
         );
     }
 
-    /** Exchanges the OAuth2 `code` for an access token (when `$state` matches) and stores it on the session, then redirects home. */
-    public function getToken(string $state = '', string $redirect_uri = ''): Response
+    /**
+     * Exchanges the OAuth2 `code` for an access token asynchronously (when `$state` matches) and redirects home.
+     *
+     * @return PromiseInterface<Response>
+     */
+    public function getTokenAsync(string $state = '', string $redirect_uri = ''): PromiseInterface
     {
         $code = (string) ($this->params['code'] ?? '');
 
-        // Constant-time CSRF check; reject an empty/absent state or code outright.
         if ($state === '' || $code === '' || $this->state === '' || ! hash_equals($this->state, $state)) {
-            return new Response(Response::STATUS_BAD_REQUEST);
+            return resolve(new Response(Response::STATUS_BAD_REQUEST));
         }
 
         // Single-use: burn the state so a replayed callback cannot reuse it.
@@ -176,78 +232,135 @@ class DiscordWebAuth
             'redirect_uri' => ($redirect_uri ?: $this->default_redirect),
         ];
 
-        $token = $this->apiRequest($this->baseURL.'/oauth2/token', $params);
-        if (is_object($token) && ! isset($token->error) && isset($token->access_token)) {
-            $this->sessions[$this->requesting_ip]['discord_access_token'] = $token->access_token;
-        }
+        return $this->apiRequestAsync($this->baseURL.'/oauth2/token', $params)->then(
+            function (mixed $token): Response {
+                if (is_object($token) && ! isset($token->error) && isset($token->access_token)) {
+                    $this->sessions[$this->requesting_ip]['discord_access_token'] = $token->access_token;
+                }
 
-        return new Response(
-            Response::STATUS_FOUND,
-            ['Location' => ($this->redirect_home ?: $this->default_redirect)]
+                return new Response(
+                    Response::STATUS_FOUND,
+                    ['Location' => ($this->redirect_home ?: $this->default_redirect)]
+                );
+            }
         );
     }
 
-    /** Revokes the current access token with Discord and logs the user out. */
+    public function getToken(string $state = '', string $redirect_uri = ''): Response
+    {
+        if (\Fiber::getCurrent() === null) {
+            throw new \LogicException('DiscordWebAuth::getToken() requires an active Fiber; call getTokenAsync() instead.');
+        }
+
+        return await($this->getTokenAsync($state, $redirect_uri));
+    }
+
+    /**
+     * Revokes the current access token with Discord asynchronously and logs the user out.
+     *
+     * @return PromiseInterface<Response>
+     */
+    public function removeTokenAsync(): PromiseInterface
+    {
+        if (! $this->access_token) {
+            return resolve($this->logout());
+        }
+
+        $params = [
+            'client_id' => $this->CLIENT_ID,
+            'client_secret' => $this->CLIENT_SECRET,
+            'access_token' => $this->access_token,
+        ];
+
+        return $this->apiRequestAsync($this->baseURL.'/oauth2/token/remove', $params)->then(
+            fn (): Response => $this->logout()
+        );
+    }
+
     public function removeToken(): Response
     {
-        if ($this->access_token) {
-            $params = [
-                'client_id' => $this->CLIENT_ID,
-                'client_secret' => $this->CLIENT_SECRET,
-                'access_token' => $this->access_token,
-            ];
-
-            $res = $this->apiRequest($this->baseURL.'/oauth2/token/remove', $params);
+        if (\Fiber::getCurrent() === null) {
+            throw new \LogicException('DiscordWebAuth::removeToken() requires an active Fiber; call removeTokenAsync() instead.');
         }
 
-        return $this->logout();
+        return await($this->removeTokenAsync());
     }
 
-    /** Fetches `/users/@me` plus the user's guilds, decorating them with avatar/icon CDN URLs. */
-    public function getUser()
+    /**
+     * Fetches `/users/@me` plus the user's guilds asynchronously, decorating them with avatar/icon CDN URLs.
+     *
+     * @return PromiseInterface<?object>
+     */
+    public function getUserAsync(): PromiseInterface
     {
-        $user = $this->apiRequest($this->baseURL.'/users/@me');
-        if (! is_object($user) || ! isset($user->id)) {
-            return null;
-        }
-
-        $user->avatar_url = 'https://cdn.discordapp.com/avatars/'.$user->id.'/'.($user->avatar ?? '').'.png';
-        $user->guilds = $this->apiRequest($this->baseURL.'/users/@me/guilds');
-        foreach ((is_iterable($user->guilds) ? $user->guilds : []) as $key => $guild) {
-            if (isset($guild->icon) && $guild->icon) {
-                $user->guilds[$key]->avatar_url = 'https://cdn.discordapp.com/icons/'.$guild->id.'/'.$guild->icon.'.png';
-            }
-        }
-
-        return $user;
-    }
-    
-    /** Fetches `/users/@me/connections` and mirrors each connection's id/name (and Steam URL) into the session. */
-    public function getConnections()
-    {
-        $connections = $this->apiRequest($this->baseURL.'/users/@me/connections');
-        foreach ((is_iterable($connections) ? $connections : []) as $key => $connection) {
-            /*
-            id    string    id of the connection account
-            name    string    the username of the connection account
-            type    string    the service of the connection (twitch, youtube)
-            revoked?    boolean    whether the connection is revoked
-            integrations?    array    an array of partial server integrations
-            verified    boolean    whether the connection is verified
-            friend_sync    boolean    whether friend sync is enabled for this connection
-            show_activity    boolean    whether activities related to this connection will be shown in presence updates
-            visibility    integer    visibility of this connection
-            */
-            if (isset($connection->type)) {
-                $this->sessions[$this->requesting_ip]['oauth_'.$connection->type.'_id'] = $connection->id;
-                $this->sessions[$this->requesting_ip]['oauth_'.$connection->type.'_name'] = $connection->name;
-                if ($connection->type == 'steam') {
-                    $this->sessions[$this->requesting_ip]['oauth_steam_url'] = "https://steamcommunity.com/profiles/{$connection->id}/";
+        return $this->apiRequestAsync($this->baseURL.'/users/@me')->then(
+            function (mixed $user): PromiseInterface {
+                if (! is_object($user) || ! isset($user->id)) {
+                    return resolve(null);
                 }
+
+                $user->avatar_url = 'https://cdn.discordapp.com/avatars/'.$user->id.'/'.($user->avatar ?? '').'.png';
+
+                return $this->apiRequestAsync($this->baseURL.'/users/@me/guilds')->then(
+                    static function (mixed $guilds) use ($user): object {
+                        $user->guilds = $guilds;
+                        foreach ((is_iterable($user->guilds) ? $user->guilds : []) as $key => $guild) {
+                            if (isset($guild->icon) && $guild->icon) {
+                                $user->guilds[$key]->avatar_url = 'https://cdn.discordapp.com/icons/'.$guild->id.'/'.$guild->icon.'.png';
+                            }
+                        }
+
+                        return $user;
+                    }
+                );
             }
+        );
+    }
+
+    public function getUser(): ?object
+    {
+        if (\Fiber::getCurrent() === null) {
+            throw new \LogicException('DiscordWebAuth::getUser() requires an active Fiber; call getUserAsync() instead.');
         }
 
-        return $connections;
+        return await($this->getUserAsync());
+    }
+
+    /**
+     * Fetches `/users/@me/connections` asynchronously and mirrors each connection's id/name into the session.
+     *
+     * @return PromiseInterface<?array>
+     */
+    public function getConnectionsAsync(): PromiseInterface
+    {
+        return $this->apiRequestAsync($this->baseURL.'/users/@me/connections')->then(
+            function (mixed $connections): ?array {
+                if (! is_array($connections)) {
+                    return null;
+                }
+
+                foreach ($connections as $connection) {
+                    if (is_object($connection) && isset($connection->type)) {
+                        $this->sessions[$this->requesting_ip]['oauth_'.$connection->type.'_id'] = $connection->id;
+                        $this->sessions[$this->requesting_ip]['oauth_'.$connection->type.'_name'] = $connection->name;
+                        if ($connection->type === 'steam') {
+                            $this->sessions[$this->requesting_ip]['oauth_steam_url'] = "https://steamcommunity.com/profiles/{$connection->id}/";
+                        }
+                    }
+                }
+
+                return $connections;
+            }
+        );
+    }
+
+    public function getConnections(): ?array
+    {
+        if (\Fiber::getCurrent() === null) {
+            throw new \LogicException('DiscordWebAuth::getConnections() requires an active Fiber; call getConnectionsAsync() instead.');
+        }
+
+        return await($this->getConnectionsAsync());
     }
 
     /** Whether a Discord user has been resolved for this session. */
@@ -257,13 +370,13 @@ class DiscordWebAuth
     }
 
     /** The authed user's guild matching `$id`, or false when unauthenticated or not a member. */
-    public function getGuild(string|int $id)
+    public function getGuild(string|int $id): mixed
     {
         if (is_null($this->user)) {
             return false;
         }
-        
-        foreach ($this->user->guilds as $guild) {
+
+        foreach ($this->user->guilds ?? [] as $guild) {
             if ($guild->id == $id) {
                 return $guild;
             }
@@ -272,13 +385,3 @@ class DiscordWebAuth
         return false;
     }
 }
-/*
-elseif (is_null($this->sessions[$this->requesting_ip]['discord_access_token']))
-    $dw->login();
-*/
-/*
-if ($existingAccessToken->hasExpired()) {
-$newAccessToken = $provider->getAccessToken('refresh_token', [
-    'refresh_token' => $existingAccessToken->getRefreshToken()
-]);
-*/

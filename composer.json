@@ -12,19 +12,20 @@
     "require": {
         "php": "^8.3.0",
         "team-reflex/discord-php": "dev-master",
-        "clue/redis-react": "^2.6",
+        "clue/redis-react": "^2.8",
         "react/filesystem": "^0.2@dev",
         "react/async": "4.x-dev",
-        "react/child-process": "^0.6.6",
-        "react/http": "^1.11.1",
+        "react/child-process": "^0.6.7",
+        "react/http": "^1.12",
         "valzargaming/byond": "dev-main",
         "valzargaming/handler": "dev-main",
-        "vzgcoders/verifier-server": "dev-main#05ddbc1ae91cc28215fd682f045353c3f51ff6a7",
-        "wyrihaximus/react-cache-redis": "^4.5"
+        "vzgcoders/verifier-server": "dev-main#6f3013e0b0684875e498e16cfec60abfefa1eb7b",
+        "wyrihaximus/react-cache-redis": "^4.6"
     },
     "require-dev": {
-        "friendsofphp/php-cs-fixer": "^3",
-        "phpacker/phpacker": "^0.6.4",
+        "friendsofphp/php-cs-fixer": "^3.96",
+        "phpacker/phpacker": "0.6.4",
+        "phpunit/phpunit": "^11.5 || ^12.0",
         "symfony/console": "^7.4"
     },
     "suggest": {
@@ -36,7 +37,7 @@
     "scripts": {
         "cs": "php-cs-fixer fix",
         "unit": [
-            "./vendor/bin/phpunit --testdox"
+            "@php vendor/phpunit/phpunit/phpunit -c phpunit.xml --testdox"
         ],
         "phpacker": [
             "@php scripts/phpacker.php prepare",

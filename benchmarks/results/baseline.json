@@ -1,0 +1,216 @@
+{
+    "schema_version": 1,
+    "timestamp": "2027-01-02T00:19:25+00:00",
+    "target": "C:\\Users\\valza\\teamwork_projects\\civilizationbot-baseline",
+    "commit_sha": "5a19e94977bfdb1393af46f556bcef3aa7da44a4",
+    "dirty": false,
+    "php_version": "8.6.1",
+    "os": "Windows",
+    "suites": {
+        "bench_ckeyinfo_traversal": {
+            "name": "bench_ckeyinfo_traversal",
+            "iterations": 50,
+            "ops_per_call": 1,
+            "total_ops": 50,
+            "elapsed_ms": 914.2481,
+            "throughput_ops_per_sec": 54.69,
+            "latency_ms": {
+                "mean": 18.2837,
+                "p50": 17.4592,
+                "p95": 26.5798,
+                "p99": 42.4079,
+                "min": 9.4209,
+                "max": 48.9236
+            },
+            "memory": {
+                "delta_bytes": 1712,
+                "peak_delta_bytes": 3900392,
+                "peak_bytes": 12451656
+            },
+            "assertions": {
+                "target_ckeys": 50,
+                "altbanned_count": 5,
+                "verified_count": 15,
+                "total_linked_ckeys": 95
+            },
+            "extra": []
+        },
+        "bench_bancheck_burst": {
+            "name": "bench_bancheck_burst",
+            "iterations": 500,
+            "ops_per_call": 2,
+            "total_ops": 1000,
+            "elapsed_ms": 1060.7543,
+            "throughput_ops_per_sec": 942.73,
+            "latency_ms": {
+                "mean": 2.1201,
+                "p50": 2.2518,
+                "p95": 3.2484,
+                "p99": 3.4142,
+                "min": 0.1638,
+                "max": 3.6181
+            },
+            "memory": {
+                "delta_bytes": 12344,
+                "peak_delta_bytes": 291168,
+                "peak_bytes": 8682416
+            },
+            "assertions": {
+                "member_count": 500,
+                "banned_found": 200,
+                "permabanned_found": 50
+            },
+            "extra": []
+        },
+        "bench_message_command_and_ooc_dispatch": {
+            "name": "bench_message_command_and_ooc_dispatch",
+            "iterations": 2000,
+            "ops_per_call": 1,
+            "total_ops": 2000,
+            "elapsed_ms": 677.6894,
+            "throughput_ops_per_sec": 2951.2,
+            "latency_ms": {
+                "mean": 0.3385,
+                "p50": 0.1963,
+                "p95": 1.1461,
+                "p99": 1.3451,
+                "min": 0.001,
+                "max": 2.8761
+            },
+            "memory": {
+                "delta_bytes": 338976,
+                "peak_delta_bytes": 352648,
+                "peak_bytes": 11988704
+            },
+            "assertions": {
+                "registered_commands": 132,
+                "messages_dispatched": 2000,
+                "commands_handled": 800,
+                "ooc_lines_relayed": 600
+            },
+            "extra": []
+        },
+        "bench_http_router_and_ratelimiter": {
+            "name": "bench_http_router_and_ratelimiter",
+            "iterations": 2000,
+            "ops_per_call": 1,
+            "total_ops": 2000,
+            "elapsed_ms": 2661.5552,
+            "throughput_ops_per_sec": 751.44,
+            "latency_ms": {
+                "mean": 1.3304,
+                "p50": 0.5416,
+                "p95": 5.2622,
+                "p99": 6.3834,
+                "min": 0.1112,
+                "max": 12.6668
+            },
+            "memory": {
+                "delta_bytes": 1915152,
+                "peak_delta_bytes": 1988008,
+                "peak_bytes": 15840288
+            },
+            "assertions": {
+                "registered_routes": 66,
+                "active_client_ips": 1000,
+                "requests_handled": 2000,
+                "status_counts": {
+                    "202": 1600,
+                    "404": 200,
+                    "403": 200
+                }
+            },
+            "extra": []
+        },
+        "bench_cv2_status_and_command_hub": {
+            "name": "bench_cv2_status_and_command_hub",
+            "iterations": 500,
+            "ops_per_call": 4,
+            "total_ops": 2000,
+            "elapsed_ms": 2411.4408,
+            "throughput_ops_per_sec": 829.38,
+            "latency_ms": {
+                "mean": 4.8223,
+                "p50": 3.7339,
+                "p95": 10.3505,
+                "p99": 13.0254,
+                "min": 2.418,
+                "max": 15.5383
+            },
+            "memory": {
+                "delta_bytes": 1690552,
+                "peak_delta_bytes": 1706864,
+                "peak_bytes": 11197592
+            },
+            "assertions": {
+                "iterations": 500,
+                "round_card_edits": 100,
+                "reconcile_kept_roots": 1000,
+                "reconcile_saved_roots": 0
+            },
+            "extra": []
+        },
+        "bench_file_relay_and_ipc": {
+            "name": "bench_file_relay_and_ipc",
+            "iterations": 233,
+            "ops_per_call": 1,
+            "total_ops": 1201,
+            "elapsed_ms": 2344.4412,
+            "throughput_ops_per_sec": 512.28,
+            "latency_ms": {
+                "mean": 9.995,
+                "p50": 0.2402,
+                "p95": 70.3608,
+                "p99": 78.8662,
+                "min": 0.13,
+                "max": 194.8047
+            },
+            "memory": {
+                "delta_bytes": 94800,
+                "peak_delta_bytes": 631912,
+                "peak_bytes": 8962976
+            },
+            "assertions": {
+                "relayed_lines": 1000,
+                "ipc_lines": 200,
+                "banlog_backfilled": true
+            },
+            "extra": {
+                "banlog_update_ms": 194.8047,
+                "relay_20_batches_ms": 2080.6987,
+                "ipc_200_appends_ms": 53.3399
+            }
+        },
+        "bench_event_loop_tick_jitter": {
+            "name": "bench_event_loop_tick_jitter",
+            "iterations": 18,
+            "ops_per_call": 1,
+            "total_ops": 10,
+            "elapsed_ms": 1230.7837,
+            "throughput_ops_per_sec": 8.12,
+            "latency_ms": {
+                "mean": 58.7287,
+                "p50": 61.3482,
+                "p95": 117.3821,
+                "p99": 117.3958,
+                "min": 0,
+                "max": 117.3992
+            },
+            "memory": {
+                "delta_bytes": 1552,
+                "peak_delta_bytes": 5224,
+                "peak_bytes": 6897240
+            },
+            "assertions": {
+                "mode": "blocking_curl",
+                "concurrent_lookups": 10,
+                "valid_http_200": 10,
+                "timer_ticks_observed": 18
+            },
+            "extra": {
+                "metric_note": "latency_ms reflects 5ms StreamSelectLoop timer lag (jitter) during 10 x 50ms HTTP lookups",
+                "lookup_wall_ms": 1230.7837
+            }
+        }
+    }
+}

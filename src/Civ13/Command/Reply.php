@@ -185,7 +185,7 @@ final class Reply
         $add((string) $builder->getContent());
         $first = true;
         foreach ($builder->getEmbeds() ?? [] as $embed) {
-            $embed = json_decode(json_encode($embed), true) ?: [];
+            $embed = is_array($embed) ? $embed : (ComponentWalker::toArrayTree($embed) ?: []);
             if (! $first) {
                 $container->addComponent(Separator::new());
             }
