@@ -353,4 +353,9 @@ $abuse=$handler->rateLimiter()->activeCount('abuse','127.0.0.9');
 if($statuses[0]!==403||end($statuses)!==429||$abuse>11||$handler->isInvalidLimited('127.0.0.9')===null||$handler->__getRateLimitExpiration('abuse','127.0.0.9')!==null){
     throw new RuntimeException('Rate-limited replies fed the abuse ban ('.$abuse.' counted)');
 }
+$botSource=file_get_contents(__DIR__.'/../../bot.php');
+$managerSource=file_get_contents(__DIR__.'/../../src/Civ13/HttpServiceManager.php');
+if(!is_string($botSource)||!is_string($managerSource)||preg_match_all('/\$webapi->listen\s*\(/',$botSource)!==0||preg_match_all('/\$this->webapi->listen\s*\(\s*\$this->socket\s*\)/',$managerSource)!==1){
+    throw new RuntimeException('HttpServer listen() must be attached once by HttpServiceManager, not duplicated in bot.php');
+}
 echo "PASS actual registered chat/transit/runtime/admin/attack routes: independent service authentication, bounded canonical actors/body, rejected requests preserve state, optional parole channel, staff display isolation\n";

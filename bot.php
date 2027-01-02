@@ -358,7 +358,6 @@ $webapi = new HttpServer(Loop::get(), async(function (ServerRequestInterface $re
     return $civ13->httpServiceManager->handle($request);
 }));
 
-$webapi->listen($socket);
 $webapi->on('error', static function (Exception $e) use ($logger, &$civ13, $socket): void {
     $error = $e->getMessage();
     if (str_starts_with($error, 'Received request with invalid protocol version')) {
