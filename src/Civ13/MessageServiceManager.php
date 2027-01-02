@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Civ13;
 
+use Civ13\Exceptions\VerifierException;
 use Civ13\MessageCommand\Commands;
 use Civ13\Moderation\BadwordMatcher;
 use Civ13\Relay\MessageContext;
@@ -344,7 +345,13 @@ class MessageServiceManager
         $ckey = null;
         $banished = false;
         if ($own_guild && ! $is_bot && ! $is_command && isset($this->civ13->verifier)) {
-            $ckey = $this->civ13->verifier->getVerifiedItem($message->author)['ss13'] ?? null;
+            try {
+                $ckey = $this->civ13->verifier->getVerifiedItem($message->author)['ss13'] ?? null;
+            } catch (VerifierException) {
+                $ckey = $this->civ13->verifier->hasDisplayCache()
+                    ? ($this->civ13->verifier->cachedDisplayItem('discord', (string) ($message->author->id ?? ''))['ss13'] ?? null)
+                    : null;
+            }
             $banished = isset($this->civ13->role_ids['Banished']) && $message->member && $message->member->roles->has($this->civ13->role_ids['Banished']);
             if ($ckey && ! $banished) {
                 $banished = $this->civ13->bancheck($ckey, true, true);
